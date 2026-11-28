@@ -41,8 +41,9 @@ item follows DESIGN §9: short, never blocking input.
    slider, and Harmony's light table (other layers washed out).
 10. **Reorder layers by dragging** in the Timeline and Xsheet (checked:
     nothing does it today).
-11. **Hold-for-tool:** Space for Hand exists (checked); add hold Alt for
-    the Dropper (Harmony) and hold Shift+Space to rotate the view.
+11. **Hold-for-tool:** Space for Hand exists (checked); ✅ Shift+Space
+    rotates, and every tool key works as a hold in the Symphony profile
+    (tool_hold.rs). Still to do: hold Alt for the Dropper (Harmony).
 12. **Stroke stabiliser per tool,** shown with a lag-line preview: the
     smoothing value exists, but there's no visual cue.
 13. **Field guide or grid overlay** (checked: none), including the safe

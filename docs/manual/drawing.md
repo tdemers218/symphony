@@ -28,6 +28,16 @@ with `Tab`.
 
 The pen's eraser end erases with any tool.
 
+**Use a tool for a moment** (Symphony profile): a tool key picks its tool
+as soon as you press it. Tap it and the tool stays. Hold it for a moment,
+or draw while it's down, and letting go puts back the tool you had: hold
+`E`, erase, let go, and you're drawing again. A stroke you're still drawing
+when you let go finishes first, and if you pick another tool while holding,
+that one stays. Over the Drawing or Camera view, `B`, `L`, `S`, `H`, `Z`
+and `R` held change a value instead (see
+[Hold a letter and scroll](shortcuts.md#hold-a-letter-and-scroll)); tapped,
+they still pick their tools.
+
 ## Brush
 
 **Tool Properties** for the Brush:

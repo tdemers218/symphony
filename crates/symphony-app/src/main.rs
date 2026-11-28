@@ -24,6 +24,7 @@ mod screen_colour;
 mod search;
 mod session;
 mod shot;
+mod tool_hold;
 #[cfg(test)]
 mod ui_tests;
 mod update;
@@ -320,6 +321,7 @@ struct SymphonyApp {
     manual: views::manual::ManualState,
     colour_lab: views::colour_lab::LabState,
     quick_colour: views::colour_picker::Quick,
+    tool_holds: tool_hold::Holds<(Tool, session::PaintMode)>,
     /// A shortcut whose key is also an adjust key (adjust.rs): it runs when
     /// the key comes up, unless the key was used to adjust something.
     deferred_tap: Option<crate::adjust::Tap<Action>>,
@@ -1111,6 +1113,7 @@ impl SymphonyApp {
             manual: Default::default(),
             colour_lab: Default::default(),
             quick_colour: Default::default(),
+            tool_holds: Default::default(),
             deferred_tap: None,
             timing: Default::default(),
             export: Default::default(),
@@ -1824,6 +1827,12 @@ impl SymphonyApp {
                     .rename_swatch(run.made, &format!("#{r:02X}{g:02X}{b:02X}"));
             }
         }
+        let now = (self.s.tool, self.s.paint_mode);
+        if let Some((tool, mode)) = self.tool_holds.update(ctx, now) {
+            self.s.tool = tool;
+            self.s.paint_mode = mode;
+            ctx.request_repaint();
+        }
         if let Some(action) = crate::adjust::settle(ctx, &mut self.deferred_tap) {
             self.run(ctx, action);
             ctx.request_repaint();
@@ -1965,18 +1974,18 @@ impl SymphonyApp {
             {
                 continue;
             }
-            if symphony {
-                let tool = match action {
+            let tool = symphony
+                .then(|| match action {
                     Action::ToolRepaint | Action::ToolUnpaint | Action::ToolPaintUnpainted => {
                         Some(Tool::Paint)
                     }
                     _ => Tool::ALL
                         .into_iter()
                         .find(|&tool| tool_action(tool) == action),
-                };
-                if tool.is_some_and(|tool| !tool.fits(self.s.tool_context())) {
-                    continue;
-                }
+                })
+                .flatten();
+            if tool.is_some_and(|tool| !tool.fits(self.s.tool_context())) {
+                continue;
             }
             // Over the canvas, a plain adjust letter waits for its key to come
             // up: held, it adjusts instead (adjust.rs).
@@ -1984,6 +1993,20 @@ impl SymphonyApp {
                 .filter(|b| symphony && canvas && b.mods.is_none() && crate::adjust::is_key(b.key))
             {
                 crate::adjust::defer(ctx, &mut self.deferred_tap, action, b.key);
+                continue;
+            }
+            // A tool key picks its tool now; held, letting go goes back
+            // (tool_hold.rs). Its key repeats change nothing.
+            if let Some(b) = keymap::binding(self.profile, action).filter(|_| tool.is_some()) {
+                if !self.tool_holds.holding(b.key) {
+                    let before = (self.s.tool, self.s.paint_mode);
+                    self.run(ctx, action);
+                    let after = (self.s.tool, self.s.paint_mode);
+                    if after != before {
+                        self.tool_holds.begin(ctx, b.key, before, after);
+                    }
+                    ctx.request_repaint();
+                }
                 continue;
             }
             if symphony && matches!(action, Action::ZoomIn | Action::ZoomOut) {
