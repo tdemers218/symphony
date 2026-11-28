@@ -9,11 +9,40 @@
 //! - Picking another tool during the hold (a toolbar click) wins: letting go
 //!   changes nothing.
 //! - Leaving the window ends every hold, as egui forgets held keys then.
+//! - While the key is down over the Drawing or Camera view, the scroll
+//!   wheel sizes the tool (the drag still draws): hold B and scroll for the
+//!   brush size, hold E and scroll for the eraser's. Resizing counts as
+//!   using the tool, so letting go goes back.
 
 use eframe::egui::{self, Key};
 
 /// Held at least this long (seconds), the tool is temporary.
 pub const HOLD: f64 = 0.4;
+
+fn down_id() -> egui::Id {
+    egui::Id::unique("tool-hold-key-down")
+}
+
+fn resized_id() -> egui::Id {
+    egui::Id::unique("tool-hold-resized")
+}
+
+/// Whether a tool's key is held right now (the canvas reads it to size
+/// the tool with the wheel).
+pub fn key_down(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(down_id())).unwrap_or(false)
+}
+
+fn set_key_down(ctx: &egui::Context, down: bool) {
+    if key_down(ctx) != down {
+        ctx.data_mut(|d| d.insert_temp(down_id(), down));
+    }
+}
+
+/// The held tool was resized: the hold is temporary.
+pub fn mark_resized(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(resized_id(), true));
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Hold<T> {
@@ -56,12 +85,17 @@ impl<T: Copy + PartialEq> Holds<T> {
             since,
             used,
         });
+        set_key_down(ctx, true);
     }
 
     /// Call every frame with the tool now; returns the tool to go back to
     /// when a temporary hold ends.
     pub fn update(&mut self, ctx: &egui::Context, current: T) -> Option<T> {
+        let resized = ctx
+            .data_mut(|d| d.remove_temp::<bool>(resized_id()))
+            .unwrap_or(false);
         if self.0.is_empty() {
+            set_key_down(ctx, false);
             return None;
         }
         let (now, focused, drawing) = ctx.input(|i| {
@@ -73,7 +107,7 @@ impl<T: Copy + PartialEq> Holds<T> {
         });
         let down = |key| ctx.input(|i| i.key_down(key));
         for h in &mut self.0 {
-            h.used |= drawing;
+            h.used |= drawing || resized;
         }
         let mut current = current;
         let mut restore = None;
@@ -106,6 +140,7 @@ impl<T: Copy + PartialEq> Holds<T> {
                 self.0[i].previous = h.previous;
             }
         }
+        set_key_down(ctx, focused && self.0.iter().any(|h| down(h.key)));
         restore
     }
 }
@@ -279,6 +314,18 @@ mod tests {
         }
         r.up(0.05, Key::E);
         assert_eq!(r.tool, 'b', "held for half a second in all");
+    }
+
+    #[test]
+    fn resizing_during_a_short_hold_makes_it_temporary() {
+        let mut r = Rig::new();
+        r.down(0.05, Key::E, 'e');
+        assert!(key_down(&r.ctx));
+        mark_resized(&r.ctx);
+        r.frame(0.05, vec![], None);
+        r.up(0.05, Key::E);
+        assert_eq!(r.tool, 'b');
+        assert!(!key_down(&r.ctx));
     }
 
     #[test]

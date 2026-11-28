@@ -3,8 +3,8 @@
 //! the colour's hue, saturation, lightness and opacity, the view's zoom
 //! and rotation, or the frame. Symphony profile only (DESIGN §11.1).
 //!
-//! A held key doesn't fire its usual shortcut: tapping B still picks the
-//! Brush, but the tool changes when the key comes back up, and only if the
+//! A held key doesn't fire its usual shortcut: tapping S still picks
+//! Select, but the tool changes when the key comes back up, and only if the
 //! key wasn't used to adjust something.
 //!
 //! Colour changes make a **new** colour, like the quick picker (Q): each
@@ -28,10 +28,11 @@ pub enum Adjust {
     Frame,
 }
 
-/// The keys, chosen to read as the value's name. Each is a plain letter with
-/// no modifier.
+/// The keys, chosen to read as the value's name (W for width). Each is a
+/// plain letter with no modifier. Not B: a held tool key keeps its drag
+/// for drawing and sizes the tool with the wheel instead (tool_hold.rs).
 pub const KEYS: [(Key, Adjust); 9] = [
-    (Key::B, Adjust::Size),
+    (Key::W, Adjust::Size),
     (Key::M, Adjust::Smoothing),
     (Key::H, Adjust::Hue),
     (Key::S, Adjust::Saturation),

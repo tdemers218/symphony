@@ -42,6 +42,8 @@ pub struct CanvasState {
     /// After adjusting, egui's smoothed scroll keeps trickling in for a
     /// few frames: ignore it until it stops, so the view doesn't pan.
     adjust_tail: bool,
+    /// The held tool was resized this hold (its size box shows).
+    sized: bool,
     active: Option<Active>,
     /// An eraser drag in progress.
     erasing: Option<Erasing>,
@@ -86,6 +88,7 @@ impl Default for CanvasState {
             rotation: 0.0,
             adjust_frames: 0.0,
             adjust_tail: false,
+            sized: false,
             active: None,
             erasing: None,
             line_edit: None,
@@ -1471,35 +1474,44 @@ pub fn ui(
     if adjusting.is_none() && state.adjust_tail {
         state.adjust_tail = scroll != Vec2::ZERO;
     }
+    // A tool's key held over the view (tool_hold.rs): the wheel sizes the
+    // tool, and the drag still draws with it.
+    let sizing = adjusting.is_none()
+        && profile == Profile::Symphony
+        && response.contains_pointer()
+        && crate::tool_hold::key_down(ui.ctx())
+        && matches!(
+            s.tool,
+            Tool::Brush | Tool::Pencil | Tool::Line | Tool::Eraser
+        );
+    if !sizing {
+        state.sized = false;
+    }
     if let Some(what) = adjusting {
         state.adjust_tail = true;
-        // A wheel notch is one step (read from the raw events: egui's
-        // smoothed scroll spreads a notch over frames); a drag, one step per
-        // 8 points right or up.
-        let notches: f32 = ui.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::MouseWheel { unit, delta, .. } => Some(
-                        (delta.x + delta.y)
-                            * match unit {
-                                egui::MouseWheelUnit::Point => 1.0 / 40.0,
-                                egui::MouseWheelUnit::Line => 1.0,
-                                egui::MouseWheelUnit::Page => 5.0,
-                            },
-                    ),
-                    _ => None,
-                })
-                .sum()
-        });
+        // A drag is one step per 8 points right or up.
         let drag = response.drag_delta();
-        let steps = notches + (drag.x - drag.y) / 8.0;
+        let steps = wheel_notches(ui) + (drag.x - drag.y) / 8.0;
         let pointer = response.hover_pos().unwrap_or(rect.center());
         if steps != 0.0 {
             adjust(ui.ctx(), state, s, rect, pointer, what, steps);
             crate::adjust::mark_used(ui.ctx());
         }
-        adjust_readout(ui, s, state, pointer, what);
+        let hint = !crate::adjust::used(ui.ctx());
+        adjust_readout(ui, s, state, pointer, what, hint);
+    } else if sizing {
+        state.adjust_tail = true;
+        let steps = wheel_notches(ui);
+        let pointer = response.hover_pos().unwrap_or(rect.center());
+        if steps != 0.0 {
+            let what = crate::adjust::Adjust::Size;
+            adjust(ui.ctx(), state, s, rect, pointer, what, steps);
+            crate::tool_hold::mark_resized(ui.ctx());
+            state.sized = true;
+        }
+        if state.sized {
+            adjust_readout(ui, s, state, pointer, crate::adjust::Adjust::Size, false);
+        }
     } else if (response.hovered() || response.dragged()) && !state.adjust_tail {
         if let Some(p) = response.hover_pos() {
             if zoom_delta != 1.0 {
@@ -2548,12 +2560,35 @@ fn adjust(
 }
 
 /// While a letter is held: what it adjusts and its value, by the pointer.
+/// The wheel's turn this frame in notches, read from the raw events (egui's
+/// smoothed scroll spreads a notch over frames).
+fn wheel_notches(ui: &egui::Ui) -> f32 {
+    ui.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::MouseWheel { unit, delta, .. } => Some(
+                    (delta.x + delta.y)
+                        * match unit {
+                            egui::MouseWheelUnit::Point => 1.0 / 40.0,
+                            egui::MouseWheelUnit::Line => 1.0,
+                            egui::MouseWheelUnit::Page => 5.0,
+                        },
+                ),
+                _ => None,
+            })
+            .sum()
+    })
+}
+
+/// The value box by the pointer; `hint` adds how to change it.
 fn adjust_readout(
     ui: &egui::Ui,
     s: &Session,
     state: &CanvasState,
     pointer: Pos2,
     what: crate::adjust::Adjust,
+    hint: bool,
 ) {
     use crate::adjust::Adjust;
     let value = match what {
@@ -2587,10 +2622,10 @@ fn adjust_readout(
             }
         }
     };
-    let text = if crate::adjust::used(ui.ctx()) {
-        format!("{}  {value}", what.name())
-    } else {
+    let text = if hint {
         format!("{}  {value}   · scroll or drag", what.name())
+    } else {
+        format!("{}  {value}", what.name())
     };
     let painter = ui.ctx().layer_painter(egui::LayerId::new(
         egui::Order::Tooltip,

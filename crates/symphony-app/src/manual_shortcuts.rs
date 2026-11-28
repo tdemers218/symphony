@@ -103,7 +103,8 @@ pub fn markdown() -> String {
          increases), to change a value. A box by the pointer shows it. The letter's own \
          shortcut still works when you tap it: it runs when the key comes up, if you \
          didn't scroll or drag. Colour changes make a new colour, so art already painted \
-         keeps its colour.\n\n\
+         keeps its colour. Holding a tool's key instead (`B`, `E`) sizes that tool with \
+         the wheel while a drag still draws with it.\n\n\
          | Hold | Scroll or drag to change |\n\
          | --- | --- |\n",
     );

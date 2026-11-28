@@ -33,8 +33,12 @@ as soon as you press it. Tap it and the tool stays. Hold it for a moment,
 or draw while it's down, and letting go puts back the tool you had: hold
 `E`, erase, let go, and you're drawing again. A stroke you're still drawing
 when you let go finishes first, and if you pick another tool while holding,
-that one stays. Over the Drawing or Camera view, `B`, `L`, `S`, `H`, `Z`
-and `R` held change a value instead (see
+that one stays.
+
+While you hold a tool's key over the Drawing or Camera view, the scroll
+wheel sizes that tool: hold `B` and scroll for the brush size, hold `E`
+and scroll for the eraser's. Dragging still draws or erases. Over the
+canvas, `L`, `S`, `H`, `Z` and `R` held change a value instead (see
 [Hold a letter and scroll](shortcuts.md#hold-a-letter-and-scroll)); tapped,
 they still pick their tools.
 
@@ -62,8 +66,8 @@ opacity**, **Tip angle**, **Turn tip with the stroke** and **Paper grain
 scale**.
 
 `+` and `-` change the brush size while the pointer is over the canvas
-(Symphony profile). You can also hold `B` and turn the scroll wheel, or
-hold `B` and drag right or up with the pen; `M` does the same for
+(Symphony profile). You can also hold `B` and turn the scroll wheel, or,
+with a pen, hold `W` (width) and drag right or up; `M` does the same for
 smoothing. Other letters change the colour, zoom, rotation and frame the
 same way: see [Hold a letter and scroll](shortcuts.md#hold-a-letter-and-scroll).
 

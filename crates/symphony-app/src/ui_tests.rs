@@ -3158,14 +3158,14 @@ fn wheel(h: &mut Harness<'static, Rig>, notches: f32) {
 }
 
 #[test]
-fn hold_b_and_scroll_changes_the_brush_size() {
+fn hold_w_and_scroll_changes_the_brush_size() {
     let mut h = rig_in(Profile::Symphony);
     h.state_mut().s.tool = Tool::Brush;
     let before = h.state().s.brush.max_width;
     let pan = h.state().canvas.to_screen(0.0, 0.0);
-    hold(&mut h, egui::Key::B, true);
+    hold(&mut h, egui::Key::W, true);
     wheel(&mut h, 3.0);
-    hold(&mut h, egui::Key::B, false);
+    hold(&mut h, egui::Key::W, false);
     h.run_steps(1);
     let after = h.state().s.brush.max_width;
     assert!(after > before * 1.2, "{before} -> {after}");
@@ -3199,14 +3199,14 @@ fn hold_h_and_scroll_makes_a_new_colour_with_another_hue() {
 fn a_held_adjust_key_stops_the_pen_drawing() {
     let mut h = rig_in(Profile::Symphony);
     h.state_mut().s.tool = Tool::Brush;
-    hold(&mut h, egui::Key::B, true);
+    hold(&mut h, egui::Key::W, true);
     drag(
         &mut h,
         &line((-100.0, 0.0), (100.0, 0.0), 10),
         1.0,
         PenTool::Pen,
     );
-    hold(&mut h, egui::Key::B, false);
+    hold(&mut h, egui::Key::W, false);
     assert!(strokes(&h, 0).is_empty());
     // Without the key, the same drag draws.
     drag(
@@ -3223,9 +3223,9 @@ fn the_harmony_profile_keeps_plain_letters_and_scrolling() {
     let mut h = rig();
     h.state_mut().s.tool = Tool::Brush;
     let before = h.state().s.brush.max_width;
-    hold(&mut h, egui::Key::B, true);
+    hold(&mut h, egui::Key::W, true);
     wheel(&mut h, 3.0);
-    hold(&mut h, egui::Key::B, false);
+    hold(&mut h, egui::Key::W, false);
     assert_eq!(h.state().s.brush.max_width, before);
 }
 
@@ -3316,7 +3316,7 @@ fn typing_adjust_letters_in_the_text_tool_adjusts_nothing() {
     h.run_steps(3);
     let swatches = h.state().s.doc.palette.swatches.len();
     let size = h.state().s.brush.max_width;
-    for key in [egui::Key::H, egui::Key::B, egui::Key::S] {
+    for key in [egui::Key::H, egui::Key::W, egui::Key::S] {
         hold(&mut h, key, true);
         wheel(&mut h, 4.0);
         hold(&mut h, key, false);
@@ -3331,12 +3331,49 @@ fn typing_adjust_letters_in_the_text_tool_adjusts_nothing() {
 #[test]
 fn after_an_adjust_hold_the_wheel_pans_again() {
     let mut h = rig_in(Profile::Symphony);
-    hold(&mut h, egui::Key::B, true);
+    hold(&mut h, egui::Key::W, true);
     wheel(&mut h, 3.0);
-    hold(&mut h, egui::Key::B, false);
+    hold(&mut h, egui::Key::W, false);
     h.run_steps(30);
     let before = h.state().canvas.to_screen(0.0, 0.0);
     wheel(&mut h, 2.0);
     h.run_steps(30);
     assert_ne!(h.state().canvas.to_screen(0.0, 0.0), before);
+}
+
+/// A tool key held over the canvas (main.rs begins the hold; here it's
+/// begun by hand): the wheel sizes the tool, the drag still draws.
+#[test]
+fn a_held_tool_key_sizes_the_tool_with_the_wheel_and_still_draws() {
+    use crate::tool_hold::Holds;
+    let mut h = rig_in(Profile::Symphony);
+    h.state_mut().s.tool = Tool::Eraser;
+    let ctx = h.ctx.clone();
+    let mut holds: Holds<Tool> = Holds::default();
+    hold(&mut h, egui::Key::E, true);
+    holds.begin(&ctx, egui::Key::E, Tool::Brush, Tool::Eraser);
+    let (eraser, brush) = (h.state().s.eraser.max_width, h.state().s.brush.max_width);
+    let pan = h.state().canvas.to_screen(0.0, 0.0);
+    wheel(&mut h, 3.0);
+    assert!(h.state().s.eraser.max_width > eraser * 1.2);
+    assert_eq!(h.state().s.brush.max_width, brush, "only the held tool");
+    assert_eq!(
+        h.state().canvas.to_screen(0.0, 0.0),
+        pan,
+        "the wheel didn't pan"
+    );
+    // Hold B on the Brush: the drag draws.
+    h.state_mut().s.tool = Tool::Brush;
+    drag(
+        &mut h,
+        &line((-100.0, 0.0), (100.0, 0.0), 10),
+        1.0,
+        PenTool::Pen,
+    );
+    assert_eq!(strokes(&h, 0).len(), 1);
+    // Letting go: the resize made the hold temporary.
+    hold(&mut h, egui::Key::E, false);
+    h.run_steps(1);
+    assert_eq!(holds.update(&ctx, Tool::Eraser), Some(Tool::Brush));
+    assert!(!crate::tool_hold::key_down(&ctx));
 }
