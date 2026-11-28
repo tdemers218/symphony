@@ -293,7 +293,7 @@ pub fn query_terms(q: &str) -> Vec<String> {
 }
 
 /// Other stems that mean the same as `term`.
-fn synonyms(term: &str) -> Vec<String> {
+pub(crate) fn synonyms(term: &str) -> Vec<String> {
     let mut out = Vec::new();
     for group in THESAURUS {
         if group.iter().any(|w| stem(w) == term) {
@@ -360,6 +360,8 @@ fn term_match(q: &str, w: &str) -> f32 {
 pub struct Hit {
     pub index: usize,
     pub score: f32,
+    /// Every word of the query matched (not just some of them).
+    pub complete: bool,
 }
 
 /// Rank `entries` for `query`. `here` is the view under the mouse; `uses`
@@ -426,7 +428,12 @@ pub fn rank(
         if terms.is_empty() && score <= 0.0 {
             continue;
         }
-        hits.push(Hit { index, score });
+        let complete = !terms.is_empty() && matched == terms.len();
+        hits.push(Hit {
+            index,
+            score,
+            complete,
+        });
     }
     hits.sort_by(|a, b| b.score.total_cmp(&a.score));
     // With words typed, drop weak matches far below the best one.

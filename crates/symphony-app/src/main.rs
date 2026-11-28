@@ -10,6 +10,7 @@ mod backdrop;
 mod brush_import;
 mod codec;
 mod crash;
+mod guide_search;
 mod import;
 mod keymap;
 mod layered;
@@ -633,6 +634,8 @@ impl SymphonyApp {
         #[cfg(target_os = "macos")]
         app_icon::set_dock_icon();
         theme::apply(&cc.egui_ctx);
+        // Search looks in the guide once this is built (off the UI thread).
+        guide_search::warm();
         // Dark window frame on every OS (DESIGN D12.3).
         cc.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));

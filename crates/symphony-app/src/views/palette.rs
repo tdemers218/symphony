@@ -35,6 +35,9 @@ pub struct PaletteState {
     chain: Option<(Vec<keymap::Remap>, Vec<Action>, String)>,
     /// A short note after a menu choice ("Alt+K now runs Mirror view").
     note: Option<String>,
+    /// Guide sections for the query (guide_search.rs), kept until the
+    /// query changes.
+    guide: Option<(String, Vec<Entry>)>,
 }
 
 /// A shortcut that clashes, waiting on the user's choice.
@@ -77,6 +80,7 @@ impl PaletteState {
             clash: None,
             chain: None,
             note: None,
+            guide: None,
         }
     }
 }
@@ -102,6 +106,10 @@ fn placeholder(here: Option<View>) -> &'static str {
 
 const WIDTH: f32 = 560.0;
 const ROWS: usize = 16;
+/// Fewer results than this, and the guide's text is searched too.
+const FEW: usize = 4;
+/// At most this many guide sections.
+const GUIDE_ROWS: usize = 4;
 const RECOMMEND_AFTER: f64 = 0.2;
 const ROW_H: f32 = 34.0;
 const FIELD_H: f32 = 30.0;
@@ -230,8 +238,12 @@ pub fn ui(
     } else {
         Vec::new()
     };
+    // Whether a result answers every word typed (a phrase like "frame 12"
+    // does).
+    let mut complete = !results.is_empty();
     if typed || recommend {
         let hits = search::rank(entries, &st.query, here, uses);
+        complete |= hits.iter().any(|hit| hit.complete);
         let limit = if typed { usize::MAX } else { ROWS };
         results.extend(
             hits.iter()
@@ -239,6 +251,35 @@ pub fn ui(
                 .filter(|hit| !matches!(entries[hit.index].command, Command::UndoThrough(_)))
                 .map(|hit| entries[hit.index].clone()),
         );
+    }
+    // Few results, or none that matches every word: look in the guide's
+    // text too, so the search still leads somewhere. Sections that match
+    // every word go first when no result does.
+    if typed && (results.len() < FEW || !complete) {
+        let query = st.query.trim_start().to_owned();
+        if st.guide.as_ref().is_none_or(|(q, _)| *q != query) {
+            if let Some(hits) = crate::guide_search::search(&query, GUIDE_ROWS) {
+                let found = hits
+                    .into_iter()
+                    .map(|hit| {
+                        let key =
+                            format!("guide.{}.{}", hit.slug, hit.anchor.as_deref().unwrap_or(""));
+                        Entry::new(
+                            &format!("Manual: {}", hit.title),
+                            search::Kind::Manual,
+                            Command::OpenManual(hit.slug, hit.anchor),
+                            &key,
+                        )
+                    })
+                    .collect();
+                st.guide = Some((query, found));
+            }
+        }
+        if let Some((_, found)) = &st.guide {
+            results.retain(|r| !found.iter().any(|g| g.command == r.command));
+            let at = if complete { results.len() } else { 0 };
+            results.splice(at..at, found.iter().cloned());
+        }
     }
     if st.query.trim().eq_ignore_ascii_case("undo") {
         let mut index = results
@@ -913,5 +954,53 @@ mod tests {
         ]);
         harness.run_steps(5);
         assert!(harness.state().0.scroll_offset > before);
+    }
+
+    /// Few results: the guide's text is searched too, and its sections come
+    /// after the results. Plenty of results: the guide isn't searched.
+    #[test]
+    fn few_results_add_sections_from_the_guide() {
+        crate::guide_search::build_now();
+        let run = |query: &str, many: bool| {
+            let mut state = PaletteState::new(Pos2::new(390.0, 54.0), Some(View::Camera));
+            state.query = query.into();
+            let n = if many { 6 } else { 1 };
+            let entries: Vec<_> = (0..n)
+                .map(|i| {
+                    Entry::new(
+                        &format!("Flush thing {i}"),
+                        search::Kind::Action,
+                        Command::GoToFrame(i + 1),
+                        &format!("flush.{i}"),
+                    )
+                })
+                .collect();
+            let mut harness = Harness::builder()
+                .with_size(Vec2::new(800.0, 620.0))
+                .with_context_setup(|ctx| {
+                    theme::apply(ctx);
+                    theme::set_motion(ctx, false);
+                })
+                .build_ui_state(
+                    |ui, (state, entries)| {
+                        super::ui(ui.ctx(), state, entries, &|_| 0, Profile::Symphony);
+                    },
+                    (state, entries),
+                );
+            harness.run_steps(2);
+            harness.state().0.guide.clone()
+        };
+        let (query, found) = run("flush", false).expect("searched the guide");
+        assert_eq!(query, "flush");
+        assert!(found
+            .iter()
+            .any(|e| matches!(e.command, Command::OpenManual("projects", _))));
+        assert!(run("flush", true).is_none(), "plenty of results");
+        // Plenty of results, but none with both words: the guide's
+        // sections that have both are searched (and lead).
+        let (_, found) = run("flush disk", true).expect("searched the guide");
+        assert!(found
+            .iter()
+            .any(|e| matches!(e.command, Command::OpenManual("projects", _))));
     }
 }

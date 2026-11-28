@@ -68,6 +68,10 @@ Press `Tab` anywhere (both profiles). Type a few words and press `Enter`.
 - Search finds **actions** ("onion skin", "flip horizontal"), **nodes to
   add** ("blur", "peg"), **layers**, **colours**, **brush presets**,
   **bookmarks**, and pages of this manual.
+- When only a few results turn up, or none of them matches all your
+  words, Search also looks through the text of this manual and lists the
+  sections that mention your words ("recover a crash" finds **Autosave and
+  recovery**). Choose one to open the manual at that section.
 - Results that fit the view under the pointer come first, then the ones
   you pick most often. **Edit → Preferences → Interface → Forget search
   history** resets that.
