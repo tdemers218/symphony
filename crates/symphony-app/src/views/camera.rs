@@ -37,6 +37,11 @@ pub struct CanvasState {
     fit_pending: bool,
     /// Degrees, clockwise.
     rotation: f32,
+    /// Hold-a-letter adjusting: frame steps not yet whole.
+    adjust_frames: f32,
+    /// After adjusting, egui's smoothed scroll keeps trickling in for a
+    /// few frames: ignore it until it stops, so the view doesn't pan.
+    adjust_tail: bool,
     active: Option<Active>,
     /// An eraser drag in progress.
     erasing: Option<Erasing>,
@@ -79,6 +84,8 @@ impl Default for CanvasState {
             framing: 1.0,
             fit_pending: true,
             rotation: 0.0,
+            adjust_frames: 0.0,
+            adjust_tail: false,
             active: None,
             erasing: None,
             line_edit: None,
@@ -1450,9 +1457,50 @@ pub fn ui(
             i.modifiers.alt,
         )
     });
+    // Symphony profile: a held letter turns the wheel (or a drag) into a
+    // value control instead of panning or drawing (adjust.rs).
+    let adjusting = (profile == Profile::Symphony
+        && (response.contains_pointer()
+            || response.dragged()
+            || crate::adjust::shot_held().is_some()))
+    .then(|| crate::adjust::held(ui.ctx()))
+    .flatten();
     let middle = response.dragged_by(egui::PointerButton::Middle);
-    let navigating = space || middle || s.tool == Tool::Hand && s.onion.alignment_edit.is_none();
-    if response.hovered() || response.dragged() {
+    let navigating = adjusting.is_none()
+        && (space || middle || s.tool == Tool::Hand && s.onion.alignment_edit.is_none());
+    if adjusting.is_none() && state.adjust_tail {
+        state.adjust_tail = scroll != Vec2::ZERO;
+    }
+    if let Some(what) = adjusting {
+        state.adjust_tail = true;
+        // A wheel notch is one step (read from the raw events: egui's
+        // smoothed scroll spreads a notch over frames); a drag, one step per
+        // 8 points right or up.
+        let notches: f32 = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::MouseWheel { unit, delta, .. } => Some(
+                        (delta.x + delta.y)
+                            * match unit {
+                                egui::MouseWheelUnit::Point => 1.0 / 40.0,
+                                egui::MouseWheelUnit::Line => 1.0,
+                                egui::MouseWheelUnit::Page => 5.0,
+                            },
+                    ),
+                    _ => None,
+                })
+                .sum()
+        });
+        let drag = response.drag_delta();
+        let steps = notches + (drag.x - drag.y) / 8.0;
+        let pointer = response.hover_pos().unwrap_or(rect.center());
+        if steps != 0.0 {
+            adjust(ui.ctx(), state, s, rect, pointer, what, steps);
+            crate::adjust::mark_used(ui.ctx());
+        }
+        adjust_readout(ui, s, state, pointer, what);
+    } else if (response.hovered() || response.dragged()) && !state.adjust_tail {
         if let Some(p) = response.hover_pos() {
             if zoom_delta != 1.0 {
                 zoom_at(state, rect, p, zoom_delta);
@@ -1490,8 +1538,10 @@ pub fn ui(
     let px = 1.0 / scale_of(view).max(1e-6);
 
     let aligning = s.onion.alignment_edit.is_some();
-    let navigating_now =
-        aligning || navigating || response.drag_stopped_by(egui::PointerButton::Middle);
+    let navigating_now = aligning
+        || navigating
+        || adjusting.is_some()
+        || response.drag_stopped_by(egui::PointerButton::Middle);
     let (tilt_busy, tilt_overlay) = if navigating_now {
         (false, Vec::new())
     } else {
@@ -2436,6 +2486,141 @@ pub fn ui(
     }
     painter.extend(tilt_overlay);
     bottom_toolbar(ui, state, profile);
+}
+
+/// Change what `what` controls by `steps` (fractional: a wheel notch or a
+/// short drag is one).
+fn adjust(
+    ctx: &egui::Context,
+    state: &mut CanvasState,
+    s: &mut Session,
+    rect: Rect,
+    pointer: Pos2,
+    what: crate::adjust::Adjust,
+    steps: f32,
+) {
+    use crate::adjust::{Adjust, ColourRun};
+    use symphony_core::colour::Oklch;
+    match what {
+        Adjust::Size => s.scale_tool_size(|w| w * 1.08_f32.powf(steps)),
+        Adjust::Smoothing => {
+            let b = s.tool_settings_mut();
+            b.smoothing = (b.smoothing + 0.02 * steps).clamp(0.0, 0.95);
+        }
+        Adjust::Zoom => zoom_at(state, rect, pointer, 1.08_f32.powf(steps)),
+        Adjust::Rotate => state.rotate_by(3.0 * steps),
+        Adjust::Frame => {
+            state.adjust_frames += steps;
+            let whole = state.adjust_frames.trunc();
+            if whole != 0.0 {
+                state.adjust_frames -= whole;
+                let next = (s.frame as f32 + whole).clamp(1.0, s.length() as f32);
+                s.frame = next as u32;
+            }
+        }
+        Adjust::Hue | Adjust::Saturation | Adjust::Lightness | Adjust::Opacity => {
+            // Each hold makes one new colour from the current one.
+            let mut run = crate::adjust::colour_run(ctx).unwrap_or_else(|| {
+                let base = s.doc.swatch_rgba(s.swatch);
+                let [r, g, b, a] = base;
+                let made = s.add_colour("Add colour", format!("#{r:02X}{g:02X}{b:02X}"), base);
+                ColourRun {
+                    made,
+                    lch: Oklch::from_srgb([r, g, b]),
+                    alpha: f32::from(a) / 255.0,
+                }
+            });
+            match what {
+                Adjust::Hue => run.lch.h = (run.lch.h + 2.0 * steps).rem_euclid(360.0),
+                Adjust::Saturation => {
+                    let edge = Oklch::max_chroma(run.lch.l, run.lch.h);
+                    run.lch.c = (run.lch.c + 0.004 * steps).clamp(0.0, edge.max(0.0));
+                }
+                Adjust::Lightness => run.lch.l = (run.lch.l + 0.01 * steps).clamp(0.0, 1.0),
+                _ => run.alpha = (run.alpha + 0.02 * steps).clamp(0.0, 1.0),
+            }
+            let [r, g, b] = run.lch.to_srgb();
+            let a = (run.alpha * 255.0).round() as u8;
+            s.set_swatch(run.made, [r, g, b, a]);
+            crate::adjust::set_colour_run(ctx, run);
+        }
+    }
+}
+
+/// While a letter is held: what it adjusts and its value, by the pointer.
+fn adjust_readout(
+    ui: &egui::Ui,
+    s: &Session,
+    state: &CanvasState,
+    pointer: Pos2,
+    what: crate::adjust::Adjust,
+) {
+    use crate::adjust::Adjust;
+    let value = match what {
+        Adjust::Size => {
+            let b = match s.tool {
+                Tool::Pencil => &s.pencil,
+                Tool::Eraser => &s.eraser,
+                _ => &s.brush,
+            };
+            format!("{:.1}", b.max_width)
+        }
+        Adjust::Smoothing => {
+            let b = match s.tool {
+                Tool::Pencil => &s.pencil,
+                Tool::Eraser => &s.eraser,
+                _ => &s.brush,
+            };
+            format!("{:.0}%", b.smoothing * 100.0)
+        }
+        Adjust::Zoom => format!("{:.0}%", state.zoom * 100.0),
+        Adjust::Rotate => format!("{:.0}°", state.rotation),
+        Adjust::Frame => format!("{}", s.frame),
+        Adjust::Hue | Adjust::Saturation | Adjust::Lightness | Adjust::Opacity => {
+            let [r, g, b, a] = s.doc.swatch_rgba(s.swatch);
+            let lch = symphony_core::colour::Oklch::from_srgb([r, g, b]);
+            match what {
+                Adjust::Hue => format!("{:.0}°", lch.h),
+                Adjust::Saturation => format!("{:.3}", lch.c),
+                Adjust::Lightness => format!("{:.0}%", lch.l * 100.0),
+                _ => format!("{:.0}%", f32::from(a) / 2.55),
+            }
+        }
+    };
+    let text = if crate::adjust::used(ui.ctx()) {
+        format!("{}  {value}", what.name())
+    } else {
+        format!("{}  {value}   · scroll or drag", what.name())
+    };
+    let painter = ui.ctx().layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::unique("adjust-readout"),
+    ));
+    let galley = painter.layout_no_wrap(text, theme::body(), theme::TEXT_PRIMARY);
+    let chip = if what.is_colour() { 18.0 } else { 0.0 };
+    let pad = egui::vec2(10.0, 6.0);
+    let size =
+        galley.size() + pad * 2.0 + egui::vec2(chip + if chip > 0.0 { 6.0 } else { 0.0 }, 0.0);
+    let at = pointer + egui::vec2(18.0, 18.0);
+    let frame = Rect::from_min_size(at, size);
+    painter.rect_filled(frame, theme::RADIUS_FLOATING, theme::GLASS_FLOATING);
+    if chip > 0.0 {
+        let [r, g, b, a] = s.doc.swatch_rgba(s.swatch);
+        let c = Rect::from_min_size(
+            frame.min + egui::vec2(pad.x, (size.y - chip) / 2.0),
+            egui::vec2(chip, chip),
+        );
+        painter.rect_filled(
+            c,
+            theme::inside(theme::RADIUS_FLOATING, (size.y - chip) as u8 / 2),
+            Color32::from_rgba_unmultiplied(r, g, b, a),
+        );
+    }
+    painter.galley(
+        frame.min + pad + egui::vec2(chip + if chip > 0.0 { 6.0 } else { 0.0 }, 0.0),
+        galley,
+        theme::TEXT_PRIMARY,
+    );
 }
 
 fn zoom_at(state: &mut CanvasState, rect: Rect, p: Pos2, factor: f32) {

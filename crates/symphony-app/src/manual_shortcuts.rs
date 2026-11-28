@@ -96,6 +96,25 @@ pub fn markdown() -> String {
          | `Ctrl+Enter` | Finish typing with the Text tool (`Escape` cancels) |\n\
          | `Escape` | Cancel a drag in the Node view or an onion-skin alignment; finish editing a Smart Chart |\n\n",
     );
+    out.push_str(
+        "## Hold a letter and scroll\n\n\
+         In the Symphony profile, hold one of these letters over the Drawing or Camera \
+         view and turn the scroll wheel, or drag (handy with a pen: right or up \
+         increases), to change a value. A box by the pointer shows it. The letter's own \
+         shortcut still works when you tap it: it runs when the key comes up, if you \
+         didn't scroll or drag. Colour changes make a new colour, so art already painted \
+         keeps its colour.\n\n\
+         | Hold | Scroll or drag to change |\n\
+         | --- | --- |\n",
+    );
+    for (key, what) in crate::adjust::KEYS {
+        out.push_str(&format!(
+            "| {} | {} |\n",
+            code(key.symbol_or_name()),
+            what.description()
+        ));
+    }
+    out.push('\n');
     let order = [
         Scope::Global,
         Scope::Viewport,

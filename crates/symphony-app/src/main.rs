@@ -3,6 +3,7 @@
 //! cards, and the status bar. Shortcuts come only from the keymap
 //! (ENGINEERING E4.3). Saving and autosave run off the main thread (E5.2).
 
+mod adjust;
 mod app_icon;
 mod audio;
 mod backdrop;
@@ -319,6 +320,9 @@ struct SymphonyApp {
     manual: views::manual::ManualState,
     colour_lab: views::colour_lab::LabState,
     quick_colour: views::colour_picker::Quick,
+    /// A shortcut whose key is also an adjust key (adjust.rs): it runs when
+    /// the key comes up, unless the key was used to adjust something.
+    deferred_tap: Option<Action>,
     timing: timing::TimingState,
     export: export::ExportDialog,
     maximised: Option<View>,
@@ -1107,6 +1111,7 @@ impl SymphonyApp {
             manual: Default::default(),
             colour_lab: Default::default(),
             quick_colour: Default::default(),
+            deferred_tap: None,
             timing: Default::default(),
             export: Default::default(),
             maximised: None,
@@ -1810,6 +1815,25 @@ impl SymphonyApp {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        // A held adjust key came up: name the colour it made, and run its
+        // own shortcut if it wasn't used to adjust.
+        if crate::adjust::held(ctx).is_none() {
+            if let Some(run) = crate::adjust::end_colour_run(ctx) {
+                let [r, g, b, _] = self.s.doc.swatch_rgba(run.made);
+                self.s
+                    .rename_swatch(run.made, &format!("#{r:02X}{g:02X}{b:02X}"));
+            }
+        }
+        if let Some(action) = self.deferred_tap {
+            let key = keymap::binding(self.profile, action).map(|b| b.key);
+            if !key.is_some_and(|k| ctx.input(|i| i.key_down(k))) {
+                self.deferred_tap = None;
+                if !crate::adjust::take_used(ctx) {
+                    self.run(ctx, action);
+                    ctx.request_repaint();
+                }
+            }
+        }
         if self.palette.is_some() || ctx.text_edit_focused() {
             return;
         }
@@ -1959,6 +1983,19 @@ impl SymphonyApp {
                 if tool.is_some_and(|tool| !tool.fits(self.s.tool_context())) {
                     continue;
                 }
+            }
+            // Over the canvas, a plain adjust letter waits for its key to come
+            // up: held, it adjusts instead (adjust.rs).
+            if symphony
+                && canvas
+                && keymap::binding(self.profile, action)
+                    .is_some_and(|b| b.mods.is_none() && crate::adjust::is_key(b.key))
+            {
+                if self.deferred_tap.is_none() {
+                    crate::adjust::take_used(ctx);
+                    self.deferred_tap = Some(action);
+                }
+                continue;
             }
             if symphony && matches!(action, Action::ZoomIn | Action::ZoomOut) {
                 match hovered {
@@ -3810,21 +3847,7 @@ impl SymphonyApp {
 
     /// Change the current drawing tool's maximum size (minimum follows).
     fn set_tool_size(&mut self, f: impl Fn(f32) -> f32) {
-        let min = if self.s.tool == Tool::Eraser {
-            1.0
-        } else {
-            0.5
-        };
-        let b = match self.s.tool {
-            Tool::Pencil => &mut self.s.pencil,
-            Tool::Eraser => &mut self.s.eraser,
-            _ => &mut self.s.brush,
-        };
-        let old = b.max_width.max(0.01);
-        let new = f(old).clamp(min, panels::MAX_TOOL_SIZE);
-        b.min_width = (b.min_width * new / old).min(new);
-        b.max_width = new;
-        self.s.notice = Some(format!("Tool size {new:.1}"));
+        self.s.scale_tool_size(f);
     }
 
     /// File > Import…: pick any files Symphony can bring in.

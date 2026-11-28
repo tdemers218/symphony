@@ -17,29 +17,28 @@ pub struct Rig {
     pub s: Session,
     pub canvas: CanvasState,
     samples: Vec<PenSample>,
+    profile: Profile,
 }
 
 pub fn rig() -> Harness<'static, Rig> {
+    rig_in(Profile::Harmony)
+}
+
+pub fn rig_in(profile: Profile) -> Harness<'static, Rig> {
     let mut s = Session::new_scene();
     s.animate = false;
     let rig = Rig {
         s,
         canvas: CanvasState::default(),
         samples: Vec::new(),
+        profile,
     };
     let mut h = Harness::builder()
         .with_size(Vec2::new(1000.0, 700.0))
         .build_ui_state(
             |ui, r: &mut Rig| {
                 let samples = std::mem::take(&mut r.samples);
-                camera::ui(
-                    ui,
-                    &mut r.s,
-                    &mut r.canvas,
-                    &samples,
-                    false,
-                    Profile::Harmony,
-                );
+                camera::ui(ui, &mut r.s, &mut r.canvas, &samples, false, r.profile);
             },
             rig,
         );
@@ -3133,4 +3132,99 @@ fn holding_the_key_picks_and_letting_go_closes() {
     press(&mut h, false);
     h.run_steps(2);
     assert!(!h.state().1.is_open(), "letting go of a held key closes it");
+}
+
+fn hold(h: &mut Harness<'static, Rig>, key: egui::Key, pressed: bool) {
+    h.event(egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+}
+
+fn wheel(h: &mut Harness<'static, Rig>, notches: f32) {
+    let centre = h.state().canvas.to_screen(0.0, 0.0);
+    h.event(egui::Event::PointerMoved(centre));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, 40.0 * notches),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.run_steps(2);
+}
+
+#[test]
+fn hold_b_and_scroll_changes_the_brush_size() {
+    let mut h = rig_in(Profile::Symphony);
+    h.state_mut().s.tool = Tool::Brush;
+    let before = h.state().s.brush.max_width;
+    let pan = h.state().canvas.to_screen(0.0, 0.0);
+    hold(&mut h, egui::Key::B, true);
+    wheel(&mut h, 3.0);
+    hold(&mut h, egui::Key::B, false);
+    h.run_steps(1);
+    let after = h.state().s.brush.max_width;
+    assert!(after > before * 1.2, "{before} -> {after}");
+    // The wheel adjusted instead of panning.
+    assert_eq!(h.state().canvas.to_screen(0.0, 0.0), pan);
+}
+
+#[test]
+fn hold_h_and_scroll_makes_a_new_colour_with_another_hue() {
+    use symphony_core::colour::Oklch;
+    let mut h = rig_in(Profile::Symphony);
+    let first = h.state().s.swatch;
+    let before = h.state().s.doc.swatch_rgba(first);
+    let count = h.state().s.doc.palette.swatches.len();
+    hold(&mut h, egui::Key::H, true);
+    wheel(&mut h, 10.0);
+    wheel(&mut h, 5.0);
+    hold(&mut h, egui::Key::H, false);
+    h.run_steps(1);
+    let s = &h.state().s;
+    // One new colour for the whole hold; the old one is untouched.
+    assert_eq!(s.doc.palette.swatches.len(), count + 1);
+    assert_eq!(s.doc.swatch_rgba(first), before);
+    assert_ne!(s.swatch, first);
+    let hue = |c: [u8; 4]| Oklch::from_srgb([c[0], c[1], c[2]]).h;
+    let moved = (hue(s.doc.swatch_rgba(s.swatch)) - hue(before) + 540.0).rem_euclid(360.0) - 180.0;
+    assert!(moved.abs() > 10.0, "hue moved {moved}");
+}
+
+#[test]
+fn a_held_adjust_key_stops_the_pen_drawing() {
+    let mut h = rig_in(Profile::Symphony);
+    h.state_mut().s.tool = Tool::Brush;
+    hold(&mut h, egui::Key::B, true);
+    drag(
+        &mut h,
+        &line((-100.0, 0.0), (100.0, 0.0), 10),
+        1.0,
+        PenTool::Pen,
+    );
+    hold(&mut h, egui::Key::B, false);
+    assert!(strokes(&h, 0).is_empty());
+    // Without the key, the same drag draws.
+    drag(
+        &mut h,
+        &line((-100.0, 0.0), (100.0, 0.0), 10),
+        1.0,
+        PenTool::Pen,
+    );
+    assert_eq!(strokes(&h, 0).len(), 1);
+}
+
+#[test]
+fn the_harmony_profile_keeps_plain_letters_and_scrolling() {
+    let mut h = rig();
+    h.state_mut().s.tool = Tool::Brush;
+    let before = h.state().s.brush.max_width;
+    hold(&mut h, egui::Key::B, true);
+    wheel(&mut h, 3.0);
+    hold(&mut h, egui::Key::B, false);
+    assert_eq!(h.state().s.brush.max_width, before);
 }

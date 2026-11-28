@@ -52,7 +52,10 @@ opacity**, **Tip angle**, **Turn tip with the stroke** and **Paper grain
 scale**.
 
 `+` and `-` change the brush size while the pointer is over the canvas
-(Symphony profile).
+(Symphony profile). You can also hold `B` and turn the scroll wheel, or
+hold `B` and drag right or up with the pen; `M` does the same for
+smoothing. Other letters change the colour, zoom, rotation and frame the
+same way: see [Hold a letter and scroll](shortcuts.md#hold-a-letter-and-scroll).
 
 ## Pencil
 

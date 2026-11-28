@@ -22,6 +22,22 @@ Symphony also keeps a few keys that every tool understands:
 | `Ctrl+Enter` | Finish typing with the Text tool (`Escape` cancels) |
 | `Escape` | Cancel a drag in the Node view or an onion-skin alignment; finish editing a Smart Chart |
 
+## Hold a letter and scroll
+
+In the Symphony profile, hold one of these letters over the Drawing or Camera view and turn the scroll wheel, or drag (handy with a pen: right or up increases), to change a value. A box by the pointer shows it. The letter's own shortcut still works when you tap it: it runs when the key comes up, if you didn't scroll or drag. Colour changes make a new colour, so art already painted keeps its colour.
+
+| Hold | Scroll or drag to change |
+| --- | --- |
+| `B` | The current tool's size |
+| `M` | The current tool's smoothing |
+| `H` | Hue: makes a new colour from the current one |
+| `S` | Saturation: makes a new colour from the current one |
+| `L` | Lightness: makes a new colour from the current one |
+| `O` | Opacity: makes a new colour from the current one |
+| `Z` | Zoom, around the pointer |
+| `R` | Rotate the view |
+| `F` | Go forward or back through the frames |
+
 ## Anywhere
 
 | Action | Symphony | Harmony |

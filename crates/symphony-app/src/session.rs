@@ -3525,6 +3525,27 @@ impl Session {
         self.swatch = id;
     }
 
+    /// The current tool's size (Pencil, Eraser, or the Brush for the
+    /// rest), changed by `f` and kept in range; the minimum follows.
+    pub fn scale_tool_size(&mut self, f: impl Fn(f32) -> f32) {
+        let min = if self.tool == Tool::Eraser { 1.0 } else { 0.5 };
+        let b = self.tool_settings_mut();
+        let old = b.max_width.max(0.01);
+        let new = f(old).clamp(min, crate::views::panels::MAX_TOOL_SIZE);
+        b.min_width = (b.min_width * new / old).min(new);
+        b.max_width = new;
+        self.notice = Some(format!("Tool size {new:.1}"));
+    }
+
+    /// The settings of the tool in use: Pencil, Eraser, or the Brush.
+    pub fn tool_settings_mut(&mut self) -> &mut BrushSettings {
+        match self.tool {
+            Tool::Pencil => &mut self.pencil,
+            Tool::Eraser => &mut self.eraser,
+            _ => &mut self.brush,
+        }
+    }
+
     /// Add a colour to the palette and make it current.
     pub fn add_colour(&mut self, undo_name: &str, name: String, rgba: [u8; 4]) -> Id {
         let [r, g, b, opacity] = rgba;
