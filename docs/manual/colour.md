@@ -139,7 +139,7 @@ line to recolour the line.
 | --- | --- | --- | --- |
 | Paint | `P` | `Alt+I` | Fills an area, or recolours it if it's already painted. |
 | Paint Unpainted | `Y` | `Alt+Y` | Fills only empty areas and leaves painted ones alone. |
-| Repaint | `R` | `Alt+R` | Recolours only areas that are already painted. |
+| Repaint | `Shift+P` | `Alt+R` | Recolours only areas that are already painted. |
 | Unpaint | `U` | `Alt+U` | Removes the colour from an area. |
 
 Options in **Tool Properties**:

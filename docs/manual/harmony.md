@@ -28,7 +28,7 @@ If you'd like to try the Symphony profile, these are all the differences:
 | Tool keys | Harmony's | `S` Select, `B` Brush, `E` Eraser, `L` Line, `T` Text, `P` Paint, `C` Cutter, `G` Close Gap, `D` Dropper, `N` Line Editor, `X` Transform, `H` Hand, `Z` Zoom, over Drawing and Camera |
 | Zoom | Harmony's | `1` zooms in and `2` zooms out in Drawing, Camera and Node |
 | `+` and `-` | Exposure | Brush size over Drawing and Camera; exposure over Timeline and Xsheet |
-| Drawing and Camera | Harmony's | `R` Repaint, `U` Unpaint, `Y` Paint Unpainted, `O` onion skin, `M` mirror, `I` show selected points, `V` preview art layers, `Shift+R` render effects (Camera) |
+| Drawing and Camera | Harmony's | `Shift+P` Repaint, `U` Unpaint, `Y` Paint Unpainted, `O` onion skin, `M` mirror, `I` show selected points, `V` preview art layers, `Shift+R` render effects (Camera) |
 | Timeline and Xsheet | Harmony's | `A` auto-key, `C` clone, `D` duplicate, `I` insert in-between, `K` set key, `Shift+K` delete key, `L` add layer, `N` new drawing frame, `V` layer visibility |
 | Node view | Menus and Search | `A` arrange, `P` properties, `R` reset view, `V` render preview |
 | Smart Charts | Search and the point bar | `Shift+B`, `Shift+H`, `[`, `]`, arrows, `Escape` while a chart is edited |

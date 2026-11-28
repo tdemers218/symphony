@@ -28,14 +28,12 @@ In the Symphony profile, hold one of these letters over the Drawing or Camera vi
 
 | Hold | Scroll or drag to change |
 | --- | --- |
-| `W` | The current tool's size |
+| `R` | Radius: the current tool's size |
 | `M` | The current tool's smoothing |
-| `H` | Hue: makes a new colour from the current one |
-| `S` | Saturation: makes a new colour from the current one |
-| `L` | Lightness: makes a new colour from the current one |
-| `O` | Opacity: makes a new colour from the current one |
-| `Z` | Zoom, around the pointer |
-| `R` | Rotate the view |
+| `W` | Hue, around the colour wheel: makes a new colour |
+| `I` | Intensity (saturation): makes a new colour |
+| `V` | Value (lightness): makes a new colour |
+| `O` | Opacity: makes a new colour |
 | `F` | Go forward or back through the frames |
 
 ## Anywhere
@@ -119,7 +117,7 @@ The Smart Chart keys work only while a chart is being edited; see [Smart Charts]
 | Eraser | `E` | `Alt+E` |
 | Paint | `P` | `Alt+I` |
 | Paint Unpainted | `Y` | `Alt+Y` |
-| Repaint | `R` | `Alt+R` |
+| Repaint | `Shift+P` | `Alt+R` |
 | Unpaint | `U` | `Alt+U` |
 | Close Gap | `G` | `Alt+C` |
 | Show Strokes | `K` | `K` |

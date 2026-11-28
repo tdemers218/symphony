@@ -1,11 +1,12 @@
 //! Hold a letter over the Drawing or Camera view and turn the scroll wheel
 //! (or drag, which suits a pen) to change a value: brush size, smoothing,
-//! the colour's hue, saturation, lightness and opacity, the view's zoom
-//! and rotation, or the frame. Symphony profile only (DESIGN §11.1).
+//! the colour's hue, saturation, lightness and opacity, or the frame.
+//! Symphony profile only (DESIGN §11.1). Zoom and rotation are on the Zoom
+//! and Hand tools' keys (tool_hold.rs).
 //!
-//! A held key doesn't fire its usual shortcut: tapping S still picks
-//! Select, but the tool changes when the key comes back up, and only if the
-//! key wasn't used to adjust something.
+//! A held key doesn't fire its usual shortcut: tapping O still turns onion
+//! skin on or off, but when the key comes back up, and only if the key
+//! wasn't used to adjust something.
 //!
 //! Colour changes make a **new** colour, like the quick picker (Q): each
 //! hold starts one from the current colour, so art already painted never
@@ -28,18 +29,22 @@ pub enum Adjust {
     Frame,
 }
 
-/// The keys, chosen to read as the value's name (W for width). Each is a
-/// plain letter with no modifier. Not B: a held tool key keeps its drag
-/// for drawing and sizes the tool with the wheel instead (tool_hold.rs).
-pub const KEYS: [(Key, Adjust); 9] = [
-    (Key::W, Adjust::Size),
+/// The keys. None is a tool's key: a held tool key is the tool for a
+/// moment (tool_hold.rs), and its wheel sizes the tool, zooms (Zoom) or
+/// turns the view (Hand). A few share a letter with an on/off toggle
+/// (Onion skin, Mirror, Show selected points, Preview art layers), whose
+/// tap still works, a moment later, when the key comes up.
+///
+/// R radius; W the colour wheel (hue); I intensity (saturation); V value
+/// (lightness); O opacity; M smoothing; F frame. Each is a plain letter
+/// with no modifier.
+pub const KEYS: [(Key, Adjust); 7] = [
+    (Key::R, Adjust::Size),
     (Key::M, Adjust::Smoothing),
-    (Key::H, Adjust::Hue),
-    (Key::S, Adjust::Saturation),
-    (Key::L, Adjust::Lightness),
+    (Key::W, Adjust::Hue),
+    (Key::I, Adjust::Saturation),
+    (Key::V, Adjust::Lightness),
     (Key::O, Adjust::Opacity),
-    (Key::Z, Adjust::Zoom),
-    (Key::R, Adjust::Rotate),
     (Key::F, Adjust::Frame),
 ];
 
@@ -63,12 +68,12 @@ impl Adjust {
     #[cfg(test)]
     pub fn description(self) -> &'static str {
         match self {
-            Adjust::Size => "The current tool's size",
+            Adjust::Size => "Radius: the current tool's size",
             Adjust::Smoothing => "The current tool's smoothing",
-            Adjust::Hue => "Hue: makes a new colour from the current one",
-            Adjust::Saturation => "Saturation: makes a new colour from the current one",
-            Adjust::Lightness => "Lightness: makes a new colour from the current one",
-            Adjust::Opacity => "Opacity: makes a new colour from the current one",
+            Adjust::Hue => "Hue, around the colour wheel: makes a new colour",
+            Adjust::Saturation => "Intensity (saturation): makes a new colour",
+            Adjust::Lightness => "Value (lightness): makes a new colour",
+            Adjust::Opacity => "Opacity: makes a new colour",
             Adjust::Zoom => "Zoom, around the pointer",
             Adjust::Rotate => "Rotate the view",
             Adjust::Frame => "Go forward or back through the frames",

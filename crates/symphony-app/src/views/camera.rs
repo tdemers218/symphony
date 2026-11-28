@@ -1474,17 +1474,16 @@ pub fn ui(
     if adjusting.is_none() && state.adjust_tail {
         state.adjust_tail = scroll != Vec2::ZERO;
     }
-    // A tool's key held over the view (tool_hold.rs): the wheel sizes the
-    // tool, and the drag still draws with it.
-    let sizing = adjusting.is_none()
+    // A tool's key held over the view (tool_hold.rs): the wheel sizes a
+    // drawing tool, zooms with Zoom and turns the view with Hand; the drag
+    // still uses the tool.
+    let sizing = (adjusting.is_none()
         && profile == Profile::Symphony
         && response.contains_pointer()
-        && crate::tool_hold::key_down(ui.ctx())
-        && matches!(
-            s.tool,
-            Tool::Brush | Tool::Pencil | Tool::Line | Tool::Eraser
-        );
-    if !sizing {
+        && crate::tool_hold::key_down(ui.ctx()))
+    .then(|| held_tool_wheel(s.tool))
+    .flatten();
+    if sizing.is_none() {
         state.sized = false;
     }
     if let Some(what) = adjusting {
@@ -1499,18 +1498,17 @@ pub fn ui(
         }
         let hint = !crate::adjust::used(ui.ctx());
         adjust_readout(ui, s, state, pointer, what, hint);
-    } else if sizing {
+    } else if let Some(what) = sizing {
         state.adjust_tail = true;
         let steps = wheel_notches(ui);
         let pointer = response.hover_pos().unwrap_or(rect.center());
         if steps != 0.0 {
-            let what = crate::adjust::Adjust::Size;
             adjust(ui.ctx(), state, s, rect, pointer, what, steps);
             crate::tool_hold::mark_resized(ui.ctx());
             state.sized = true;
         }
         if state.sized {
-            adjust_readout(ui, s, state, pointer, crate::adjust::Adjust::Size, false);
+            adjust_readout(ui, s, state, pointer, what, false);
         }
     } else if (response.hovered() || response.dragged()) && !state.adjust_tail {
         if let Some(p) = response.hover_pos() {
@@ -1537,6 +1535,17 @@ pub fn ui(
     if s.tool == Tool::Zoom && response.clicked() {
         if let Some(p) = response.interact_pointer_pos() {
             zoom_at(state, rect, p, if alt { 0.8 } else { 1.25 });
+        }
+    }
+    // Scrubby zoom: drag right or up to zoom in around where the drag
+    // began (a pen has no wheel).
+    if s.tool == Tool::Zoom
+        && adjusting.is_none()
+        && response.dragged_by(egui::PointerButton::Primary)
+    {
+        if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
+            let d = response.drag_delta();
+            zoom_at(state, rect, at, 1.01_f32.powf(d.x - d.y));
         }
     }
 
@@ -2560,6 +2569,17 @@ fn adjust(
 }
 
 /// While a letter is held: what it adjusts and its value, by the pointer.
+/// What the wheel changes while `tool`'s key is held.
+fn held_tool_wheel(tool: Tool) -> Option<crate::adjust::Adjust> {
+    use crate::adjust::Adjust;
+    match tool {
+        Tool::Brush | Tool::Pencil | Tool::Line | Tool::Eraser => Some(Adjust::Size),
+        Tool::Zoom => Some(Adjust::Zoom),
+        Tool::Hand => Some(Adjust::Rotate),
+        _ => None,
+    }
+}
+
 /// The wheel's turn this frame in notches, read from the raw events (egui's
 /// smoothed scroll spreads a notch over frames).
 fn wheel_notches(ui: &egui::Ui) -> f32 {

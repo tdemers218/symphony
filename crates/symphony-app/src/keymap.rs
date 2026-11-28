@@ -648,7 +648,8 @@ fn symphony(action: Action) -> Option<Binding> {
         Action::ToggleCameraEffects => b(Key::R, SHIFT),
         Action::ToggleAutoKey => b(Key::A, NONE),
         Action::ToggleLayerVisible => b(Key::V, NONE),
-        Action::ToolRepaint => b(Key::R, NONE),
+        // R is the size letter (adjust.rs); Repaint sits with Paint.
+        Action::ToolRepaint => b(Key::P, SHIFT),
         Action::ToolUnpaint => b(Key::U, NONE),
         Action::ToolPaintUnpainted => b(Key::Y, NONE),
         Action::ToggleOnionSkin => b(Key::O, NONE),

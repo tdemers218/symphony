@@ -37,10 +37,9 @@ that one stays.
 
 While you hold a tool's key over the Drawing or Camera view, the scroll
 wheel sizes that tool: hold `B` and scroll for the brush size, hold `E`
-and scroll for the eraser's. Dragging still draws or erases. Over the
-canvas, `L`, `S`, `H`, `Z` and `R` held change a value instead (see
-[Hold a letter and scroll](shortcuts.md#hold-a-letter-and-scroll)); tapped,
-they still pick their tools.
+and scroll for the eraser's. Dragging still draws or erases. Hold `Z` and
+the wheel zooms; hold `H` and it turns the view. The Zoom tool also zooms
+when you drag with it (right or up zooms in).
 
 ## Brush
 
@@ -66,9 +65,9 @@ opacity**, **Tip angle**, **Turn tip with the stroke** and **Paper grain
 scale**.
 
 `+` and `-` change the brush size while the pointer is over the canvas
-(Symphony profile). You can also hold `B` and turn the scroll wheel, or,
-with a pen, hold `W` (width) and drag right or up; `M` does the same for
-smoothing. Other letters change the colour, zoom, rotation and frame the
+(Symphony profile). You can also hold `B` and turn the scroll wheel, or
+hold `R` (radius) and scroll or, with a pen, drag right or up; `M` does
+the same for smoothing. Other letters change the colour and the frame the
 same way: see [Hold a letter and scroll](shortcuts.md#hold-a-letter-and-scroll).
 
 ## Pencil

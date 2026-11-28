@@ -3158,14 +3158,14 @@ fn wheel(h: &mut Harness<'static, Rig>, notches: f32) {
 }
 
 #[test]
-fn hold_w_and_scroll_changes_the_brush_size() {
+fn hold_r_and_scroll_changes_the_brush_size() {
     let mut h = rig_in(Profile::Symphony);
     h.state_mut().s.tool = Tool::Brush;
     let before = h.state().s.brush.max_width;
     let pan = h.state().canvas.to_screen(0.0, 0.0);
-    hold(&mut h, egui::Key::W, true);
+    hold(&mut h, egui::Key::R, true);
     wheel(&mut h, 3.0);
-    hold(&mut h, egui::Key::W, false);
+    hold(&mut h, egui::Key::R, false);
     h.run_steps(1);
     let after = h.state().s.brush.max_width;
     assert!(after > before * 1.2, "{before} -> {after}");
@@ -3174,16 +3174,16 @@ fn hold_w_and_scroll_changes_the_brush_size() {
 }
 
 #[test]
-fn hold_h_and_scroll_makes_a_new_colour_with_another_hue() {
+fn hold_w_and_scroll_makes_a_new_colour_with_another_hue() {
     use symphony_core::colour::Oklch;
     let mut h = rig_in(Profile::Symphony);
     let first = h.state().s.swatch;
     let before = h.state().s.doc.swatch_rgba(first);
     let count = h.state().s.doc.palette.swatches.len();
-    hold(&mut h, egui::Key::H, true);
+    hold(&mut h, egui::Key::W, true);
     wheel(&mut h, 10.0);
     wheel(&mut h, 5.0);
-    hold(&mut h, egui::Key::H, false);
+    hold(&mut h, egui::Key::W, false);
     h.run_steps(1);
     let s = &h.state().s;
     // One new colour for the whole hold; the old one is untouched.
@@ -3199,14 +3199,14 @@ fn hold_h_and_scroll_makes_a_new_colour_with_another_hue() {
 fn a_held_adjust_key_stops_the_pen_drawing() {
     let mut h = rig_in(Profile::Symphony);
     h.state_mut().s.tool = Tool::Brush;
-    hold(&mut h, egui::Key::W, true);
+    hold(&mut h, egui::Key::R, true);
     drag(
         &mut h,
         &line((-100.0, 0.0), (100.0, 0.0), 10),
         1.0,
         PenTool::Pen,
     );
-    hold(&mut h, egui::Key::W, false);
+    hold(&mut h, egui::Key::R, false);
     assert!(strokes(&h, 0).is_empty());
     // Without the key, the same drag draws.
     drag(
@@ -3223,9 +3223,9 @@ fn the_harmony_profile_keeps_plain_letters_and_scrolling() {
     let mut h = rig();
     h.state_mut().s.tool = Tool::Brush;
     let before = h.state().s.brush.max_width;
-    hold(&mut h, egui::Key::W, true);
+    hold(&mut h, egui::Key::R, true);
     wheel(&mut h, 3.0);
-    hold(&mut h, egui::Key::W, false);
+    hold(&mut h, egui::Key::R, false);
     assert_eq!(h.state().s.brush.max_width, before);
 }
 
@@ -3316,7 +3316,7 @@ fn typing_adjust_letters_in_the_text_tool_adjusts_nothing() {
     h.run_steps(3);
     let swatches = h.state().s.doc.palette.swatches.len();
     let size = h.state().s.brush.max_width;
-    for key in [egui::Key::H, egui::Key::W, egui::Key::S] {
+    for key in [egui::Key::W, egui::Key::R, egui::Key::I] {
         hold(&mut h, key, true);
         wheel(&mut h, 4.0);
         hold(&mut h, key, false);
@@ -3331,9 +3331,9 @@ fn typing_adjust_letters_in_the_text_tool_adjusts_nothing() {
 #[test]
 fn after_an_adjust_hold_the_wheel_pans_again() {
     let mut h = rig_in(Profile::Symphony);
-    hold(&mut h, egui::Key::W, true);
+    hold(&mut h, egui::Key::R, true);
     wheel(&mut h, 3.0);
-    hold(&mut h, egui::Key::W, false);
+    hold(&mut h, egui::Key::R, false);
     h.run_steps(30);
     let before = h.state().canvas.to_screen(0.0, 0.0);
     wheel(&mut h, 2.0);
@@ -3376,4 +3376,48 @@ fn a_held_tool_key_sizes_the_tool_with_the_wheel_and_still_draws() {
     h.run_steps(1);
     assert_eq!(holds.update(&ctx, Tool::Eraser), Some(Tool::Brush));
     assert!(!crate::tool_hold::key_down(&ctx));
+}
+
+/// Holding Zoom's key, the wheel zooms; holding Hand's, it turns the view.
+#[test]
+fn held_zoom_and_hand_keys_zoom_and_turn_with_the_wheel() {
+    use crate::tool_hold::Holds;
+    let mut h = rig_in(Profile::Symphony);
+    let ctx = h.ctx.clone();
+    let mut holds: Holds<Tool> = Holds::default();
+    h.state_mut().s.tool = Tool::Zoom;
+    hold(&mut h, egui::Key::Z, true);
+    holds.begin(&ctx, egui::Key::Z, Tool::Brush, Tool::Zoom);
+    let span = |h: &Harness<'static, Rig>| {
+        (h.state().canvas.to_screen(100.0, 0.0) - h.state().canvas.to_screen(0.0, 0.0)).length()
+    };
+    let before = span(&h);
+    wheel(&mut h, 4.0);
+    assert!(span(&h) > before * 1.2, "{before} -> {}", span(&h));
+    hold(&mut h, egui::Key::Z, false);
+    h.run_steps(1);
+    assert_eq!(holds.update(&ctx, Tool::Zoom), Some(Tool::Brush));
+    h.run_steps(30);
+
+    h.state_mut().s.tool = Tool::Hand;
+    hold(&mut h, egui::Key::H, true);
+    holds.begin(&ctx, egui::Key::H, Tool::Brush, Tool::Hand);
+    let angle = view_angle(&h);
+    wheel(&mut h, 5.0);
+    assert!((view_angle(&h) - angle).abs() > 5.0);
+}
+
+/// The Zoom tool zooms by dragging too (right or up zooms in), for a pen.
+#[test]
+fn dragging_with_the_zoom_tool_zooms() {
+    let mut h = rig_in(Profile::Symphony);
+    h.state_mut().s.tool = Tool::Zoom;
+    let at = h.state().canvas.to_screen(0.0, 0.0);
+    let span = |h: &Harness<'static, Rig>| {
+        (h.state().canvas.to_screen(100.0, 0.0) - h.state().canvas.to_screen(0.0, 0.0)).length()
+    };
+    let before = span(&h);
+    mouse_drag(&mut h, at, at + Vec2::new(80.0, 0.0), 8);
+    assert!(span(&h) > before * 1.5, "{before} -> {}", span(&h));
+    assert!(strokes(&h, 0).is_empty());
 }
