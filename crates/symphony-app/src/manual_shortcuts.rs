@@ -178,7 +178,10 @@ mod tests {
             std::fs::write(path, &want).expect("write shortcuts.md");
             return;
         }
-        let have = std::fs::read_to_string(path).unwrap_or_default();
+        // Windows checkouts may turn line ends into CRLF.
+        let have = std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
         assert!(
             have == want,
             "docs/manual/shortcuts.md is out of date with the keymap. Run\n\

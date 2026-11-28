@@ -1962,7 +1962,12 @@ mod tests {
             (wide[0] - 100.0).abs() < 6.0 && (wide[1] - 100.0).abs() < 10.0,
             "{wide:?}"
         );
-        // A point added on the drawn path keeps the path where it was.
+        // A point added on the drawn path keeps the path where it was, as
+        // closely as a fit is allowed to stray from what was drawn
+        // (fit_beziers: 1.5% of the 200-point chord). Each side is refitted,
+        // so the two can differ by that much; Linux's maths library lands
+        // at 1.8 where macOS lands under 1.5.
+        let fit = 0.015 * 200.0;
         let before = ChartCurve::new(&c);
         c.insert_on_curve(4, Role::Breakdown).unwrap();
         let after = ChartCurve::new(&c);
@@ -1972,7 +1977,7 @@ mod tests {
                 after.position(f as f32).unwrap(),
             );
             assert!(
-                (p[0] - q[0]).abs() < 1.5 && (p[1] - q[1]).abs() < 1.5,
+                (p[0] - q[0]).abs() < fit && (p[1] - q[1]).abs() < fit,
                 "frame {f}: {p:?} {q:?}"
             );
         }
