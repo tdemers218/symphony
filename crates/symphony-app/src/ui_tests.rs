@@ -3228,3 +3228,115 @@ fn the_harmony_profile_keeps_plain_letters_and_scrolling() {
     hold(&mut h, egui::Key::B, false);
     assert_eq!(h.state().s.brush.max_width, before);
 }
+
+/// A mouse drag in screen points (a pen moves the system pointer too).
+fn mouse_drag(h: &mut Harness<'static, Rig>, from: Pos2, to: Pos2, steps: usize) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let down = button(from, true);
+    h.event(egui::Event::PointerMoved(from));
+    h.event(down);
+    for i in 1..=steps {
+        h.event(egui::Event::PointerMoved(
+            from + (to - from) * (i as f32 / steps as f32),
+        ));
+    }
+    let up = button(to, false);
+    h.event(up);
+    h.run_steps(2);
+}
+
+/// The view's angle on screen, in degrees.
+fn view_angle(h: &Harness<'static, Rig>) -> f32 {
+    let d = h.state().canvas.to_screen(100.0, 0.0) - h.state().canvas.to_screen(0.0, 0.0);
+    d.y.atan2(d.x).to_degrees()
+}
+
+/// Space is the temporary Hand in both profiles: Space+drag pans and
+/// never draws, and letting go draws again.
+#[test]
+fn holding_space_pans_and_never_draws() {
+    for profile in [Profile::Harmony, Profile::Symphony] {
+        let mut h = rig_in(profile);
+        h.state_mut().s.tool = Tool::Brush;
+        let before = h.state().canvas.to_screen(0.0, 0.0);
+        hold(&mut h, egui::Key::Space, true);
+        mouse_drag(&mut h, before, before + Vec2::new(120.0, 40.0), 8);
+        hold(&mut h, egui::Key::Space, false);
+        h.run_steps(1);
+        let moved = h.state().canvas.to_screen(0.0, 0.0) - before;
+        assert!(
+            (moved - Vec2::new(120.0, 40.0)).length() < 2.0,
+            "{profile:?}: {moved:?}"
+        );
+        assert!(strokes(&h, 0).is_empty(), "{profile:?}: Space+drag drew");
+        assert_eq!(h.state().s.tool, Tool::Brush, "{profile:?}: the tool stays");
+    }
+}
+
+/// Shift+Space+drag turns the view (the temporary Rotate View).
+#[test]
+fn holding_shift_space_rotates_the_view() {
+    for profile in [Profile::Harmony, Profile::Symphony] {
+        let mut h = rig_in(profile);
+        h.state_mut().s.tool = Tool::Brush;
+        let centre = h.state().canvas.to_screen(0.0, 0.0);
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+        hold(&mut h, egui::Key::Space, true);
+        mouse_drag(
+            &mut h,
+            centre + Vec2::new(200.0, 0.0),
+            centre + Vec2::new(0.0, 200.0),
+            12,
+        );
+        hold(&mut h, egui::Key::Space, false);
+        h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        h.run_steps(1);
+        let angle = view_angle(&h);
+        assert!((angle - 90.0).abs() < 5.0, "{profile:?}: {angle}");
+        assert!(
+            strokes(&h, 0).is_empty(),
+            "{profile:?}: Shift+Space+drag drew"
+        );
+    }
+}
+
+/// Typing in the Text tool: the letters are text, not held adjust keys.
+#[test]
+fn typing_adjust_letters_in_the_text_tool_adjusts_nothing() {
+    let mut h = rig_in(Profile::Symphony);
+    h.state_mut().s.tool = Tool::Text;
+    h.run_steps(2);
+    let at = h.state().canvas.to_screen(-200.0, -50.0);
+    mouse_drag(&mut h, at, at, 1);
+    h.run_steps(3);
+    let swatches = h.state().s.doc.palette.swatches.len();
+    let size = h.state().s.brush.max_width;
+    for key in [egui::Key::H, egui::Key::B, egui::Key::S] {
+        hold(&mut h, key, true);
+        wheel(&mut h, 4.0);
+        hold(&mut h, key, false);
+    }
+    h.run_steps(2);
+    assert_eq!(h.state().s.doc.palette.swatches.len(), swatches);
+    assert_eq!(h.state().s.brush.max_width, size);
+}
+
+/// Letting go of an adjust key gives the wheel back to panning straight
+/// away (the smoothed-scroll tail aside).
+#[test]
+fn after_an_adjust_hold_the_wheel_pans_again() {
+    let mut h = rig_in(Profile::Symphony);
+    hold(&mut h, egui::Key::B, true);
+    wheel(&mut h, 3.0);
+    hold(&mut h, egui::Key::B, false);
+    h.run_steps(30);
+    let before = h.state().canvas.to_screen(0.0, 0.0);
+    wheel(&mut h, 2.0);
+    h.run_steps(30);
+    assert_ne!(h.state().canvas.to_screen(0.0, 0.0), before);
+}

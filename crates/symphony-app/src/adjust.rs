@@ -167,3 +167,148 @@ pub fn shot_held() -> Option<Adjust> {
             .map(|(_, a)| *a)
     })
 }
+
+/// A shortcut tapped on an adjust key, waiting for the key to come up
+/// (held, the key adjusts instead).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tap<A> {
+    pub action: A,
+    pub key: Key,
+}
+
+/// Start waiting on `key`'s tap, unless one is already waiting (key repeats
+/// while it's held land here too).
+pub fn defer<A>(ctx: &egui::Context, waiting: &mut Option<Tap<A>>, action: A, key: Key) {
+    if waiting.is_none() {
+        take_used(ctx);
+        *waiting = Some(Tap { action, key });
+    }
+}
+
+/// The waiting tap's action once its key is up, if the hold didn't adjust
+/// anything. Leaving the window while holding drops it: the key never came
+/// up here, so it wasn't a tap.
+pub fn settle<A>(ctx: &egui::Context, waiting: &mut Option<Tap<A>>) -> Option<A> {
+    let tap = waiting.as_ref()?;
+    let (down, focused) = ctx.input(|i| {
+        let left = i
+            .events
+            .iter()
+            .any(|e| matches!(e, egui::Event::WindowFocused(false)));
+        (i.key_down(tap.key), i.focused && !left)
+    });
+    if focused && down {
+        return None;
+    }
+    let tap = waiting.take()?;
+    let used = take_used(ctx);
+    (focused && !used).then_some(tap.action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One frame with these events; what `settle` gave.
+    fn frame(
+        ctx: &egui::Context,
+        waiting: &mut Option<Tap<u8>>,
+        events: Vec<egui::Event>,
+        during: impl FnOnce(&egui::Context, &mut Option<Tap<u8>>),
+    ) -> Option<u8> {
+        let mut out = None;
+        let mut during = Some(during);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                focused: true,
+                ..Default::default()
+            },
+            |ui| {
+                // run_ui can pass twice; keep what the first pass gave.
+                out = out.or(settle(ui.ctx(), waiting));
+                if let Some(f) = during.take() {
+                    f(ui.ctx(), waiting);
+                }
+            },
+        );
+        output.textures_delta.clear();
+        out
+    }
+
+    fn key(pressed: bool, repeat: bool) -> egui::Event {
+        egui::Event::Key {
+            key: Key::B,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn press(ctx: &egui::Context, w: &mut Option<Tap<u8>>) {
+        frame(ctx, w, vec![key(true, false)], |ctx, w| {
+            defer(ctx, w, 7, Key::B)
+        });
+    }
+
+    #[test]
+    fn a_tap_runs_when_the_key_comes_up() {
+        let (ctx, mut w) = (egui::Context::default(), None);
+        press(&ctx, &mut w);
+        assert_eq!(frame(&ctx, &mut w, vec![], |_, _| {}), None, "still held");
+        assert_eq!(
+            frame(&ctx, &mut w, vec![key(false, false)], |_, _| {}),
+            Some(7)
+        );
+        assert_eq!(w, None);
+    }
+
+    #[test]
+    fn key_repeats_while_held_run_it_once() {
+        let (ctx, mut w) = (egui::Context::default(), None);
+        press(&ctx, &mut w);
+        for _ in 0..5 {
+            let out = frame(&ctx, &mut w, vec![key(true, true)], |ctx, w| {
+                defer(ctx, w, 7, Key::B)
+            });
+            assert_eq!(out, None);
+        }
+        assert_eq!(
+            frame(&ctx, &mut w, vec![key(false, false)], |_, _| {}),
+            Some(7)
+        );
+        assert_eq!(frame(&ctx, &mut w, vec![], |_, _| {}), None);
+    }
+
+    #[test]
+    fn a_hold_that_adjusted_runs_nothing() {
+        let (ctx, mut w) = (egui::Context::default(), None);
+        press(&ctx, &mut w);
+        frame(&ctx, &mut w, vec![], |ctx, _| mark_used(ctx));
+        assert_eq!(
+            frame(&ctx, &mut w, vec![key(false, false)], |_, _| {}),
+            None
+        );
+        // The next tap isn't spoiled by the last hold.
+        press(&ctx, &mut w);
+        assert_eq!(
+            frame(&ctx, &mut w, vec![key(false, false)], |_, _| {}),
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn leaving_the_window_mid_hold_drops_the_tap() {
+        let (ctx, mut w) = (egui::Context::default(), None);
+        press(&ctx, &mut w);
+        let out = frame(
+            &ctx,
+            &mut w,
+            vec![egui::Event::WindowFocused(false)],
+            |_, _| {},
+        );
+        assert_eq!(out, None);
+        assert_eq!(w, None);
+    }
+}

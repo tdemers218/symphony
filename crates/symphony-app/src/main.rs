@@ -322,7 +322,7 @@ struct SymphonyApp {
     quick_colour: views::colour_picker::Quick,
     /// A shortcut whose key is also an adjust key (adjust.rs): it runs when
     /// the key comes up, unless the key was used to adjust something.
-    deferred_tap: Option<Action>,
+    deferred_tap: Option<crate::adjust::Tap<Action>>,
     timing: timing::TimingState,
     export: export::ExportDialog,
     maximised: Option<View>,
@@ -1824,15 +1824,9 @@ impl SymphonyApp {
                     .rename_swatch(run.made, &format!("#{r:02X}{g:02X}{b:02X}"));
             }
         }
-        if let Some(action) = self.deferred_tap {
-            let key = keymap::binding(self.profile, action).map(|b| b.key);
-            if !key.is_some_and(|k| ctx.input(|i| i.key_down(k))) {
-                self.deferred_tap = None;
-                if !crate::adjust::take_used(ctx) {
-                    self.run(ctx, action);
-                    ctx.request_repaint();
-                }
-            }
+        if let Some(action) = crate::adjust::settle(ctx, &mut self.deferred_tap) {
+            self.run(ctx, action);
+            ctx.request_repaint();
         }
         if self.palette.is_some() || ctx.text_edit_focused() {
             return;
@@ -1986,15 +1980,10 @@ impl SymphonyApp {
             }
             // Over the canvas, a plain adjust letter waits for its key to come
             // up: held, it adjusts instead (adjust.rs).
-            if symphony
-                && canvas
-                && keymap::binding(self.profile, action)
-                    .is_some_and(|b| b.mods.is_none() && crate::adjust::is_key(b.key))
+            if let Some(b) = keymap::binding(self.profile, action)
+                .filter(|b| symphony && canvas && b.mods.is_none() && crate::adjust::is_key(b.key))
             {
-                if self.deferred_tap.is_none() {
-                    crate::adjust::take_used(ctx);
-                    self.deferred_tap = Some(action);
-                }
+                crate::adjust::defer(ctx, &mut self.deferred_tap, action, b.key);
                 continue;
             }
             if symphony && matches!(action, Action::ZoomIn | Action::ZoomOut) {
