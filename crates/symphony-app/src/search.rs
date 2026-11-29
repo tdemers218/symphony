@@ -71,6 +71,7 @@ pub enum Setting {
     ProfileSymphony,
     StrokeDetail,
     StageColour,
+    ConnectDevice,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

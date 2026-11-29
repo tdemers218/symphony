@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="color-scheme" content="dark">
+<title>Symphony</title>
+<style>
+  :root {
+    --bg: #1b1d1f; --panel: #26292c; --raised: #303336; --text: #e8e9ea;
+    --muted: #9ea3a8; --accent: #4f7de0; --danger: #e86a62; --ok: #6fc2a8;
+    --r: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  main { max-width: 520px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px 24px; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0; font-weight: 600; }
+  .status { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 4px; background: var(--muted); }
+  .dot.on { background: var(--ok); }
+  .dot.off { background: var(--danger); }
+  section { background: var(--panel); border-radius: var(--r); padding: 16px; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+  .label { color: var(--muted); font-size: 14px; }
+  .value { font-size: 28px; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; height: 44px; accent-color: var(--accent); touch-action: none; }
+  .note { color: var(--muted); font-size: 14px; margin-top: 12px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Symphony</h1>
+    <div class="status"><span id="dot" class="dot"></span><span id="status">Connecting…</span></div>
+  </header>
+  <section id="size" class="hidden">
+    <div class="row">
+      <span class="label" id="tool">Tool size</span>
+      <span class="value" id="size-value">–</span>
+    </div>
+    <input id="size-slider" type="range" min="0" max="1000" value="0" aria-label="Tool size">
+    <p class="note" id="size-note"></p>
+  </section>
+  <p class="note" id="help"></p>
+</main>
+<script src="/nacl.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

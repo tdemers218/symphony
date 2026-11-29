@@ -119,6 +119,34 @@ These work in the Camera and Drawing views:
 drawing, so you can check proportions with fresh eyes. "Mirrored" shows in
 the toolbar while it's on.
 
+## Phones and tablets
+
+A phone or tablet on the same Wi-Fi can be an extra panel, in its web
+browser: no app to install and no account.
+
+1. Open **Preferences → Devices** and click **Start**, or search
+   **Connect device** (`Tab`).
+2. Scan the QR code with the phone's camera and open the link.
+3. The phone shows the **tool size** of the Brush, Pencil, Line or Eraser.
+   Drag it on the phone and the size changes in Symphony; change it in
+   Symphony and the phone follows.
+
+More panels (brushes, colours, search, playback) and drawing on a tablet
+come next: see [Planned](planned.md#remote-workspace).
+
+**Paired devices** stay paired: the next time Devices is started, the
+phone's page reconnects by itself. **Forget** disconnects a device and
+stops trusting it. If this computer's address on the network changes
+(another router or network), scan a new code.
+
+**Privacy and safety.** Nothing leaves your network, and Devices only
+runs after you start it. Each code works once, for 2 minutes. Every
+message is encrypted with a key that travels only inside the QR code, so
+only show it to your own devices. The page itself loads over plain HTTP
+(home networks have no practical alternative), so someone already
+attacking your network at the moment you open it could tamper with it:
+pair on networks you trust.
+
 ## Preferences
 
 **Edit → Preferences** has these pages:
@@ -130,6 +158,7 @@ the toolbar while it's on.
 | Canvas | Stage, surround and onion-skin colours; show strokes; preview all art layers |
 | Workflow and shortcuts | The shortcut profile, and every shortcut, with a filter |
 | Video | Whether movie export uses the OpenH264 codec, and downloading or removing it |
+| Devices | Phones and tablets as extra panels: start, pair, forget (see [Phones and tablets](#phones-and-tablets)) |
 | AI-free | The **Use no AI** switch, and downloading or removing assisted-tool models (see below) |
 
 Symphony has no generative AI: it never makes art, colours or poses for

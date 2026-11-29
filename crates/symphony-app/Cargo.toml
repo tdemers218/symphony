@@ -34,6 +34,12 @@ rfd = "0.18"
 arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Remote workspace (docs/plans/remote-workspace.md): WebSockets on plain
+# threads, the QR code, and NaCl secretbox matching the page's TweetNaCl.
+tungstenite = "0.30"
+qrcode = { version = "0.14", default-features = false }
+crypto_secretbox = "0.1"
+base64 = "0.22"
 sha2 = "0.11"
 symphony-assist = { path = "../symphony-assist" }
 symphony-core = { path = "../symphony-core" }

@@ -181,9 +181,30 @@ and Samsung S Pen, so people can draw in Symphony on their tablet.
 
 All are small, pure Rust and GPL-compatible:
 
-- `tiny_http` (MIT/Apache)
 - `tungstenite` (MIT/Apache)
 - `qrcode` (MIT/Apache; drawn as an egui texture)
 - `crypto_secretbox` (MIT/Apache)
+- TweetNaCl-js 1.0.3 (public domain), bundled in the page.
+
+## Milestone 1 as built (2026-11-29)
+
+`crates/symphony-app/src/remote/`. Two changes from the plan above:
+
+- **No `tiny_http`.** Its WebSocket upgrade hands back a boxed stream with
+  no way to set a read timeout, so a device's thread couldn't both wait
+  for messages and send updates. Pages are served from `std::net` (the
+  request is read with `peek`, so `tungstenite` can do the WebSocket
+  handshake itself), and each device thread reads with a 20 ms timeout.
+- **Device keys are stored, not hashed.** Messages are sealed with a
+  symmetric key, so the desktop needs the key itself; it lives in
+  Symphony's own settings, as it does in the phone's page storage.
+
+Network threads wake the interface with a repaint when a message
+arrives, so nothing polls while devices are idle. The tool-size panel
+goes through `Session::scale_tool_size`, the same path as holding R.
+Tests run a real server on localhost against a Rust client speaking the
+page's protocol, and the real `app.js` and `nacl.min.js` were run in Node
+against it (pairing, both directions, stored device). **Still to do:**
+Tristan on iPhone Safari and Android Chrome on home Wi-Fi.
 
 `getrandom` is already in the tree. The local address comes from the standard library (the address of a UDP socket "connected" to a private test address; nothing is sent).

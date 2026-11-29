@@ -90,9 +90,9 @@ Smart Charts are the base for all of Symphony's tracking. Next:
 Phones, tablets and other computers as extra panels over your local
 network, through a web browser: no app, no account, no cloud.
 
-- Pair a device by scanning a QR code. The connection is encrypted with a
-  key from the code.
-- Use a phone as a control surface: sliders, buttons, search.
+- More panels on the phone: brushes, colours, search, playback. (Pairing
+  and the tool size are in: see [Phones and tablets](workspace.md#phones-and-tablets).)
+- Choose which panels each device shows, and move a panel to a device.
 - **Draw on a tablet**: an iPad with Apple Pencil or an Android tablet
   with S Pen shows the Drawing view, with pressure, and strokes go into
   the scene on your computer.

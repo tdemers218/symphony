@@ -19,6 +19,7 @@ mod manual_shortcuts;
 mod paint_links;
 mod perf;
 mod presets;
+mod remote;
 mod save_dialog;
 #[cfg(target_os = "macos")]
 mod screen_colour;
@@ -64,16 +65,18 @@ enum PrefsPage {
     Canvas,
     Workflow,
     Video,
+    Devices,
     Ai,
 }
 
 impl PrefsPage {
-    const ALL: [PrefsPage; 6] = [
+    const ALL: [PrefsPage; 7] = [
         PrefsPage::Interface,
         PrefsPage::Drawing,
         PrefsPage::Canvas,
         PrefsPage::Workflow,
         PrefsPage::Video,
+        PrefsPage::Devices,
         PrefsPage::Ai,
     ];
 
@@ -84,6 +87,7 @@ impl PrefsPage {
             PrefsPage::Canvas => "Canvas",
             PrefsPage::Workflow => "Workflow and shortcuts",
             PrefsPage::Video => "Video",
+            PrefsPage::Devices => "Devices",
             // The page promises no generative AI; "AI" alone read like a feature.
             PrefsPage::Ai => "AI-free",
         }
@@ -192,6 +196,9 @@ struct Saved {
     /// The depth model Height Map's Estimate uses, by file name.
     #[serde(default)]
     depth_model: Option<String>,
+    /// Phones and tablets paired for the remote workspace.
+    #[serde(default)]
+    devices: Vec<remote::TrustedDevice>,
     #[serde(default)]
     pressure_gamma: Option<f32>,
     /// Brush size cursor, on by default (Tristan: the size preview is
@@ -310,6 +317,10 @@ struct SymphonyApp {
     use_no_ai: bool,
     /// Assisted-tool model downloads (Preferences → AI-free).
     models: panels::Models,
+    /// Phones and tablets as extra panels (Preferences → Devices).
+    remote: remote::Remote,
+    /// The pairing link the Devices page shows as a QR code.
+    pairing: Option<(String, egui::TextureHandle)>,
     pen: Option<PenInput>,
     /// Pen samples taken early by `raw_input_hook`, for this frame's canvas.
     pen_backlog: Vec<PenSample>,
@@ -644,6 +655,30 @@ fn save_project(scene: &Scene, path: &std::path::Path, create: bool) -> Result<(
     symphony_io::save(scene, path).map_err(|e| e.0)
 }
 
+/// A QR code for `text`, dark on white with a quiet margin, as a texture.
+fn qr_texture(ctx: &egui::Context, text: &str) -> egui::TextureHandle {
+    let code = qrcode::QrCode::new(text.as_bytes())
+        .unwrap_or_else(|_| qrcode::QrCode::new(b"symphony").expect("a short text fits"));
+    let width = code.width();
+    let colours = code.to_colors();
+    const MARGIN: usize = 4;
+    let side = width + 2 * MARGIN;
+    let mut pixels = vec![egui::Color32::WHITE; side * side];
+    for (i, c) in colours.iter().enumerate() {
+        if *c == qrcode::Color::Dark {
+            let (x, y) = (i % width + MARGIN, i / width + MARGIN);
+            pixels[y * side + x] = egui::Color32::BLACK;
+        }
+    }
+    let image = egui::ColorImage {
+        size: [side, side],
+        pixels,
+        ..Default::default()
+    };
+    // Nearest: modules stay crisp when scaled up.
+    ctx.load_texture("pairing-qr", image, egui::TextureOptions::NEAREST)
+}
+
 /// Where downloaded assisted-tool models live (docs/AI-POLICY.md).
 fn models_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("Symphony").join("models"))
@@ -729,6 +764,10 @@ impl SymphonyApp {
             .and_then(|s| s.import_options)
             .unwrap_or_default();
         keymap::set_remaps(saved.as_ref().map(|s| s.remaps.clone()).unwrap_or_default());
+        let saved_devices = saved
+            .as_ref()
+            .map(|s| s.devices.clone())
+            .unwrap_or_default();
         if let Some(file) = saved.as_ref().and_then(|s| s.depth_model.clone()) {
             symphony_assist::choose_depth(&file);
         }
@@ -1178,6 +1217,8 @@ impl SymphonyApp {
             profile,
             use_no_ai,
             models: panels::Models::default(),
+            remote: remote::Remote::with_devices(saved_devices),
+            pairing: None,
             pen,
             pen_backlog: Vec::new(),
             camera: {
@@ -2947,6 +2988,114 @@ impl SymphonyApp {
         }
     }
 
+    /// Start the remote server if needed and show a fresh pairing code.
+    fn start_pairing(&mut self, ctx: &egui::Context) {
+        let waker = ctx.clone();
+        if let Err(e) = self
+            .remote
+            .start(std::sync::Arc::new(move || waker.request_repaint()))
+        {
+            self.remote.notice = Some((e, std::time::Instant::now()));
+            return;
+        }
+        if let Some(link) = self.remote.new_code() {
+            let texture = qr_texture(ctx, &link);
+            self.pairing = Some((link, texture));
+        }
+    }
+
+    /// Preferences > Devices: start or stop, the QR code, trusted devices.
+    fn prefs_devices(&mut self, ui: &mut egui::Ui) {
+        let hint = |ui: &mut egui::Ui, text: &str| {
+            ui.label(
+                egui::RichText::new(text)
+                    .font(theme::dense())
+                    .color(theme::TEXT_SECONDARY),
+            );
+        };
+        hint(
+            ui,
+            "Use a phone or tablet as an extra panel, through its web browser on the same \
+             Wi-Fi. No app, no account, nothing leaves your network.",
+        );
+        ui.add_space(8.0);
+        if let Some(address) = self.remote.address() {
+            ui.horizontal(|ui| {
+                ui.label(format!("Listening on {address}"));
+                if ui.button("Stop").clicked() {
+                    self.remote.stop();
+                    self.pairing = None;
+                }
+            });
+        } else if symphony_ui::widgets::primary_button(ui, "Start", true).clicked() {
+            self.start_pairing(ui.ctx());
+        }
+        if self.remote.running() {
+            ui.add_space(8.0);
+            match (&self.pairing, self.remote.code_left()) {
+                (Some((link, texture)), Some(left)) => {
+                    ui.label("Scan with the phone's camera:");
+                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(220.0, 220.0)));
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(link).monospace().small())
+                            .selectable(true),
+                    );
+                    hint(
+                        ui,
+                        &format!(
+                            "Works once, for {} s more. The link carries the key that encrypts \
+                             everything, so only show it to your own devices.",
+                            left.as_secs()
+                        ),
+                    );
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_secs(1));
+                }
+                _ => {
+                    if ui.button("Show a pairing code").clicked() {
+                        self.start_pairing(ui.ctx());
+                    }
+                }
+            }
+        }
+        if let Some((notice, when)) = &self.remote.notice {
+            if when.elapsed() < std::time::Duration::from_secs(30) {
+                ui.colored_label(theme::STATE_DANGER, notice);
+            }
+        }
+        ui.add_space(12.0);
+        ui.label(egui::RichText::new("Paired devices").strong());
+        if self.remote.devices.is_empty() {
+            hint(ui, "None yet.");
+        }
+        let mut forget = None;
+        for d in &self.remote.devices {
+            ui.horizontal(|ui| {
+                let on = self.remote.is_connected(&d.id);
+                ui.label(&d.name);
+                ui.label(
+                    egui::RichText::new(if on { "Connected" } else { "Not connected" })
+                        .font(theme::dense())
+                        .color(theme::TEXT_SECONDARY),
+                );
+                if ui.button("Forget").clicked() {
+                    forget = Some(d.id.clone());
+                }
+            });
+        }
+        if let Some(id) = forget {
+            self.remote.forget(&id);
+        }
+        ui.add_space(12.0);
+        hint(
+            ui,
+            "Messages are encrypted with a key that only travels inside the QR code. The \
+             page itself loads over plain HTTP, so someone already attacking your network \
+             at that moment could change it: pair on networks you trust. A device stays \
+             paired until you forget it; if this computer's address changes, scan again.",
+        );
+    }
+
     /// Keep assisted tools in step with **Use no AI**, record on the scene
     /// when one is used (docs/AI-POLICY.md), and look again while a
     /// Height Map estimate is being worked out.
@@ -3717,7 +3866,7 @@ impl SymphonyApp {
             );
         }
         // Settings.
-        let settings: [(&str, Setting, &str); 10] = [
+        let settings: [(&str, Setting, &str); 11] = [
             (
                 "Brush size cursor",
                 Setting::BrushSizeCursor,
@@ -3744,6 +3893,11 @@ impl SymphonyApp {
                 "slow computer performance fast lighter low end blur glass shadow",
             ),
             ("Use no AI", Setting::UseNoAi, "ai machine learning assist"),
+            (
+                "Connect device",
+                Setting::ConnectDevice,
+                "phone tablet ipad iphone android remote wireless wifi qr second screen pair",
+            ),
             (
                 "Harmony shortcut profile",
                 Setting::ProfileHarmony,
@@ -4005,6 +4159,11 @@ impl SymphonyApp {
                     Setting::StageColour => {
                         self.prefs_page = PrefsPage::Canvas;
                         self.show_preferences = true;
+                    }
+                    Setting::ConnectDevice => {
+                        self.prefs_page = PrefsPage::Devices;
+                        self.show_preferences = true;
+                        self.start_pairing(ctx);
                     }
                 }
             }
@@ -4987,7 +5146,10 @@ impl eframe::App for SymphonyApp {
             self.s.use_screen_colour(rgb);
         }
         self.assisted_tools(ui.ctx());
+        // Devices' messages wake the app (a repaint) when they arrive.
+        self.remote.poll(&mut self.s);
         self.frame_ui(ui, frame);
+        self.remote.publish(&self.s);
         perf_log(start.elapsed());
         eframe::egui_wgpu::perf_ui_end();
         if let Some(run) = self.perf_run.as_mut() {
@@ -5018,6 +5180,7 @@ impl eframe::App for SymphonyApp {
             profile: self.profile,
             use_no_ai: self.use_no_ai,
             depth_model: Some(symphony_assist::depth_model().file.to_owned()),
+            devices: self.remote.devices.clone(),
             pressure_gamma: Some(self.s.pressure_gamma),
             brush_size_cursor: self.s.brush_size_cursor,
             overlay_underlay: self.s.overlay_underlay,
@@ -5147,6 +5310,15 @@ impl SymphonyApp {
         }
         // SYMPHONY_SHOT_FILTER=<name>: that filter under the selected
         // layer, with its properties open.
+        // SYMPHONY_SHOT_PREFS=Devices: show a pairing code (a server on
+        // this computer's address, for the screenshot run only).
+        if self.shot.is_some()
+            && self.prefs_page == PrefsPage::Devices
+            && self.pairing.is_none()
+            && self.remote.notice.is_none()
+        {
+            self.start_pairing(&ctx);
+        }
         if let (Some(_), Ok(name)) = (&self.shot, std::env::var("SYMPHONY_SHOT_FILTER")) {
             use symphony_core::graph::{Effect, NodeKind};
             let placed = self
@@ -5502,6 +5674,7 @@ impl SymphonyApp {
                                         panels::prefs_workflow(ui, &mut self.profile)
                                     }
                                     PrefsPage::Video => self.video_preferences(ui),
+                                    PrefsPage::Devices => self.prefs_devices(ui),
                                     PrefsPage::Ai => {
                                         panels::prefs_ai(ui, &mut self.use_no_ai, &mut self.models)
                                     }
