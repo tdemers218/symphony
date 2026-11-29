@@ -386,10 +386,17 @@ project in `SYMPHONY_PERF_OPEN`): `real_scene_stamp_cost` and
 - **E13.5 The launcher** updates itself through the same mechanism, but
   only when no Symphony version is running.
 - **E13.6 Code signing.** Unsigned builds trigger OS warnings: macOS
-  Gatekeeper and Windows SmartScreen. Until we sign builds (Apple Developer ID plus
-  notarisation, and a Windows code-signing certificate), the install
-  guide shows testers the one-time "Open anyway" step. Signing is required
-  before any public stable release.
+  Gatekeeper and Windows SmartScreen.
+  - **macOS:** the release workflow signs the launcher and the app with
+    Developer ID (hardened runtime, secure timestamp) and has Apple
+    notarize them, when the repository has the signing secrets (see
+    [RELEASING.md](RELEASING.md)). Without them it signs ad hoc and the
+    install guide's one-time "Open Anyway" step applies. The app's one
+    entitlement, `disable-library-validation`, lets movie export load
+    Cisco's separately downloaded OpenH264 library, whose SHA-256 Symphony
+    checks first.
+  - **Windows:** not signed yet; SmartScreen's "Run anyway" applies.
+  - Signing is required before any public stable release.
 - **E13.7 No telemetry.** The launcher only contacts GitHub to check for
   releases and download them. Crash reports are opt-in (E8.2).
 

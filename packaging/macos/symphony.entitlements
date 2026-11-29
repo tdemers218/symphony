@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Symphony under the hardened runtime. One exception: movie export loads
+     Cisco's OpenH264 library, which the artist downloads separately and
+     which isn't signed by Symphony's team, so library validation would
+     refuse it. Symphony checks that file's SHA-256 against Cisco's
+     published build before loading it (crates/symphony-render/src/movie.rs). -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>

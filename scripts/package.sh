@@ -26,6 +26,12 @@ if [[ "$TARGET" == *windows* ]]; then
   (cd "$APP" && 7z a -tzip "$OLDPWD/dist/$NAME.zip" . > /dev/null)
 else
   chmod +x "$APP/symphony"
+  if [[ "$TARGET" == *apple* ]]; then
+    # Developer ID and notarized when the release has Apple credentials
+    # (scripts/macos-sign.sh), ad hoc otherwise.
+    scripts/macos-sign.sh "$APP/symphony" packaging/macos/symphony.entitlements
+    scripts/macos-notarize.sh "$APP/symphony"
+  fi
   tar -C "$APP" -czf "dist/$NAME.tar.gz" .
 fi
 
@@ -60,11 +66,13 @@ elif [[ "$TARGET" == *apple* ]]; then
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-  # Ad-hoc sign the whole bundle (no Developer ID: testers trust it once
-  # in Privacy & Security). An unsigned bundle downloaded in a browser can
-  # be refused as "damaged" with no way to open it.
-  codesign --force --deep --sign - "$BUNDLE"
-  codesign --verify --deep --strict "$BUNDLE"
+  # Developer ID and notarized (with its ticket stapled) when the release
+  # has Apple credentials, so it opens with no warning; ad hoc otherwise
+  # (testers trust it once in Privacy & Security). An unsigned bundle
+  # downloaded in a browser can be refused as "damaged" with no way to
+  # open it.
+  scripts/macos-sign.sh "$BUNDLE"
+  scripts/macos-notarize.sh "$BUNDLE"
   ditto -c -k --norsrc --noextattr --keepParent "$BUNDLE" "dist/$L.zip"
 elif [[ "$TARGET" == *windows* ]]; then
   cp "$BIN/symphony-launcher.exe" "$STAGE/"
