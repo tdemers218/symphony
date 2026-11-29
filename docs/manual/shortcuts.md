@@ -174,6 +174,10 @@ The Smart Chart keys work only while a chart is being edited; see [Smart Charts]
 | Open Node Properties | `P` | – |
 | Render node preview | `V` | – |
 | Reset Node view | `R` | – |
+| Group | `Ctrl+G` | `Ctrl+G` |
+| Ungroup | – | – |
+| Enter Group | `Ctrl+Enter` | `Ctrl+Enter` |
+| Exit Group | `Ctrl+Shift+Enter` | `Ctrl+Shift+Enter` |
 
 ## Where Harmony-profile shortcuts work
 
@@ -182,6 +186,9 @@ In the Harmony profile, shortcuts work in every view, as they do in Harmony. The
 - Copy: Anywhere but the Timeline and Xsheet
 - Paste: Anywhere but the Timeline and Xsheet
 - Show Strokes: Anywhere but the Timeline
+- Group: Node view
+- Enter Group: Node view
+- Exit Group: Node view
 - Set Keyframe: Timeline
 - Copy Drawing: Timeline and Xsheet
 - Paste Drawing: Timeline and Xsheet

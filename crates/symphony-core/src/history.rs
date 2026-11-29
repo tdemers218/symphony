@@ -41,6 +41,11 @@ pub enum Edit {
         before: Option<[f32; 2]>,
         after: [f32; 2],
     },
+    /// Node view groups changed (made, taken apart, moved, renamed).
+    SetNodeGroups {
+        before: Box<crate::node_group::NodeGroups>,
+        after: Box<crate::node_group::NodeGroups>,
+    },
     RewireNodes {
         before: Vec<Link>,
         after: Vec<Link>,
@@ -249,6 +254,9 @@ impl Edit {
                 } else {
                     s.node_positions.remove(id);
                 }
+            }
+            Edit::SetNodeGroups { before, after } => {
+                s.node_groups = if forward { after } else { before }.as_ref().clone();
             }
             Edit::RewireNodes {
                 before,

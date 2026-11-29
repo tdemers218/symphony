@@ -1694,6 +1694,10 @@ impl SymphonyApp {
             }
             Action::RenderNodePreview => views::node::show_render_preview(&mut self.node_view),
             Action::ResetNodeView => views::node::reset_view(&mut self.node_view),
+            Action::GroupNodes => views::node::group_selection(&mut self.s, &mut self.node_view),
+            Action::UngroupNodes => views::node::ungroup_selected(&mut self.s, &mut self.node_view),
+            Action::EnterGroup => views::node::enter_selected_group(&self.s, &mut self.node_view),
+            Action::ExitGroup => views::node::exit_group(&self.s, &mut self.node_view),
             Action::ToggleCameraEffects => self.camera.render_effects = !self.camera.render_effects,
             Action::ToggleAutoKey => self.s.animate = !self.s.animate,
             Action::ToggleLayerVisible => self.s.toggle_visible(self.s.selected),
@@ -2259,6 +2263,10 @@ impl SymphonyApp {
             self.menu_action(ui, Action::MirrorView);
             ui.separator();
             self.menu_action(ui, Action::ArrangeNodes);
+            self.menu_action(ui, Action::GroupNodes);
+            self.menu_action(ui, Action::UngroupNodes);
+            self.menu_action(ui, Action::EnterGroup);
+            self.menu_action(ui, Action::ExitGroup);
         });
         ui.menu_button("Windows", |ui| {
             for v in View::ALL {
@@ -3212,6 +3220,26 @@ impl SymphonyApp {
             .words("auto arrange layout tidy graph")
             .ctx(&node_views),
         );
+        for (action, words) in [
+            (
+                Action::GroupNodes,
+                "group nodes folder collapse tidy combine",
+            ),
+            (Action::UngroupNodes, "ungroup explode break apart group"),
+            (Action::EnterGroup, "enter open inside group"),
+            (Action::ExitGroup, "exit leave close parent up group"),
+        ] {
+            out.push(
+                Entry::new(
+                    action.name(),
+                    Kind::Node,
+                    Command::Action(action),
+                    action.id(),
+                )
+                .words(words)
+                .ctx(&node_views),
+            );
+        }
         if let Some(id) = views::node::selected_node(&self.s) {
             if let Some(label) = views::node::smart_joint_label(&self.s, id) {
                 out.push(
@@ -3365,6 +3393,10 @@ impl SymphonyApp {
                     | Action::SelectCutter
                     | Action::ToggleSelectedPoints
                     | Action::ArrangeNodes
+                    | Action::GroupNodes
+                    | Action::UngroupNodes
+                    | Action::EnterGroup
+                    | Action::ExitGroup
                     | Action::ShowNodeProperties
                     | Action::RenderNodePreview
                     | Action::ResetNodeView
@@ -5006,6 +5038,19 @@ impl SymphonyApp {
             if let (false, Some(filter), Some(layer)) = (placed, filter, layer) {
                 views::node::insert_near(&mut self.s, layer, views::node::filter_node(filter));
                 views::node::show_selected_properties(&self.s, &mut self.node_view);
+            }
+        }
+        // SYMPHONY_SHOT_GROUP=card|inside: the first layer's peg and drawing
+        // grouped, seen from outside or from inside the group.
+        if let (Some(_), Ok(how)) = (&self.shot, std::env::var("SYMPHONY_SHOT_GROUP")) {
+            if self.s.doc.node_groups.is_empty() {
+                if let Some(layer) = self.s.doc.layers.first().copied() {
+                    views::node::select_nodes(&mut self.node_view, &[layer.peg, layer.node]);
+                    views::node::group_selection(&mut self.s, &mut self.node_view);
+                    if how == "inside" {
+                        views::node::enter_selected_group(&self.s, &mut self.node_view);
+                    }
+                }
             }
         }
         // SYMPHONY_SHOT_IMPORT=<file>: import any file as if dropped.

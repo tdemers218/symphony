@@ -18,6 +18,7 @@ pub mod history;
 pub mod id;
 pub mod lab;
 pub mod math;
+pub mod node_group;
 pub mod palette;
 pub mod puppet;
 pub mod rig;

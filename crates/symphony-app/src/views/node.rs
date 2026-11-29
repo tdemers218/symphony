@@ -6,6 +6,7 @@ use symphony_core::{
     filter::Filter,
     graph::{BlendMode, BlurMode, Effect, Link, Node, NodeId, NodeKey, NodeKind},
     history::Edit,
+    node_group::{GroupId, NodeGroups, Place},
 };
 
 use super::rope::Cable;
@@ -17,6 +18,8 @@ use symphony_ui::{theme, widgets};
 
 /// Node corner radius at 100% zoom: well rounded, scaled with zoom.
 const NODE_RADIUS: f32 = 9.0;
+/// Width of the arrow that opens a group, at the right end of its card.
+const GROUP_ARROW: f32 = 22.0;
 
 type Input = (NodeId, usize);
 
@@ -27,6 +30,8 @@ enum Drag {
         extend: bool,
     },
     Node(NodeId, Vec2),
+    /// A group's card (and any other selected groups), by this much.
+    Group(GroupId, Vec2),
     Cable {
         source: NodeId,
         old_input: Option<Input>,
@@ -71,6 +76,15 @@ pub struct NodeViewState {
     thumb_at: Option<(Rect, String)>,
     /// The Skeleton setup view, when a skeleton is open in the panel.
     pub setup: super::skeleton_setup::SetupState,
+    /// The group being looked at; None is the top of the graph.
+    pub group: Option<GroupId>,
+    /// Selected group cards.
+    group_selection: BTreeSet<GroupId>,
+    /// A group being renamed, and its name so far.
+    renaming: Option<(GroupId, String)>,
+    /// The node last selected, so a node picked elsewhere (the Timeline)
+    /// that's inside a group opens that group.
+    followed: Option<NodeId>,
 }
 
 #[derive(Clone)]
@@ -3242,14 +3256,24 @@ fn arrange_band(kind: &NodeKind) -> usize {
 }
 
 pub fn arrange(s: &mut Session, state: &mut NodeViewState) {
+    // Only the level being looked at: a group's nodes stay where they are
+    // until you arrange inside it.
+    let here: BTreeSet<NodeId> = s
+        .doc
+        .graph
+        .nodes()
+        .map(|(id, _)| id)
+        .filter(|&id| s.doc.node_groups.place(id, state.group) == Place::Here)
+        .collect();
     let bands: BTreeMap<_, _> = s
         .doc
         .graph
         .nodes()
+        .filter(|(id, _)| here.contains(id))
         .map(|(id, node)| (id, arrange_band(&node.kind)))
         .collect();
     let mut depth: BTreeMap<_, _> = bands.iter().map(|(&id, &band)| (id, (band, 0))).collect();
-    let mut pending: BTreeMap<_, usize> = s.doc.graph.nodes().map(|(id, _)| (id, 0)).collect();
+    let mut pending: BTreeMap<_, usize> = bands.keys().map(|&id| (id, 0)).collect();
     let mut downstream = BTreeMap::<NodeId, Vec<NodeId>>::new();
     for link in s.doc.graph.links() {
         if pending.contains_key(&link.from) {
@@ -3280,7 +3304,7 @@ pub fn arrange(s: &mut Session, state: &mut NodeViewState) {
         }
     }
     let mut by_depth = BTreeMap::<(usize, usize), Vec<NodeId>>::new();
-    for (id, _) in s.doc.graph.nodes() {
+    for &id in &here {
         by_depth
             .entry(depth.get(&id).copied().unwrap_or_default())
             .or_default()
@@ -3291,7 +3315,9 @@ pub fn arrange(s: &mut Session, state: &mut NodeViewState) {
     let links = graph.links();
     let rigs: BTreeMap<_, _> = graph
         .nodes()
-        .filter(|(_, node)| matches!(node.kind, NodeKind::Skeleton(_) | NodeKind::Bone(_)))
+        .filter(|(id, node)| {
+            here.contains(id) && matches!(node.kind, NodeKind::Skeleton(_) | NodeKind::Bone(_))
+        })
         .map(|(id, _)| (id, graph.rig_root(id)))
         .collect();
     let x = arrange_columns(
@@ -3440,7 +3466,286 @@ pub fn zoom_by_keyboard(state: &mut NodeViewState, zoom_in: bool) {
     state.keyboard_zoom = Some(if zoom_in { 1.2 } else { 1.0 / 1.2 });
 }
 
+/// What a node is grouped and placed as: a bone goes with its skeleton.
+fn owner(graph: &symphony_core::graph::Graph, id: NodeId) -> NodeId {
+    if graph.bone(id).is_some() {
+        graph.rig_root(id)
+    } else {
+        id
+    }
+}
+
+/// The input ports a node's card shows. A Composite gets one empty port
+/// past its used ones when `free` is set.
+fn node_ports(
+    graph: &symphony_core::graph::Graph,
+    id: NodeId,
+    node: &Node,
+    has_chart: bool,
+    free: bool,
+) -> Vec<usize> {
+    if matches!(node.kind, NodeKind::Composite) {
+        let mut used: Vec<_> = graph
+            .links()
+            .iter()
+            .filter(|l| l.to == id)
+            .map(|l| l.port)
+            .collect();
+        used.sort_unstable();
+        used.dedup();
+        if free {
+            let next = (0..)
+                .find(|port| used.binary_search(port).is_err())
+                .unwrap_or(0);
+            used.push(next);
+            used.sort_unstable();
+        }
+        used
+    } else if matches!(node.kind, NodeKind::Gradient(_) | NodeKind::Chart(_)) {
+        vec![]
+    } else if matches!(&node.kind, NodeKind::Effect(e) if e.has_matte_port())
+        || (matches!(node.kind, NodeKind::Peg(_)) && has_chart)
+    {
+        vec![0, 1]
+    } else {
+        vec![0]
+    }
+}
+
+/// A group's open ends, which its card shows as ports: inputs inside it
+/// that are fed from outside or still empty, and nodes inside it whose
+/// output goes outside or nowhere yet.
+fn group_ports(
+    graph: &symphony_core::graph::Graph,
+    groups: &NodeGroups,
+    group: GroupId,
+    has_chart: bool,
+) -> (Vec<Input>, Vec<NodeId>) {
+    let inside = |id: NodeId| groups.contains(group, owner(graph, id));
+    let mut leaving = BTreeSet::new();
+    let mut feeding = BTreeSet::new();
+    for link in graph.links() {
+        let from = owner(graph, link.from);
+        feeding.insert(from);
+        if inside(from) && !inside(link.to) {
+            leaving.insert(from);
+        }
+    }
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
+    for (id, node) in graph.nodes() {
+        if graph.bone(id).is_some() || !inside(id) {
+            continue;
+        }
+        for port in node_ports(graph, id, node, has_chart, false) {
+            if !graph.input(id, port).is_some_and(inside) {
+                inputs.push((id, port));
+            }
+        }
+        if !matches!(node.kind, NodeKind::Display | NodeKind::Write)
+            && (leaving.contains(&id) || !feeding.contains(&id))
+        {
+            outputs.push(id);
+        }
+    }
+    (inputs, outputs)
+}
+
+/// Everything shown at `level`, in graph space (with room for the edge
+/// stubs inside a group), to fit the view to.
+fn level_bounds(s: &Session, level: Option<GroupId>) -> Option<Rect> {
+    let defaults = default_positions(s);
+    let graph = &s.doc.graph;
+    let groups = &s.doc.node_groups;
+    let mut bounds = Rect::NOTHING;
+    for (id, _) in graph.nodes() {
+        if graph.bone(id).is_none() && groups.place(id, level) == Place::Here {
+            let p = node_position(s, id, &defaults);
+            bounds = bounds.union(Rect::from_center_size(
+                p.to_pos2(),
+                Vec2::new(card_width(graph, id), H),
+            ));
+        }
+    }
+    for g in groups.children(level) {
+        if let Some(group) = groups.get(g) {
+            let p = Pos2::new(group.position[0], group.position[1]);
+            bounds = bounds.union(Rect::from_center_size(p, Vec2::new(W, H)));
+        }
+    }
+    let stubs = if level.is_some() { STUB_GAP + H } else { 0.0 };
+    bounds
+        .is_finite()
+        .then(|| bounds.expand2(Vec2::new(0.0, stubs)))
+}
+
+/// Inside a group, how far above and below its nodes the stubs for nodes
+/// outside sit.
+const STUB_GAP: f32 = 64.0;
+
+fn set_groups(s: &mut Session, name: &str, after: NodeGroups) {
+    if s.doc.node_groups == after {
+        return;
+    }
+    let before = Box::new(s.doc.node_groups.clone());
+    s.history.apply(
+        &mut s.doc,
+        name,
+        vec![Edit::SetNodeGroups {
+            before,
+            after: Box::new(after),
+        }],
+    );
+}
+
+/// Group the selected nodes and groups at the level being looked at
+/// (Harmony's Group, Ctrl+G). A skeleton takes its bones along.
+pub fn group_selection(s: &mut Session, state: &mut NodeViewState) {
+    let level = state.group;
+    let graph = &s.doc.graph;
+    let groups = &s.doc.node_groups;
+    let mut nodes: Vec<NodeId> = state
+        .selection
+        .iter()
+        .copied()
+        .filter(|&id| {
+            graph.node(id).is_some()
+                && graph.bone(id).is_none()
+                && groups.place(id, level) == Place::Here
+        })
+        .collect();
+    nodes.sort_unstable();
+    nodes.dedup();
+    let chosen: Vec<GroupId> = state
+        .group_selection
+        .iter()
+        .copied()
+        .filter(|&g| groups.get(g).is_some_and(|group| group.parent == level))
+        .collect();
+    if nodes.is_empty() && chosen.is_empty() {
+        return;
+    }
+    let bones = graph
+        .nodes()
+        .map(|(id, _)| id)
+        .filter(|&id| graph.bone(id).is_some() && nodes.contains(&graph.rig_root(id)));
+    let members: Vec<NodeId> = nodes.iter().copied().chain(bones).collect();
+    let defaults = default_positions(s);
+    let points: Vec<Vec2> = nodes
+        .iter()
+        .map(|&id| node_position(s, id, &defaults))
+        .chain(
+            chosen
+                .iter()
+                .filter_map(|&g| groups.get(g))
+                .map(|g| Vec2::new(g.position[0], g.position[1])),
+        )
+        .collect();
+    let centre = points.iter().fold(Vec2::ZERO, |sum, p| sum + *p) / points.len() as f32;
+    let mut after = groups.clone();
+    let id = after.group(&members, &chosen, level, [centre.x, centre.y]);
+    set_groups(s, "Group nodes", after);
+    state.selection.clear();
+    state.group_selection = BTreeSet::from([id]);
+    s.selected_node = None;
+}
+
+/// Take the selected groups apart (or the one being looked at).
+pub fn ungroup_selected(s: &mut Session, state: &mut NodeViewState) {
+    let chosen: Vec<GroupId> = if state.group_selection.is_empty() {
+        state.group.into_iter().collect()
+    } else {
+        state.group_selection.iter().copied().collect()
+    };
+    if chosen.is_empty() {
+        return;
+    }
+    let mut after = s.doc.node_groups.clone();
+    for &g in &chosen {
+        if state.group == Some(g) {
+            state.group = after.get(g).and_then(|group| group.parent);
+        }
+        after.ungroup(g);
+    }
+    set_groups(s, "Ungroup", after);
+    state.group_selection.clear();
+    state.fit_next = level_bounds(s, state.group);
+}
+
+/// Look inside `group` (Harmony's Enter Group).
+pub fn enter_group(s: &Session, state: &mut NodeViewState, group: GroupId) {
+    if s.doc.node_groups.get(group).is_none() {
+        return;
+    }
+    state.group = Some(group);
+    state.selection.clear();
+    state.group_selection.clear();
+    state.drag = None;
+    state.fit_next = level_bounds(s, state.group);
+}
+
+/// Select these nodes in the Node view (screenshots).
+pub fn select_nodes(state: &mut NodeViewState, ids: &[NodeId]) {
+    state.selection = ids.iter().copied().collect();
+    state.group_selection.clear();
+}
+
+pub fn enter_selected_group(s: &Session, state: &mut NodeViewState) {
+    if let Some(&g) = state.group_selection.iter().next() {
+        enter_group(s, state, g);
+    }
+}
+
+/// Back out to the level around the group being looked at (Exit Group),
+/// with that group's card selected.
+pub fn exit_group(s: &Session, state: &mut NodeViewState) {
+    let Some(g) = state.group else {
+        return;
+    };
+    state.group = s.doc.node_groups.get(g).and_then(|group| group.parent);
+    state.selection.clear();
+    state.group_selection = BTreeSet::from([g]);
+    state.drag = None;
+    state.fit_next = level_bounds(s, state.group);
+}
+
 fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Option<NodeKind>) {
+    // Another scene (not the first frame, which has seen none yet).
+    if !state.selection_scene.is_empty() && state.selection_scene != s.key {
+        state.group = None;
+        state.group_selection.clear();
+        state.renaming = None;
+    }
+    if state
+        .group
+        .is_some_and(|g| s.doc.node_groups.get(g).is_none())
+    {
+        // Undone or taken apart while inside it.
+        state.group = None;
+    }
+    {
+        let groups = &s.doc.node_groups;
+        state.group_selection.retain(|&g| {
+            groups
+                .get(g)
+                .is_some_and(|group| group.parent == state.group)
+        });
+    }
+    // A node picked elsewhere (the Timeline, Camera) inside a group opens
+    // that group, so the selection is never hidden.
+    if s.selected_node != state.followed {
+        state.followed = s.selected_node;
+        if let Some(id) = s.selected_node.filter(|&id| s.doc.graph.node(id).is_some()) {
+            let id = owner(&s.doc.graph, id);
+            if s.doc.node_groups.place(id, state.group) != Place::Here {
+                state.group = s.doc.node_groups.group_of(id);
+                state.group_selection.clear();
+                state.fit_next = level_bounds(s, state.group);
+            }
+        }
+    }
+    let level = state.group;
+    let groups = s.doc.node_groups.clone();
     let primary = selected_node(s);
     if state.selection_scene != s.key
         || s.selected_node
@@ -3529,7 +3834,9 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         .doc
         .graph
         .nodes()
-        .filter(|(_, node)| !matches!(node.kind, NodeKind::Bone(_)))
+        .filter(|(id, node)| {
+            !matches!(node.kind, NodeKind::Bone(_)) && groups.place(*id, level) == Place::Here
+        })
         .map(|(id, _)| (id, node_position(s, id, &defaults)))
         .collect();
     state.selection.retain(|id| placed.contains_key(id));
@@ -3583,31 +3890,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
             continue;
         };
         let center = origin + position * zoom;
-        let ports = if matches!(node.kind, NodeKind::Composite) {
-            let mut used: Vec<_> = s
-                .doc
-                .graph
-                .links()
-                .iter()
-                .filter(|l| l.to == id)
-                .map(|l| l.port)
-                .collect();
-            used.sort_unstable();
-            let free = (0..)
-                .find(|port| used.binary_search(port).is_err())
-                .unwrap_or(0);
-            used.push(free);
-            used.sort_unstable();
-            used
-        } else if matches!(node.kind, NodeKind::Gradient(_) | NodeKind::Chart(_)) {
-            vec![]
-        } else if matches!(&node.kind, NodeKind::Effect(e) if e.has_matte_port())
-            || (matches!(node.kind, NodeKind::Peg(_)) && has_chart)
-        {
-            vec![0, 1]
-        } else {
-            vec![0]
-        };
+        let ports = node_ports(&s.doc.graph, id, node, has_chart, true);
         let width = card_width(&s.doc.graph, id) * zoom;
         let card = Rect::from_center_size(center, Vec2::new(width, H * zoom));
         cards.insert(id, (card, position));
@@ -3620,6 +3903,103 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
             outputs.insert(id, card.center_bottom());
         }
     }
+
+    // Groups at this level are one card each; their ports are the real
+    // nodes' ports inside, so cables to and from them are ordinary links.
+    let mut group_cards: BTreeMap<GroupId, (Rect, Vec2)> = BTreeMap::new();
+    for g in groups.children(level) {
+        let Some(group) = groups.get(g) else {
+            continue;
+        };
+        let mut position = Vec2::new(group.position[0], group.position[1]);
+        if let Some(Drag::Group(moving, delta)) = state.drag {
+            if moving == g || state.group_selection.contains(&g) {
+                position += delta;
+            }
+        }
+        let (ins, outs) = group_ports(&s.doc.graph, &groups, g, has_chart);
+        let ports = ins.len().max(outs.len()) as f32;
+        let width = W.max(ports * 16.0 + 16.0 + GROUP_ARROW) * zoom;
+        let card = Rect::from_center_size(origin + position * zoom, Vec2::new(width, H * zoom));
+        let span = card.width() - GROUP_ARROW * zoom;
+        for (i, input) in ins.iter().enumerate() {
+            let x = card.left() + span * ((i as f32 + 0.5) / ins.len() as f32);
+            inputs.insert(*input, Pos2::new(x, card.top()));
+        }
+        for (i, id) in outs.iter().enumerate() {
+            let x = card.left() + span * ((i as f32 + 0.5) / outs.len() as f32);
+            outputs.insert(*id, Pos2::new(x, card.bottom()));
+        }
+        group_cards.insert(g, (card, position));
+    }
+    // Inside a group, nodes outside it that cables lead to or come from
+    // show as stubs above and below. Their ports are the real ones too:
+    // drag from a stub above to bring that node's output in, or onto a
+    // stub below to send something out.
+    let mut stubs: Vec<(Rect, String, Option<NodeId>)> = Vec::new();
+    if level.is_some() {
+        let graph = &s.doc.graph;
+        let under = |id: NodeId| groups.place(owner(graph, id), level) != Place::Outside;
+        let mut sources = BTreeSet::new();
+        let mut targets = BTreeSet::new();
+        for link in graph.links() {
+            let from = owner(graph, link.from);
+            if graph.bone(link.to).is_some() {
+                continue;
+            }
+            match (under(from), under(link.to)) {
+                (false, true) => {
+                    sources.insert(from);
+                }
+                (true, false) => {
+                    targets.insert((link.to, link.port));
+                }
+                _ => {}
+            }
+        }
+        let content = cards
+            .values()
+            .chain(group_cards.values())
+            .fold(Rect::NOTHING, |b, (card, _)| b.union(*card));
+        let content = if content.is_finite() {
+            content
+        } else {
+            Rect::from_center_size(origin, Vec2::new(W, H) * zoom)
+        };
+        let size = Vec2::new(W * 0.85, H * 0.8) * zoom;
+        let row = |count: usize, y: f32| {
+            let step = size.x + 16.0 * zoom;
+            let first = content.center().x - step * (count as f32 - 1.0) / 2.0;
+            (0..count)
+                .map(move |i| Rect::from_center_size(Pos2::new(first + step * i as f32, y), size))
+        };
+        let top = content.top() - STUB_GAP * zoom;
+        for (rect, source) in row(sources.len(), top).zip(&sources) {
+            outputs.insert(*source, rect.center_bottom());
+            let name = graph.node(*source).map_or("", node_name);
+            stubs.push((rect, format!("From {name}"), Some(*source)));
+        }
+        let bottom = content.bottom() + STUB_GAP * zoom;
+        for (rect, target) in row(targets.len(), bottom).zip(&targets) {
+            inputs.insert(*target, rect.center_top());
+            let name = graph.node(target.0).map_or("", node_name);
+            stubs.push((rect, format!("To {name}"), None));
+        }
+    }
+    let group_at = |p: Pos2| {
+        group_cards
+            .iter()
+            .rev()
+            .find(|(_, (card, _))| card.contains(p))
+            .map(|(&g, _)| g)
+    };
+    // The arrow at a group card's right end opens it, as in Harmony.
+    let arrow_at = |p: Pos2| {
+        group_cards
+            .iter()
+            .find(|(_, (card, _))| card.contains(p) && p.x >= card.right() - GROUP_ARROW * zoom)
+            .map(|(&g, _)| g)
+    };
 
     let alt = ui.input(|i| i.modifiers.alt);
     if let Some(Drag::Node(id, _)) = state.drag {
@@ -3752,6 +4132,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
             });
         }
         if node_at(point).is_some()
+            || group_at(point).is_some()
             || output_at(point)
                 .and_then(|id| outputs.get(&id))
                 .is_some_and(|p| p.distance(point) <= hit_radius * 0.5)
@@ -3795,7 +4176,13 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
                 let extend = state.selection.contains(&node);
                 select_in_graph(s, state, node, extend);
                 Some(Drag::Node(node, Vec2::ZERO))
-            } else if cards.values().all(|(card, _)| {
+            } else if let Some(g) = group_at(point) {
+                if !state.group_selection.contains(&g) {
+                    state.selection.clear();
+                    state.group_selection = BTreeSet::from([g]);
+                }
+                Some(Drag::Group(g, Vec2::ZERO))
+            } else if cards.values().chain(group_cards.values()).all(|(card, _)| {
                 !card
                     .expand(MARQUEE_CLEARANCE * zoom.clamp(0.6, 1.0))
                     .contains(point)
@@ -3815,7 +4202,9 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
                 state.pan += resp.drag_delta();
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             }
-            Some(Drag::Node(_, delta)) => *delta += resp.drag_delta() / zoom,
+            Some(Drag::Node(_, delta)) | Some(Drag::Group(_, delta)) => {
+                *delta += resp.drag_delta() / zoom
+            }
             _ => {}
         }
         ui.ctx().request_repaint();
@@ -3892,8 +4281,15 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
                         .map(|(&id, _)| id);
                     if !extend {
                         state.selection.clear();
+                        state.group_selection.clear();
                     }
                     state.selection.extend(hits);
+                    state.group_selection.extend(
+                        group_cards
+                            .iter()
+                            .filter(|(_, (card, _))| rect.intersects(*card))
+                            .map(|(&g, _)| g),
+                    );
                     if !s
                         .selected_node
                         .is_some_and(|id| state.selection.contains(&id))
@@ -3945,6 +4341,17 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
                     };
                     s.history.apply(&mut s.doc, action, edits);
                 }
+            }
+            Some(Drag::Group(id, delta)) if delta.length_sq() > 0.0 => {
+                let mut after = groups.clone();
+                for (g, (_, position)) in &group_cards {
+                    if *g == id || state.group_selection.contains(g) {
+                        if let Some(group) = after.groups.get_mut(g) {
+                            group.position = [position.x, position.y];
+                        }
+                    }
+                }
+                set_groups(s, "Move group", after);
             }
             Some(Drag::Cable { source, old_input }) => {
                 let release = resp
@@ -4015,8 +4422,32 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
     if !space && (resp.clicked() || resp.double_clicked()) {
         if let Some(link) = cut.filter(|_| resp.clicked()) {
             edit_link(s, None, (link.to, link.port), None);
+        } else if let Some(g) = resp
+            .interact_pointer_pos()
+            .filter(|_| resp.clicked())
+            .and_then(arrow_at)
+        {
+            enter_group(s, state, g);
+        } else if let Some(g) = resp
+            .interact_pointer_pos()
+            .filter(|&p| node_at(p).is_none())
+            .and_then(group_at)
+        {
+            if resp.double_clicked() {
+                enter_group(s, state, g);
+            } else if ui.input(|i| i.modifiers.shift) {
+                if !state.group_selection.remove(&g) {
+                    state.group_selection.insert(g);
+                }
+            } else {
+                state.selection.clear();
+                state.group_selection = BTreeSet::from([g]);
+            }
         } else if let Some(id) = resp.interact_pointer_pos().and_then(node_at) {
             let extend = ui.input(|i| i.modifiers.shift);
+            if !extend {
+                state.group_selection.clear();
+            }
             select_in_graph(s, state, id, extend);
             ui.ctx().request_repaint();
             if resp.double_clicked() {
@@ -4328,6 +4759,118 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         );
     }
 
+    // Group cards: a card with a second rim (it holds more inside) and the
+    // arrow that opens it at its right end.
+    for (g, (card, _)) in &group_cards {
+        let Some(group) = groups.get(*g) else {
+            continue;
+        };
+        let selected = state.group_selection.contains(g);
+        let lift =
+            symphony_ui::motion::presence(ui.ctx(), resp.id.with(("group-lift", *g)), selected);
+        let card = Rect::from_center_size(card.center(), card.size() * (1.0 + 0.12 * lift));
+        let radius = NODE_RADIUS * zoom;
+        if lift > 0.0 {
+            let shadow = egui::epaint::Shadow {
+                offset: [0, (6.0 * zoom * lift) as i8],
+                blur: (16.0 * zoom * lift).min(255.0) as u8,
+                spread: 0,
+                color: egui::Color32::from_black_alpha((110.0 * lift) as u8),
+            };
+            painter.add(shadow.as_shape(card, radius));
+        }
+        let face = theme::BG_RAISED.lerp_to_gamma(theme::BG_BASE, 0.35 * (1.0 - lift));
+        painter.rect(
+            card,
+            radius,
+            face,
+            Stroke::new(1.0 + 2.0 * lift, theme::LINE_STRONG),
+            StrokeKind::Inside,
+        );
+        let inset = 3.0 * zoom;
+        painter.rect_stroke(
+            card.shrink(inset),
+            // Concentric, as theme::inside, at this zoom.
+            (radius - inset).max(0.0),
+            Stroke::new(1.0, theme::LINE_SUBTLE),
+            StrokeKind::Inside,
+        );
+        let arrow = Rect::from_min_max(
+            Pos2::new(card.right() - GROUP_ARROW * zoom, card.top()),
+            card.right_bottom(),
+        );
+        let over_arrow =
+            resp.hover_pos().is_some_and(|p| arrow.contains(p)) && state.drag.is_none();
+        painter.text(
+            arrow.center(),
+            Align2::CENTER_CENTER,
+            "›",
+            egui::FontId::proportional(18.0 * zoom),
+            if over_arrow {
+                theme::TEXT_PRIMARY
+            } else {
+                theme::TEXT_SECONDARY
+            },
+        );
+        if over_arrow {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let mut font = theme::body();
+        font.size *= zoom;
+        widgets::fitted_text(
+            ui,
+            &painter,
+            Pos2::new(card.center().x - GROUP_ARROW * zoom / 2.0, card.center().y),
+            Align2::CENTER_CENTER,
+            &group.name,
+            font,
+            theme::TEXT_PRIMARY,
+            card.width() - (16.0 + GROUP_ARROW) * zoom,
+        );
+    }
+    for (rect, label, _) in &stubs {
+        painter.rect(
+            *rect,
+            NODE_RADIUS * zoom,
+            theme::BG_INPUT,
+            Stroke::new(1.0, theme::LINE_SUBTLE),
+            StrokeKind::Inside,
+        );
+        let mut font = theme::dense();
+        font.size *= zoom;
+        widgets::fitted_text(
+            ui,
+            &painter,
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            font,
+            theme::TEXT_SECONDARY,
+            rect.width() - 12.0 * zoom,
+        );
+    }
+
+    let menu_group_id = resp.id.with("menu-group");
+    if resp.secondary_clicked() {
+        let target = resp
+            .interact_pointer_pos()
+            .filter(|&p| node_at(p).is_none())
+            .and_then(group_at);
+        ui.data_mut(|data| data.insert_temp(menu_group_id, target));
+        if let Some(g) = target {
+            if !state.group_selection.contains(&g) {
+                state.selection.clear();
+                state.group_selection = BTreeSet::from([g]);
+            }
+        }
+    }
+    let menu_group = ui
+        .data(|data| data.get_temp::<Option<GroupId>>(menu_group_id))
+        .flatten()
+        .filter(|&g| groups.get(g).is_some());
+    let mut group_action: Option<(&'static str, GroupId)> = None;
+    let mut make_group = false;
+
     let hover = resp.hover_pos();
     let menu_id = resp.id.with("menu-target");
     if resp.secondary_clicked() {
@@ -4364,8 +4907,27 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
             .or(input.map(|(id, _)| id))
             .and_then(|id| smart_joint_label(s, id).map(|label| (id, label)));
         let node = node.filter(|&id| s.doc.graph.node(id).is_some());
-        if input.is_some() || node.is_some() || joint.is_some() {
+        if input.is_some() || node.is_some() || joint.is_some() || menu_group.is_some() {
             resp.context_menu(|ui| {
+                if let Some(g) = menu_group.filter(|_| node.is_none()) {
+                    if ui.button("Enter group").clicked() {
+                        group_action = Some(("enter", g));
+                        ui.close();
+                    }
+                    if ui.button("Rename group").clicked() {
+                        group_action = Some(("rename", g));
+                        ui.close();
+                    }
+                    if ui.button("Group").clicked() {
+                        make_group = true;
+                        ui.close();
+                    }
+                    if ui.button("Ungroup").clicked() {
+                        group_action = Some(("ungroup", g));
+                        ui.close();
+                    }
+                    return;
+                }
                 if let Some(input) = input {
                     if ui.button("Disconnect input").clicked() {
                         disconnect = Some(input);
@@ -4411,6 +4973,15 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
                         unlink = Some(id);
                         ui.close();
                     }
+                    if ui.button("Group").clicked() {
+                        if !state.selection.contains(&id) {
+                            state.selection.clear();
+                            state.group_selection.clear();
+                            state.selection.insert(id);
+                        }
+                        make_group = true;
+                        ui.close();
+                    }
                     ui.separator();
                     // The whole selection when the node is part of it.
                     let group: Vec<NodeId> = if state.selection.contains(&id) {
@@ -4439,6 +5010,24 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
     }
     if let Some(id) = open_setup {
         state.setup.open = Some(id);
+    }
+    if make_group {
+        group_selection(s, state);
+    }
+    match group_action {
+        Some(("enter", g)) => enter_group(s, state, g),
+        Some(("rename", g)) => {
+            let name = groups
+                .get(g)
+                .map(|group| group.name.clone())
+                .unwrap_or_default();
+            state.renaming = Some((g, name));
+        }
+        Some(("ungroup", g)) => {
+            state.group_selection = BTreeSet::from([g]);
+            ungroup_selected(s, state);
+        }
+        _ => {}
     }
     if let Some(ids) = delete {
         if delete_nodes(s, &ids) > 0 {
@@ -4564,8 +5153,75 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
     }
     let bounds = cards
         .values()
+        .chain(group_cards.values())
         .fold(Rect::NOTHING, |bounds, (card, _)| bounds.union(*card));
     minimap(&painter, viewport, bounds);
+    // Renaming a group: a field over its card.
+    if let Some((g, mut name)) = state.renaming.take() {
+        if let Some((card, _)) = group_cards.get(&g) {
+            let field = ui.put(
+                card.shrink2(Vec2::new(8.0, 4.0) * zoom),
+                egui::TextEdit::singleline(&mut name).align(Align2::CENTER_CENTER),
+            );
+            if !field.has_focus() && !field.lost_focus() {
+                field.request_focus();
+            }
+            let done = field.lost_focus();
+            let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            if done && !cancel && !name.trim().is_empty() {
+                let mut after = groups.clone();
+                if let Some(group) = after.groups.get_mut(&g) {
+                    group.name = name.trim().to_owned();
+                }
+                set_groups(s, "Rename group", after);
+            } else if !done {
+                state.renaming = Some((g, name));
+            }
+        }
+    }
+    // Where you are: the top, then each group down to this one.
+    if level.is_some() {
+        let path = groups.path(level);
+        let strip = Rect::from_min_size(
+            viewport.min + Vec2::splat(8.0),
+            Vec2::new(viewport.width() - 16.0, 28.0),
+        );
+        let mut go: Option<Option<GroupId>> = None;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(strip), |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Top")
+                    .on_hover_text("Back to the top of the graph")
+                    .clicked()
+                {
+                    go = Some(None);
+                }
+                for (i, &g) in path.iter().enumerate() {
+                    ui.label(egui::RichText::new("›").color(theme::TEXT_SECONDARY));
+                    let name = groups.get(g).map_or("", |group| group.name.as_str());
+                    let here = i + 1 == path.len();
+                    if ui.add_enabled(!here, egui::Button::new(name)).clicked() {
+                        go = Some(Some(g));
+                    }
+                }
+            });
+        });
+        if let Some(target) = go {
+            let from = state.group;
+            state.group = target;
+            state.selection.clear();
+            // The group just left shows selected on the way out.
+            state.group_selection = path
+                .iter()
+                .copied()
+                .find(|&g| groups.get(g).is_some_and(|group| group.parent == target))
+                .into_iter()
+                .collect();
+            let _ = from;
+            state.drag = None;
+            state.fit_next = level_bounds(s, target);
+        }
+    }
     let hovered = if state.drag.is_none() {
         hover.and_then(node_at)
     } else {
@@ -5995,5 +6651,104 @@ mod tests {
         session.history.undo(&mut session.doc);
         assert_eq!(session.doc.graph.input(display, 0), Some(composite));
         assert_eq!(session.doc.graph.input(extra, 0), None);
+    }
+
+    /// The Ball layer's peg and drawing, grouped at the top.
+    fn grouped_ball() -> (Session, NodeViewState, GroupId) {
+        let mut s = Session::showcase_ball();
+        let mut state = NodeViewState::default();
+        let layer = s.doc.layers[0];
+        state.selection = BTreeSet::from([layer.peg, layer.node]);
+        group_selection(&mut s, &mut state);
+        let g = *state.group_selection.iter().next().expect("a new group");
+        (s, state, g)
+    }
+
+    #[test]
+    fn grouping_folds_nodes_into_a_card_and_keeps_the_picture() {
+        let render = |s: &Session| {
+            symphony_render::render_camera(&s.doc, 1, 192, 108, None)
+                .unwrap()
+                .data()
+                .to_vec()
+        };
+        let mut s = Session::showcase_ball();
+        let before = render(&s);
+        let layer = s.doc.layers[0];
+        let mut state = NodeViewState {
+            selection: BTreeSet::from([layer.peg, layer.node]),
+            ..Default::default()
+        };
+        group_selection(&mut s, &mut state);
+        let g = *state.group_selection.iter().next().expect("a new group");
+        assert_eq!(s.doc.node_groups.place(layer.node, None), Place::In(g));
+        assert_eq!(s.doc.node_groups.place(layer.peg, None), Place::In(g));
+        assert!(before == render(&s), "grouping changes only the Node view");
+        s.undo();
+        assert!(s.doc.node_groups.is_empty(), "one undo step");
+    }
+
+    #[test]
+    fn a_group_card_has_its_open_ends_as_ports() {
+        let (s, _, g) = grouped_ball();
+        let layer = s.doc.layers[0];
+        let (ins, outs) = group_ports(&s.doc.graph, &s.doc.node_groups, g, false);
+        // The peg's empty input, not the drawing's (the peg feeds it).
+        assert_eq!(ins, vec![(layer.peg, 0)]);
+        // The drawing feeds the composite outside; the peg stays inside.
+        assert_eq!(outs, vec![layer.node]);
+    }
+
+    #[test]
+    fn entering_and_leaving_a_group() {
+        let (s, mut state, g) = grouped_ball();
+        enter_group(&s, &mut state, g);
+        assert_eq!(state.group, Some(g));
+        assert!(state.fit_next.is_some());
+        exit_group(&s, &mut state);
+        assert_eq!(state.group, None);
+        assert_eq!(state.group_selection, BTreeSet::from([g]));
+    }
+
+    #[test]
+    fn ungrouping_brings_the_nodes_back() {
+        let (mut s, mut state, g) = grouped_ball();
+        let layer = s.doc.layers[0];
+        state.group_selection = BTreeSet::from([g]);
+        ungroup_selected(&mut s, &mut state);
+        assert_eq!(s.doc.node_groups.place(layer.node, None), Place::Here);
+    }
+
+    #[test]
+    fn picking_a_grouped_layer_elsewhere_opens_its_group() {
+        let (s, state, g) = grouped_ball();
+        let node = s.doc.layers[0].node;
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(760.0, 560.0))
+            .build_ui_state(|ui, (s, state)| canvas(ui, s, state, None), (s, state));
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.group, None, "the card shows at the top");
+        harness.state_mut().0.select_graph_node(node, true);
+        harness.run_steps(2);
+        assert_eq!(harness.state().1.group, Some(g));
+        // Inside, the drawing is a card of its own; the composite it feeds
+        // is a stub, so its cable still shows.
+        let (s, state) = harness.state();
+        assert!(state.selection.contains(&node) || s.selected_node == Some(node));
+    }
+
+    #[test]
+    fn arrange_moves_only_the_level_being_looked_at() {
+        let (mut s, mut state, g) = grouped_ball();
+        let inside = s.doc.layers[0].node;
+        let outside = s.doc.composite;
+        let at = |s: &Session, id| s.doc.node_positions.get(&id).copied();
+        let before = at(&s, inside);
+        arrange(&mut s, &mut state);
+        assert_eq!(at(&s, inside), before, "the group's node stays put");
+        enter_group(&s, &mut state, g);
+        let before = at(&s, outside);
+        arrange(&mut s, &mut state);
+        assert_eq!(at(&s, outside), before, "the outside stays put");
     }
 }

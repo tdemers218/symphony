@@ -69,8 +69,8 @@ Smart Charts are the base for all of Symphony's tracking. Next:
 ## Nodes and compositing
 
 - More effect nodes, towards Harmony's set.
-- **Folders, groups and bundles** in the node graph, with exposed
-  controls.
+- **Bundles**: groups you can reuse, with their own named controls,
+  and groups in the Timeline's layer list.
 - **Performance view**: how long each node takes, to find what slows a
   scene down.
 - **Adaptive preview quality**: lighter previews while you work, full

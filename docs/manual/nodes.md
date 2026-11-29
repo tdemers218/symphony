@@ -18,6 +18,7 @@ node by name, such as **Add Peg** or **Add Blur**.
 | Mesh Warp | Bends the artwork under it with points. |
 | Smart Chart | Motion that pegs can follow. Draws nothing. See [Smart Charts](smart-charts.md). |
 | Composite | Stacks its inputs into one image. |
+| Group | Holds other nodes, shown as one card. See [Groups](#groups). |
 | Mask | Keeps the part of its **Image** covered by its **Matte**. |
 | Blur | Box, Gaussian, Motion, Radial Spin or Radial Zoom blur. |
 | Grain | Film grain, with an amount and a seed. |
@@ -88,6 +89,38 @@ To draw a matte, right-click a Drawing node and choose **Convert to Mask
 Drawing**. It stays editable in the Drawing view and keeps its exposures
 and cables, but only renders where it feeds a matte. **Convert to
 Drawing** turns it back.
+
+## Groups
+
+Group nodes to keep a big graph readable, as in Harmony. A group shows
+as one card, and its nodes are inside it. Grouping changes only the Node
+view: the picture, keys and Timeline stay exactly as they were.
+
+- **Group**: select nodes (and other groups) and press `Ctrl+G` (`⌘G`),
+  or right-click one of them and choose **Group**. A skeleton takes its
+  bones along.
+- **Look inside**: double-click the card, click the arrow at its right
+  end, or select it and press `Ctrl+Return` (`⌘Return`). The bar at the
+  top shows where you are; click **Top** or a group's name to go back
+  out, or press `Ctrl+Shift+Return` (`⌘⇧Return`).
+- **Rename** or **Ungroup**: right-click the card. Ungrouping puts its
+  nodes back where they were.
+- Groups nest: group cards together, and the new group holds them.
+
+A group card's ports are its open ends. On top are the inputs inside
+it that come from outside or are still empty. On the bottom are the
+nodes inside whose output goes outside or nowhere yet. Connect to them
+like any other port, and the cable reaches the node inside. Harmony uses
+Multi-Port-In and Multi-Port-Out nodes for this; Symphony doesn't need
+them.
+
+Inside a group, nodes outside it that cables lead to show as small
+stubs: **From …** above and **To …** below. Drag from a stub above to
+bring that node's output in, or onto a stub below to send something out.
+
+Selecting a layer in the Timeline whose node is in a group opens that
+group, so the selection is never hidden. Not yet: groups in the
+Timeline's layer list, and Harmony's Group with Composite.
 
 ## Filters
 

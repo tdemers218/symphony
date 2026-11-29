@@ -166,6 +166,12 @@ pub struct Scene {
     pub graph: Graph,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub node_positions: BTreeMap<NodeId, [f32; 2]>,
+    /// Node view groups (node_group.rs): display only.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::node_group::NodeGroups::is_empty"
+    )]
+    pub node_groups: crate::node_group::NodeGroups,
     #[serde(default)]
     pub custom_wiring: bool,
     /// Front to back: index 0 is the top of the Timeline and composite port 0.
@@ -348,6 +354,7 @@ impl Scene {
             xsheet: Xsheet::default(),
             graph,
             node_positions: BTreeMap::new(),
+            node_groups: Default::default(),
             custom_wiring: false,
             layers: Vec::new(),
             drawings: BTreeMap::new(),

@@ -125,6 +125,10 @@ pub enum Action {
     ShowNodeProperties,
     RenderNodePreview,
     ResetNodeView,
+    GroupNodes,
+    UngroupNodes,
+    EnterGroup,
+    ExitGroup,
     ToggleCameraEffects,
     ToggleAutoKey,
     ToggleLayerVisible,
@@ -143,7 +147,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 107] = [
+    pub const ALL: [Action; 111] = [
         Action::NewScene,
         Action::Open,
         Action::Save,
@@ -230,6 +234,10 @@ impl Action {
         Action::ShowNodeProperties,
         Action::RenderNodePreview,
         Action::ResetNodeView,
+        Action::GroupNodes,
+        Action::UngroupNodes,
+        Action::EnterGroup,
+        Action::ExitGroup,
         Action::ToggleCameraEffects,
         Action::ToggleAutoKey,
         Action::ToggleLayerVisible,
@@ -342,6 +350,10 @@ impl Action {
             Action::ShowNodeProperties => "node.properties",
             Action::RenderNodePreview => "node.preview",
             Action::ResetNodeView => "node.reset",
+            Action::GroupNodes => "node.group",
+            Action::UngroupNodes => "node.ungroup",
+            Action::EnterGroup => "node.group.enter",
+            Action::ExitGroup => "node.group.exit",
             Action::ToggleCameraEffects => "camera.effects",
             Action::ToggleAutoKey => "timing.animate",
             Action::ToggleLayerVisible => "layer.visible",
@@ -446,6 +458,10 @@ impl Action {
             Action::ShowNodeProperties => "Open Node Properties",
             Action::RenderNodePreview => "Render node preview",
             Action::ResetNodeView => "Reset Node view",
+            Action::GroupNodes => "Group",
+            Action::UngroupNodes => "Ungroup",
+            Action::EnterGroup => "Enter Group",
+            Action::ExitGroup => "Exit Group",
             Action::ToggleCameraEffects => "Toggle camera effects",
             Action::ToggleAutoKey => "Toggle auto-key",
             Action::ToggleLayerVisible => "Hide or show the selected layer",
@@ -594,6 +610,11 @@ fn harmony(action: Action) -> Option<Binding> {
         Action::Timeline(TimelineAction::SetKey) => b(Key::K, NONE),
         Action::Timeline(TimelineAction::CopyDrawing) => b(Key::C, CMD),
         Action::Timeline(TimelineAction::PasteDrawing) => b(Key::V, CMD),
+        // Harmony's Node view: Group, Enter Group, Exit Group.
+        Action::GroupNodes => b(Key::G, CMD),
+        Action::EnterGroup => b(Key::Enter, CMD),
+        Action::ExitGroup => b(Key::Enter, CMD_SHIFT),
+        Action::UngroupNodes => None,
         Action::Timeline(_)
         | Action::SelectCutter
         | Action::ToggleSelectedPoints
@@ -691,7 +712,8 @@ pub fn scope(profile: Profile, action: Action) -> Scope {
         IncreaseBrushSize | DecreaseBrushSize | SelectCutter | ToggleSelectedPoints => {
             Scope::Canvas
         }
-        ArrangeNodes | ShowNodeProperties | RenderNodePreview | ResetNodeView => Scope::Node,
+        ArrangeNodes | ShowNodeProperties | RenderNodePreview | ResetNodeView | GroupNodes
+        | UngroupNodes | EnterGroup | ExitGroup => Scope::Node,
         ChartRole | ChartHold | ChartEarlier | ChartLater => Scope::Canvas,
         ToggleCameraEffects => Scope::Camera,
         Timeline(TimelineAction::SetKey) if profile == Profile::Harmony => Scope::Timeline,
