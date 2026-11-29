@@ -711,6 +711,17 @@ impl Session {
 
     /// Brush strokes on `layer`'s drawing at frame 1, held for `frames`.
     fn put_demo_art(&mut self, layer: usize, strokes: Vec<Vec<Point>>, swatch: usize, frames: u32) {
+        self.put_demo_strokes(layer, strokes, swatch, frames, (1.0, 9.0));
+    }
+
+    fn put_demo_strokes(
+        &mut self,
+        layer: usize,
+        strokes: Vec<Vec<Point>>,
+        swatch: usize,
+        frames: u32,
+        (min_width, max_width): (f32, f32),
+    ) {
         let swatch = self.doc.palette.swatches[swatch].id;
         for points in strokes {
             let st = Stroke {
@@ -718,8 +729,8 @@ impl Session {
                 kind: StrokeKind::Brush,
                 art: Default::default(),
                 swatch,
-                min_width: 1.0,
-                max_width: 9.0,
+                min_width,
+                max_width,
                 points,
                 tips: Default::default(),
                 texture: None,
@@ -754,6 +765,144 @@ impl Session {
         s.swatch = s.doc.palette.swatches[5].id;
         s.paint_at(0, 1, -720.0, -200.0, 1.0);
         s.swatch = line;
+        s.history.clear();
+        s.saved_version = s.doc.version;
+        s
+    }
+
+    /// The website's smart-rig demo: hips that bob, sway and tilt on two
+    /// legs while the feet stay planted. Each leg is a thigh and a shin
+    /// bone with a smart joint; its target is set on every frame to where
+    /// the foot is, so the knee bends however the hips move. Plain shapes;
+    /// the public pages show no placeholder character.
+    pub fn showcase_rig() -> Self {
+        use symphony_core::rig::{Bone, SmartJoint};
+        const FRAMES: u32 = 24;
+        const HIP_Y: f32 = -110.0;
+        const LEG: f32 = 200.0;
+        let mut s = Self::new_scene();
+        s.doc.settings.length = FRAMES;
+        s.rename_layer(0, "Ground");
+        for (i, name) in ["Left foot", "Right foot", "Left leg", "Right leg", "Hips"]
+            .into_iter()
+            .enumerate()
+        {
+            s.add_layer_named(name, i + 1);
+        }
+        let thick = |w: f32| (w, w);
+        let capsule = |a: (f32, f32), b: (f32, f32), n: usize| -> Vec<Point> {
+            (0..=n)
+                .map(|i| {
+                    let t = i as f32 / n as f32;
+                    Point {
+                        x: a.0 + (b.0 - a.0) * t,
+                        y: a.1 + (b.1 - a.1) * t,
+                        pressure: 1.0,
+                        width_offset: 0.0,
+                        pen: Default::default(),
+                    }
+                })
+                .collect()
+        };
+        // Where each ankle is planted, and the hip it hangs from.
+        let legs = [(-60.0_f32, -100.0_f32), (60.0, 90.0)];
+        let ankle_y = HIP_Y + 2.0 * LEG - 25.0;
+        s.put_demo_art(
+            0,
+            vec![demo_line(&[(-700.0, 342.0), (0.0, 338.0), (700.0, 342.0)])],
+            4,
+            FRAMES,
+        );
+        for (i, &(_, foot_x)) in legs.iter().enumerate() {
+            let shoe = capsule(
+                (foot_x - 10.0, ankle_y + 22.0),
+                (foot_x + 60.0, ankle_y + 26.0),
+                8,
+            );
+            s.put_demo_strokes(1 + i, vec![shoe], 0, FRAMES, thick(44.0));
+        }
+        for (i, &(hip_x, _)) in legs.iter().enumerate() {
+            // Drawn straight down, the rest pose; the bones bend it.
+            let leg = capsule((hip_x, HIP_Y), (hip_x, HIP_Y + 2.0 * LEG), 40);
+            s.put_demo_strokes(3 + i, vec![leg], 2, FRAMES, thick(46.0));
+        }
+        let hips = capsule((-95.0, HIP_Y - 10.0), (95.0, HIP_Y - 10.0), 12);
+        s.put_demo_strokes(5, vec![hips], 2, FRAMES, thick(80.0));
+
+        // The hips' motion: down and up twice a loop, side to side once,
+        // with a little tilt.
+        let mut peg = PegParams::default();
+        for f in 1..=FRAMES + 1 {
+            let t = (f - 1) as f32 / FRAMES as f32 * std::f32::consts::TAU;
+            peg.x.set_key(f, 45.0 * t.sin());
+            peg.y.set_key(f, 30.0 - 30.0 * (2.0 * t).cos());
+            peg.rotation.set_key(f, 5.0 * t.sin());
+        }
+        peg.pivot = (0.0, HIP_Y);
+        let g = &mut s.doc.graph;
+        let skeleton = g.add("Legs rig", NodeKind::Skeleton(peg));
+        let hips_node = s.doc.layers[5].node;
+        s.doc.graph.connect(skeleton, hips_node, 0);
+        let mut shins = Vec::new();
+        for (i, &(hip_x, _)) in legs.iter().enumerate() {
+            let side = if i == 0 { "Left" } else { "Right" };
+            let g = &mut s.doc.graph;
+            let thigh = g.add(
+                format!("{side} thigh"),
+                NodeKind::Bone(Bone {
+                    length: LEG,
+                    rest_angle: 90.0,
+                    origin: [hip_x, HIP_Y],
+                    ..Bone::default()
+                }),
+            );
+            g.connect(skeleton, thigh, 0);
+            let shin = g.add(
+                format!("{side} shin"),
+                NodeKind::Bone(Bone {
+                    length: LEG,
+                    bend_radius: 110.0,
+                    smart: Some(SmartJoint {
+                        target: [Value::Constant(2.0 * LEG), Value::Constant(0.0)],
+                        flip: false,
+                    }),
+                    ..Bone::default()
+                }),
+            );
+            g.connect(thigh, shin, 0);
+            let leg_node = s.doc.layers[3 + i].node;
+            s.doc.graph.connect(shin, leg_node, 0);
+            shins.push(shin);
+        }
+        // Plant each foot: on every frame, the knee's target is the ankle,
+        // seen from the thigh's start in its rest axes.
+        for (i, &shin) in shins.iter().enumerate() {
+            let ankle = (legs[i].1, ankle_y);
+            let mut target = [Value::Constant(0.0), Value::Constant(0.0)];
+            for f in 1..=FRAMES + 1 {
+                let g = &s.doc.graph;
+                let (Some(stage), Some(basis)) =
+                    (g.rig_stage_pose(shin, f), g.smart_target_basis(shin, f))
+                else {
+                    continue;
+                };
+                let to_local = stage
+                    .transform
+                    .compose(basis)
+                    .inverse()
+                    .unwrap_or(Affine::IDENTITY);
+                let (x, y) = to_local.apply(ankle.0, ankle.1);
+                target[0].set_key(f, x);
+                target[1].set_key(f, y);
+            }
+            if let Some(n) = s.doc.graph.node_mut(shin) {
+                if let NodeKind::Bone(b) = &mut n.kind {
+                    if let Some(joint) = &mut b.smart {
+                        joint.target = target;
+                    }
+                }
+            }
+        }
         s.history.clear();
         s.saved_version = s.doc.version;
         s
@@ -5525,5 +5674,47 @@ mod tests {
         assert_eq!(p.x.at(5), 30.0);
         s.undo();
         assert_eq!(s.doc.peg(0).unwrap().x.at(5), 0.0);
+    }
+
+    /// The showcase rig's feet stay planted: on every frame each shin's
+    /// tip (the ankle) lands where its foot is drawn, and the knees bend
+    /// the same way (forward).
+    #[test]
+    fn the_showcase_rig_keeps_its_feet_planted() {
+        let s = Session::showcase_rig();
+        let g = &s.doc.graph;
+        let shins: Vec<NodeId> = g
+            .nodes()
+            .filter(|(_, n)| n.name.ends_with("shin"))
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(shins.len(), 2);
+        let mut ankles: Vec<Option<(f32, f32)>> = vec![None; 2];
+        let mut hip_ys = Vec::new();
+        for f in 1..=s.length() {
+            for (i, &shin) in shins.iter().enumerate() {
+                let stage = g.rig_stage_pose(shin, f).unwrap().transform;
+                let pose = g.bone_pose(shin, f).unwrap();
+                let (x, y) = pose.tip();
+                let ankle = stage.apply(x, y);
+                let first = *ankles[i].get_or_insert(ankle);
+                assert!(
+                    (ankle.0 - first.0).abs() < 0.5 && (ankle.1 - first.1).abs() < 0.5,
+                    "frame {f}: ankle {i} moved from {first:?} to {ankle:?}"
+                );
+                let knee = stage.apply(pose.posed.tx, pose.posed.ty);
+                let hip = g.bone_pose(g.parent_bone(shin).unwrap(), f).unwrap();
+                let hip = stage.apply(hip.posed.tx, hip.posed.ty);
+                hip_ys.push(hip.1);
+                // Forward of the line from hip to ankle (all knees one way).
+                let side =
+                    (ankle.0 - hip.0) * (knee.1 - hip.1) - (ankle.1 - hip.1) * (knee.0 - hip.0);
+                assert!(side < 0.0, "frame {f}: knee {i} bends backward ({side})");
+            }
+        }
+        let (lo, hi) = hip_ys
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &y| (lo.min(y), hi.max(y)));
+        assert!(hi - lo > 40.0, "the hips move: {lo}..{hi}");
     }
 }

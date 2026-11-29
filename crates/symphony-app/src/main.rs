@@ -739,6 +739,9 @@ impl SymphonyApp {
             perf::heavy_scene()
         } else if shot.is_some() && std::env::var_os("SYMPHONY_SHOT_BALL").is_some() {
             Session::showcase_ball()
+        } else if shot.is_some() && std::env::var_os("SYMPHONY_SHOT_RIG").is_some() {
+            // SYMPHONY_SHOT_RIG: the website's smart-rig demo (planted feet).
+            Session::showcase_rig()
         } else if demo || std::env::var_os("SYMPHONY_DEMO_ART").is_some() {
             Session::demo()
         } else {
