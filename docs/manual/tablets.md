@@ -7,7 +7,7 @@ Symphony reads the pen directly: pressure, tilt, and the eraser end.
 | System | Pressure and tilt | Notes |
 | --- | --- | --- |
 | macOS | Yes | Any tablet whose driver reports pressure to macOS. |
-| Windows | Not yet | The pen works as a mouse. Windows Ink and Wintab support is **Planned**. |
+| Windows | Yes, new, untested | Through Windows Ink, which Wacom, XP-Pen, Huion and Surface pens use on Windows 8 and later: pressure, tilt, rotation, the side button and the eraser end. Tablets that only offer Wintab (older drivers) still work as a mouse. New in the next preview and not yet tried on a real tablet: please report how yours behaves. |
 | Linux | Yes, new | On Wayland (the `tablet-v2` protocol) and X11 (XInput2). New in 0.1.0 preview 4: please report any tablet that doesn't work. |
 
 **Tool Properties** shows the pen's state under **Tablet**: "Pen in

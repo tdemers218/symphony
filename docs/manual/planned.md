@@ -112,8 +112,8 @@ network, through a web browser: no app, no account, no cloud.
 
 ## Pens and platforms
 
-- Pressure and tilt on **Windows** (Windows Ink and Wintab, switchable).
-  Linux (Wayland and X11) and macOS already have them.
+- **Wintab** on Windows, for tablets whose drivers don't offer Windows
+  Ink. Windows Ink, Linux (Wayland and X11) and macOS already work.
 - Code-signed downloads, so the first-launch warning goes away.
 
 ## AI

@@ -11,11 +11,13 @@
 //! - Linux on X11: XInput2 events from the tablet and mouse devices, on a
 //!   connection of our own (XWayland, and Xorg with the Wacom or libinput
 //!   driver).
-//! - Windows (Windows Ink + Wintab): planned.
+//! - Windows: Windows Ink, the `WM_POINTER` messages every Windows 8+
+//!   pen arrives as (Wacom, XP-Pen, Huion, Surface…), with pressure, tilt,
+//!   rotation, the barrel button and the eraser end. Wintab is not read.
 
 #[cfg(target_os = "linux")]
 use raw_window_handle::RawDisplayHandle;
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 use raw_window_handle::RawWindowHandle;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
@@ -23,6 +25,8 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 mod macos;
 #[cfg(target_os = "linux")]
 mod wayland;
+#[cfg(target_os = "windows")]
+mod windows;
 #[cfg(target_os = "linux")]
 mod x11;
 
@@ -157,6 +161,8 @@ pub struct PenInput {
     backend: macos::Backend,
     #[cfg(target_os = "linux")]
     backend: Linux,
+    #[cfg(target_os = "windows")]
+    backend: windows::Backend,
 }
 
 impl PenInput {
@@ -168,6 +174,12 @@ impl PenInput {
         if let RawWindowHandle::AppKit(h) = handle.as_raw() {
             return Ok(PenInput {
                 backend: macos::Backend::attach(h.ns_view)?,
+            });
+        }
+        #[cfg(target_os = "windows")]
+        if let RawWindowHandle::Win32(h) = handle.as_raw() {
+            return Ok(PenInput {
+                backend: windows::Backend::attach(h.hwnd.get())?,
             });
         }
         #[cfg(target_os = "linux")]
@@ -202,7 +214,9 @@ impl PenInput {
             Linux::Wayland(b) => b.set_waker(Box::new(wake)),
             Linux::X11(b) => b.set_waker(Box::new(wake)),
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "windows")]
+        self.backend.set_waker(Box::new(wake));
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         let _ = wake;
     }
 
@@ -222,11 +236,15 @@ impl PenInput {
     /// where the pen moves the core pointer. False on Wayland: once the app
     /// reads tablet-v2, the compositor stops sending pointer events for the
     /// pen, so the UI only sees it if the app passes pen samples on as
-    /// pointer events.
+    /// pointer events. False on Windows too: the backend keeps the pen's
+    /// messages from becoming mouse and touch events, so each stroke
+    /// arrives once.
     pub fn toolkit_sees_pen(&self) -> bool {
         #[cfg(target_os = "linux")]
         return matches!(self.backend, Linux::X11(_));
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "windows")]
+        return false;
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         true
     }
 
@@ -246,38 +264,38 @@ impl PenInput {
 
     /// Take every sample received since the last call, oldest first.
     pub fn drain(&self) -> Vec<PenSample> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         return self.backend.drain();
         #[cfg(target_os = "linux")]
         return match &self.backend {
             Linux::Wayland(b) => b.drain(),
             Linux::X11(b) => b.drain(),
         };
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         Vec::new()
     }
 
     pub fn has_pending(&self) -> bool {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         return self.backend.has_pending();
         #[cfg(target_os = "linux")]
         return match &self.backend {
             Linux::Wayland(b) => b.has_pending(),
             Linux::X11(b) => b.has_pending(),
         };
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         false
     }
 
     pub fn device(&self) -> DeviceInfo {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         return self.backend.device();
         #[cfg(target_os = "linux")]
         return match &self.backend {
             Linux::Wayland(b) => b.device(),
             Linux::X11(b) => b.device(),
         };
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         DeviceInfo::default()
     }
 }

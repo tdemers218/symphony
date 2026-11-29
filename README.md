@@ -57,6 +57,7 @@ cargo run --release -p symphony-pentest   # pen test window
 - `crates/symphony-core`: scene model (xsheet, node graph, pegs, evaluation).
   No UI.
 - `crates/symphony-pen`: our own pen/tablet input layer (pressure, tilt,
-  rotation, eraser), one backend per OS. macOS done; Windows and Linux next.
+  rotation, eraser), one backend per OS: macOS (AppKit), Windows (Windows Ink),
+  Linux (Wayland tablet-v2 and X11 XInput2).
 - `crates/symphony-pentest`: test window that draws with pressure and logs
   every sample to `target/pen-log.csv`.
