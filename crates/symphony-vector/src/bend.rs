@@ -160,6 +160,7 @@ mod tests {
                 ]],
             }],
             image: None,
+            paint: Vec::new(),
             text: Vec::new(),
         };
         let bent = drawing(&d, &warp);

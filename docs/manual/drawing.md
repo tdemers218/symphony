@@ -15,7 +15,7 @@ with `Tab`.
 
 | Tool | Key | What it does |
 | --- | --- | --- |
-| Brush | `B` [`Alt+B`] | Pressure-sensitive lines, drawn as filled shapes. Vector or Textured Vector. |
+| Brush | `B` [`Alt+B`] | Pressure-sensitive lines, drawn as filled shapes. Vector or Textured Vector, or a pixel brush that paints pixels. |
 | Pencil | – [`Alt+/`] | A centre line with a thickness, with round or flat tips. In the Brush button's variants. |
 | Line | `L` [–] | A straight line in the Brush's style. Its flyout also draws an ellipse, a rectangle or a triangle. |
 | Text | `T` [–] | Type text. It becomes vector letter shapes you can edit later. |
@@ -45,9 +45,10 @@ when you drag with it (right or up zooms in).
 
 **Tool Properties** for the Brush:
 
-- **Vector / Textured Vector.** Vector is a solid line. Textured Vector
-  adds a tip, paper grain, spacing, flow and opacity, and stays a vector
-  line you can reshape.
+- **Vector / Textured Vector / Pixel.** Vector is a solid line. Textured
+  Vector adds a tip, paper grain, spacing, flow and opacity, and stays a
+  vector line you can reshape. **Pixel** paints with the same textured
+  brushes, but into the drawing's pixels; see [Pixel brushes](#pixel-brushes).
 - **Maximum size** and **Minimum size.** Pen pressure moves between the
   two. Set them equal for a line that ignores pressure.
 - **Smoothing** filters small wobbles in the path.
@@ -109,10 +110,29 @@ Click existing text on the drawing to change its wording or typography.
 Filter fonts by name in **Tool Properties**. Bundled fonts: Bebas Neue,
 Fraunces, Josefin Sans, Patrick Hand, Space Grotesk and Space Mono.
 
+### Pixel brushes
+
+Pick **Pixel** at the top of the Brush's Tool Properties (or from the
+Brush button's variants). It uses the textured presets, including brushes
+imported from other apps, with their tip, grain, spacing, flow and
+pressure. Each stroke is painted into the drawing's pixels once you lift
+the pen, so strokes blend into each other like paint instead of staying
+separate lines.
+
+- Pixel paint sits above an imported picture and below the drawing's
+  lines and colour zones, so you can paint under clean vector lines.
+- The **Eraser** erases pixel paint as well as lines.
+- Paint is kept at twice the stage's resolution and saved with the
+  project. Every stroke can be undone.
+- Pixels take their colour when you paint them. Changing a swatch later
+  doesn't recolour them, as with Harmony's bitmap art.
+- Not yet: selecting and moving painted pixels, filling with the Paint
+  tool on pixels, and blend modes per stroke.
+
 ## Eraser
 
 The Eraser removes the lines and paint it passes over, on the current art
-layer. Pen pressure sets the size between **Minimum** and **Maximum
+layer, and any pixel paint under it. Pen pressure sets the size between **Minimum** and **Maximum
 size**.
 
 - **Tip style** (**Round** or **Flat**) shapes the cut end of a pencil

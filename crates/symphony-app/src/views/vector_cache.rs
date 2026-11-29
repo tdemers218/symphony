@@ -36,8 +36,10 @@ pub struct VectorMeshes {
     entries: HashMap<Id, Entry>,
     /// Paint fills: triangulated once (a polygon needs no zoom detail).
     fills: HashMap<Id, Entry>,
-    /// Imported images on the GPU, by media key.
-    images: HashMap<u64, egui::TextureHandle>,
+    /// Imported images and paint tiles on the GPU, by media key, with the
+    /// frame each was last drawn (paint tiles change with every stroke, so
+    /// unused ones are let go).
+    images: HashMap<u64, (egui::TextureHandle, u64)>,
     frame: u64,
     /// Time spent rebuilding this frame; past the budget, lines that
     /// only need a finer zoom level wait a frame (drawing their slightly
@@ -88,6 +90,9 @@ impl VectorMeshes {
         self.spent = std::time::Duration::ZERO;
         self.behind = false;
         let frame = self.frame;
+        if frame.is_multiple_of(120) {
+            self.images.retain(|_, (_, seen)| frame - *seen < 600);
+        }
         for map in [&mut self.entries, &mut self.fills] {
             if map.len() > 4096 {
                 map.retain(|_, e| frame - e.seen < 2);
@@ -119,22 +124,27 @@ impl VectorMeshes {
         if !Rect::from_points(&corners).intersects(painter.clip_rect()) {
             return;
         }
-        let texture = match self.images.entry(img.media) {
+        let frame = self.frame;
+        let (texture, seen) = match self.images.entry(img.media) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
                 let Some(pix) = symphony_render::decoded_image(scene, img.media) else {
                     return;
                 };
-                e.insert(painter.ctx().load_texture(
-                    format!("imported-{:x}", img.media),
-                    egui::ColorImage::from_rgba_premultiplied(
-                        [pix.width() as usize, pix.height() as usize],
-                        pix.data(),
+                e.insert((
+                    painter.ctx().load_texture(
+                        format!("imported-{:x}", img.media),
+                        egui::ColorImage::from_rgba_premultiplied(
+                            [pix.width() as usize, pix.height() as usize],
+                            pix.data(),
+                        ),
+                        egui::TextureOptions::LINEAR,
                     ),
-                    egui::TextureOptions::LINEAR,
+                    frame,
                 ))
             }
         };
+        *seen = frame;
         let mut mesh = egui::Mesh::with_texture(texture.id());
         let uv = [
             Pos2::new(0.0, 0.0),

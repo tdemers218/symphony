@@ -76,7 +76,7 @@ Harmony. **Reset this workspace** puts it back to its preset.
   it turns horizontal.
 - A small triangle in a tool's corner means it has variants. Rest the
   pointer on the button, or press and hold it, to see them: Brush has
-  **Vector**, **Textured Vector** and **Pencil**; Select has **Lasso**,
+  **Vector**, **Textured Vector**, **Pixel** and **Pencil**; Select has **Lasso**,
   **Marquee** and **Cutter**; Paint has its four modes.
 - Double-click a tool to open its properties, docked or in a floating
   panel.

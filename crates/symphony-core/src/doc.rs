@@ -556,6 +556,7 @@ impl Scene {
             strokes: Vec::new(),
             fills: Vec::new(),
             image: None,
+            paint: Vec::new(),
             text: Vec::new(),
         }
     }

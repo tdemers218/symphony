@@ -62,6 +62,8 @@ on the view under the pointer.
 - **Brush import** from Photoshop, Krita, MyPaint, Procreate, Clip Studio
   and GIMP.
 - **Points** mode for Mesh Warp, which bends artwork as rigidly as it can.
+- **Pixel brushes** in any drawing, under its vector lines. Harmony keeps
+  bitmap art on separate bitmap layers.
 
 ## Not in Symphony yet
 

@@ -6,12 +6,13 @@
 use std::path::PathBuf;
 
 use symphony_core::anim::Value;
+use symphony_core::doc::{Media, MediaKind};
 use symphony_core::doc::{Scene, Settings};
 use symphony_core::graph::{NodeId, NodeKind, PegParams};
 use symphony_core::history::{Edit, History};
 use symphony_core::id::Id;
 use symphony_core::math::Affine;
-use symphony_core::stroke::{ArtLayer, Point, Stroke, StrokeKind, Tips};
+use symphony_core::stroke::{ArtLayer, PlacedImage, Point, Stroke, StrokeKind, Tips};
 
 /// Drawing tools, in Tools-toolbar order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -464,6 +465,16 @@ impl LineSculpt {
     }
 }
 
+/// An eraser drag over a drawing's pixel paint, until it ends.
+struct PixelGesture {
+    /// The drawing's tiles when the drag began.
+    before: Vec<PlacedImage>,
+    /// The tiles erased so far, as they are now.
+    tiles: std::collections::BTreeMap<[i32; 2], symphony_render::Pixmap>,
+    /// Keys the erased tiles show under meanwhile (in memory only).
+    interim: Vec<u64>,
+}
+
 pub struct Session {
     pub doc: Scene,
     pub history: History,
@@ -489,6 +500,11 @@ pub struct Session {
     /// Art), every visible Timeline layer under the eraser, and every
     /// drawing of the layer (all frames).
     pub erase_all_art: bool,
+    /// The Brush paints pixels (a pixel brush) instead of vector lines.
+    pub pixel_brush: bool,
+    /// An eraser drag over pixel paint: each drawing's tiles as they're
+    /// being erased (several, when it erases every layer).
+    pixel_gestures: std::collections::BTreeMap<Id, PixelGesture>,
     pub erase_all_layers: bool,
     pub erase_all_frames: bool,
     /// Line Editor: radius (scene units, like tool sizes), how strongly a
@@ -632,6 +648,8 @@ impl Session {
             },
             eraser_tip: symphony_core::stroke::Tip::Round,
             erase_all_art: false,
+            pixel_brush: false,
+            pixel_gestures: Default::default(),
             erase_all_layers: false,
             erase_all_frames: false,
             line_edit_radius: 40.0,
@@ -1106,7 +1124,211 @@ impl Session {
 
     /// End the current gesture (drag, erase), so it undoes as one step.
     pub fn end_gesture(&mut self) {
+        self.finish_pixel_erase();
         self.history.seal();
+    }
+
+    /// Make sure the folder new paint tiles are written to is one the
+    /// scene looks in.
+    fn paint_dir(&mut self) -> Option<std::path::PathBuf> {
+        let dir = crate::import::cache_dir()?;
+        if !self.doc.media_dirs.contains(&dir) {
+            self.doc.media_dirs.push(dir.clone());
+        }
+        Some(dir)
+    }
+
+    /// New tiles for `drawing`: kept in the scene's media under their
+    /// content key, held in memory and written to disk off the UI thread.
+    /// Blank tiles are dropped. Returns the drawing's tile list after.
+    fn place_tiles(
+        &mut self,
+        drawing: Id,
+        changed: Vec<([i32; 2], symphony_render::Pixmap)>,
+    ) -> Option<Vec<PlacedImage>> {
+        use symphony_render::paint;
+        let dir = self.paint_dir()?;
+        let mut after = self.doc.drawings.get(&drawing)?.paint.clone();
+        let mut writes = Vec::new();
+        for (t, pix) in changed {
+            after.retain(|p| paint::tile_of(p) != t);
+            if paint::is_blank(&pix) {
+                continue;
+            }
+            let key = paint::key_of(&pix);
+            let pix = std::sync::Arc::new(pix);
+            paint::hold(key, pix.clone());
+            self.doc.media.entry(key).or_insert(Media {
+                kind: MediaKind::Image,
+                file: paint::file_name(key),
+                name: "Pixel paint".into(),
+                size: [paint::TILE, paint::TILE],
+                seconds: 0.0,
+            });
+            after.push(PlacedImage {
+                media: key,
+                rect: paint::tile_rect(t),
+            });
+            writes.push((key, pix));
+        }
+        paint::write(dir, writes);
+        Some(after)
+    }
+
+    /// A pixel brush stroke: stamped into the pixels of the drawing at
+    /// (`layer`, `frame`) instead of kept as a line. One undo step.
+    pub fn paint_stroke(&mut self, layer: usize, frame: u32, stroke: Stroke) {
+        let Some(col) = self.doc.layers.get(layer).map(|l| l.column) else {
+            return;
+        };
+        let mut edits = Vec::new();
+        let drawing = match self.doc.exposed(layer, frame) {
+            Some(d) => d,
+            None => {
+                let d = self.doc.make_drawing(col);
+                let id = d.id;
+                edits.push(Edit::AddDrawing { drawing: d });
+                edits.push(Edit::SetCells {
+                    column: col,
+                    from: frame,
+                    before: vec![None],
+                    after: vec![Some(id)],
+                });
+                id
+            }
+        };
+        let before = self
+            .doc
+            .drawings
+            .get(&drawing)
+            .map(|d| d.paint.clone())
+            .unwrap_or_default();
+        let changed = symphony_render::paint::bake(&self.doc, &before, &stroke);
+        if changed.is_empty() {
+            return;
+        }
+        // A new drawing has to exist before its tiles can be listed.
+        if !edits.is_empty() {
+            self.history
+                .apply(&mut self.doc, "Pixel brush stroke", edits);
+            edits = Vec::new();
+        }
+        let Some(after) = self.place_tiles(drawing, changed) else {
+            return;
+        };
+        edits.push(Edit::SetPaint {
+            drawing,
+            before,
+            after,
+        });
+        self.history
+            .apply(&mut self.doc, "Pixel brush stroke", edits);
+    }
+
+    /// The eraser over pixel paint (discs in drawing units). Tiles change
+    /// live in memory; the drag becomes one undo step when it ends.
+    fn erase_pixels(&mut self, drawing: Id, discs: &[symphony_vector::cut::Disc]) {
+        use symphony_render::paint;
+        let Some(start) = self.doc.drawings.get(&drawing).map(|d| d.paint.clone()) else {
+            return;
+        };
+        if start.is_empty() && !self.pixel_gestures.contains_key(&drawing) {
+            return;
+        }
+        let gesture = self
+            .pixel_gestures
+            .entry(drawing)
+            .or_insert_with(|| PixelGesture {
+                before: start,
+                tiles: Default::default(),
+                interim: Vec::new(),
+            });
+        let Some(reach) = discs
+            .iter()
+            .map(|(c, r)| [c[0] - r, c[1] - r, c[0] + r, c[1] + r])
+            .reduce(|a, b| {
+                [
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[2].max(b[2]),
+                    a[3].max(b[3]),
+                ]
+            })
+        else {
+            return;
+        };
+        let px = [
+            (reach[0] * paint::SCALE).floor() as i32 - 1,
+            (reach[1] * paint::SCALE).floor() as i32 - 1,
+            (reach[2] * paint::SCALE).ceil() as i32 + 1,
+            (reach[3] * paint::SCALE).ceil() as i32 + 1,
+        ];
+        let mut touched = Vec::new();
+        for t in paint::covered_tiles(px) {
+            let Some(existing) = gesture.before.iter().find(|p| paint::tile_of(p) == t) else {
+                continue;
+            };
+            let pix = match gesture.tiles.entry(t) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let Some(pix) = paint::tile_pixels(&self.doc, Some(existing)) else {
+                        continue;
+                    };
+                    e.insert(pix)
+                }
+            };
+            if paint::erase(pix, t, discs) {
+                touched.push(t);
+            }
+        }
+        if touched.is_empty() {
+            return;
+        }
+        // Show the erased tiles now under keys of their own (not saved).
+        let mut shown = self.doc.drawings[&drawing].paint.clone();
+        for t in touched {
+            let pix = std::sync::Arc::new(gesture.tiles[&t].clone());
+            let key = (1u64 << 63) | self.doc.ids.fresh().0;
+            paint::hold(key, pix);
+            gesture.interim.push(key);
+            if let Some(tile) = shown.iter_mut().find(|p| paint::tile_of(p) == t) {
+                if let Some(old) = gesture.interim.iter().position(|k| *k == tile.media) {
+                    paint::release(gesture.interim.remove(old));
+                }
+                tile.media = key;
+            }
+        }
+        if let Some(d) = self.doc.drawings.get_mut(&drawing) {
+            d.paint = shown;
+        }
+    }
+
+    /// The eraser drag over pixel paint ended: its tiles become real ones
+    /// (written to disk) in the same undo step as the rest of the erase.
+    fn finish_pixel_erase(&mut self) {
+        for (drawing, g) in std::mem::take(&mut self.pixel_gestures) {
+            if let Some(d) = self.doc.drawings.get_mut(&drawing) {
+                d.paint = g.before.clone();
+            }
+            let changed: Vec<_> = g.tiles.into_iter().collect();
+            if let Some(after) = self.place_tiles(drawing, changed) {
+                if after != g.before {
+                    self.history.apply_merged(
+                        &mut self.doc,
+                        "Erase",
+                        "erase",
+                        Edit::SetPaint {
+                            drawing,
+                            before: g.before,
+                            after,
+                        },
+                    );
+                }
+            }
+            for key in g.interim {
+                symphony_render::paint::release(key);
+            }
+        }
     }
 
     pub fn clamp_selection(&mut self) {
@@ -1315,6 +1537,7 @@ impl Session {
     /// `end_gesture`).
     pub fn erase(&mut self, drawing: Id, eraser: &[symphony_vector::cut::Disc]) {
         use symphony_vector::shape;
+        self.erase_pixels(drawing, eraser);
         let all_art = self.erase_all_art;
         let art = self.art;
         let tip = self.eraser_tip;
@@ -4622,6 +4845,99 @@ fn demo_line(pts: &[(f32, f32)]) -> Vec<Point> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pixel brush stroke across the middle of the stage.
+    fn pixel_line(s: &mut Session) -> Stroke {
+        let mut st = s.new_demo_stroke(24.0);
+        st.texture = Some(symphony_core::stroke::StrokeTexture {
+            spacing: 0.1,
+            ..Default::default()
+        });
+        st.points = (0..=20)
+            .map(|i| Point {
+                x: -200.0 + i as f32 * 20.0,
+                y: 0.0,
+                pressure: 1.0,
+                width_offset: 0.0,
+                pen: Default::default(),
+            })
+            .collect();
+        st
+    }
+
+    fn camera(s: &Session) -> Vec<u8> {
+        symphony_render::render_camera(&s.doc, s.frame, 192, 108, None)
+            .unwrap()
+            .data()
+            .to_vec()
+    }
+
+    /// Alpha of the camera picture at the stage centre (where the line is).
+    fn centre_alpha(s: &Session) -> u8 {
+        let img = camera(s);
+        img[((54 * 192 + 96) * 4 + 3) as usize]
+    }
+
+    #[test]
+    fn a_pixel_stroke_paints_pixels_not_a_line() {
+        let mut s = Session::new_scene();
+        s.doc.settings.bars.on = false;
+        let blank = camera(&s);
+        let st = pixel_line(&mut s);
+        s.paint_stroke(s.selected, s.frame, st);
+        let d = s.doc.exposed(s.selected, s.frame).expect("a drawing");
+        let drawing = &s.doc.drawings[&d];
+        assert!(drawing.strokes.is_empty(), "no vector line");
+        assert!(!drawing.paint.is_empty(), "painted tiles");
+        assert_ne!(camera(&s), blank, "the paint shows");
+        s.undo();
+        let empty = s
+            .doc
+            .exposed(s.selected, s.frame)
+            .is_none_or(|d| s.doc.drawings[&d].paint.is_empty());
+        assert!(empty, "one undo step");
+    }
+
+    #[test]
+    fn the_eraser_clears_painted_pixels_in_one_step() {
+        let mut s = Session::new_scene();
+        let st = pixel_line(&mut s);
+        s.paint_stroke(s.selected, s.frame, st);
+        let d = s.doc.exposed(s.selected, s.frame).unwrap();
+        let painted = s.doc.drawings[&d].paint.clone();
+        let before = camera(&s);
+        for x in [-60.0, -30.0, 0.0, 30.0, 60.0] {
+            s.erase(d, &[([x, 0.0], 40.0)]);
+        }
+        s.end_gesture();
+        assert_ne!(camera(&s), before, "erased");
+        assert_ne!(s.doc.drawings[&d].paint, painted);
+        s.undo();
+        assert_eq!(s.doc.drawings[&d].paint, painted, "one undo step");
+    }
+
+    #[test]
+    fn painted_pixels_save_and_open_with_the_project() {
+        let mut s = Session::new_scene();
+        let st = pixel_line(&mut s);
+        s.paint_stroke(s.selected, s.frame, st);
+        let before = camera(&s);
+        assert!(centre_alpha(&s) > 0);
+        symphony_render::paint::flush();
+        let dir = std::env::temp_dir().join(format!("symphony-paint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let project = dir.join("Paint.symphony");
+        symphony_io::save(&s.doc, &project).unwrap();
+        assert!(project.join("media").is_dir(), "tiles copied in");
+        let back = symphony_io::open(&project).unwrap();
+        let mut reopened = Session::new_scene();
+        reopened.doc = back;
+        reopened.frame = s.frame;
+        reopened.selected = s.selected;
+        assert_eq!(camera(&reopened), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn restyling_preserves_the_selected_path_and_palette_link() {

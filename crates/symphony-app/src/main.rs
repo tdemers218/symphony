@@ -629,6 +629,9 @@ fn tool_action(t: Tool) -> Action {
 }
 
 fn save_project(scene: &Scene, path: &std::path::Path, create: bool) -> Result<(), String> {
+    // Pixel paint tiles still being written would be missing from the
+    // project's media: wait for them (they take milliseconds).
+    symphony_render::paint::flush();
     if create {
         std::fs::create_dir(path)
             .map_err(|e| format!("Couldn’t create the project folder ({e})."))?;
@@ -839,6 +842,38 @@ impl SymphonyApp {
                         let mut stroke = s.new_demo_stroke(14.0);
                         stroke.points = views::camera::shape_points(shape, a, b, even, 6.0);
                         s.commit_stroke(layer, 1, stroke);
+                    }
+                    s.history.clear();
+                }
+                // A pixel brush, with a few soft strokes painted.
+                Ok("Pixel") => {
+                    s.tool = Tool::Brush;
+                    s.pixel_brush = true;
+                    s.brush.texture = Some(symphony_core::stroke::StrokeTexture {
+                        spacing: 0.08,
+                        ..Default::default()
+                    });
+                    s.add_layer();
+                    let layer = s.selected;
+                    let swatches: Vec<_> = s.doc.palette.swatches.iter().map(|w| w.id).collect();
+                    for (row, width) in [(0usize, 60.0f32), (1, 34.0), (2, 18.0)] {
+                        let mut stroke = s.new_demo_stroke(width);
+                        stroke.min_width = width * 0.25;
+                        stroke.swatch = swatches[(row * 2 + 1) % swatches.len()];
+                        stroke.texture = s.brush.texture;
+                        stroke.points = (0..=60)
+                            .map(|i| {
+                                let t = i as f32 / 60.0;
+                                symphony_core::stroke::Point {
+                                    x: -600.0 + 1200.0 * t,
+                                    y: -220.0 + row as f32 * 200.0 + (t * 9.0).sin() * 60.0,
+                                    pressure: (t * std::f32::consts::PI).sin(),
+                                    width_offset: 0.0,
+                                    pen: Default::default(),
+                                }
+                            })
+                            .collect();
+                        s.paint_stroke(layer, 1, stroke);
                     }
                     s.history.clear();
                 }
@@ -2826,14 +2861,11 @@ impl SymphonyApp {
                                 }
                             }
                             Tool::Brush => {
-                                let textured = panels::is_textured_vector(&self.s.brush);
-                                for (mode, name) in [(false, "Vector"), (true, "Textured Vector")] {
-                                    if row(ui, name, self.s.tool == tool && textured == mode) {
-                                        panels::select_brush_kind(
-                                            &mut self.s,
-                                            &mut self.presets,
-                                            mode,
-                                        );
+                                let current = panels::brush_kind(&self.s);
+                                for kind in panels::BrushKind::ALL {
+                                    if row(ui, kind.title(), self.s.tool == tool && current == kind)
+                                    {
+                                        panels::select_kind(&mut self.s, &mut self.presets, kind);
                                         self.s.tool = tool;
                                         return true;
                                     }

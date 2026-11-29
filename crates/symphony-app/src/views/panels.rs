@@ -545,6 +545,42 @@ fn vector_version(p: &Preset) -> Preset {
     v
 }
 
+/// The Brush's kind: Harmony's Solid and Textured Vector brushes, and
+/// pixel brushes, which paint a textured brush's stamps into pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrushKind {
+    Vector,
+    Textured,
+    Pixel,
+}
+
+impl BrushKind {
+    pub const ALL: [BrushKind; 3] = [BrushKind::Vector, BrushKind::Textured, BrushKind::Pixel];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            BrushKind::Vector => "Vector",
+            BrushKind::Textured => "Textured Vector",
+            BrushKind::Pixel => "Pixel",
+        }
+    }
+}
+
+pub fn brush_kind(s: &Session) -> BrushKind {
+    match (is_textured_vector(&s.brush), s.pixel_brush) {
+        (false, _) => BrushKind::Vector,
+        (true, false) => BrushKind::Textured,
+        (true, true) => BrushKind::Pixel,
+    }
+}
+
+/// Switch the Brush to `kind`, keeping the preset when it fits. Pixel
+/// brushes use the textured presets (their tips and grain are the dabs).
+pub fn select_kind(s: &mut Session, presets: &mut Presets, kind: BrushKind) {
+    select_brush_kind(s, presets, kind != BrushKind::Vector);
+    s.pixel_brush = kind == BrushKind::Pixel;
+}
+
 pub fn select_brush_kind(s: &mut Session, presets: &mut Presets, textured: bool) {
     if textured == is_textured_vector(&s.brush) {
         return;
@@ -581,17 +617,18 @@ fn brush_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, pen
     };
     // First the kind of brush, since it decides the list below.
     if !pencil {
-        let textured = is_textured_vector(&s.brush);
-        let mut want = textured;
-        widgets::segmented(
-            ui,
-            "brush-kind",
-            &mut want,
-            &[(false, "Vector"), (true, "Textured Vector")],
-            false,
-        );
-        if want != textured {
-            select_brush_kind(s, presets, want);
+        let kind = brush_kind(s);
+        let mut want = kind;
+        let options = BrushKind::ALL.map(|k| (k, k.title()));
+        widgets::segmented(ui, "brush-kind", &mut want, &options, false);
+        if want != kind {
+            select_kind(s, presets, want);
+        }
+        if want == BrushKind::Pixel {
+            hint(
+                ui,
+                "Paints pixels into the drawing, with the brush's tip and grain. The Eraser erases them.",
+            );
         }
         ui.add_space(6.0);
     }

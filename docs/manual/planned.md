@@ -18,7 +18,8 @@ The long-term goal is everything Harmony does, plus the additions below.
 - **Pressure editing** with a curve, previewed before it applies.
 - **Brush sandbox**: a scratch surface in Tool Properties to try a brush
   without touching the scene.
-- **Pixel brushes** as a separate brush category.
+- **More for pixel brushes**: select and move painted pixels, fill them,
+  and blend modes per stroke.
 - **3D rotation of a selection**, separate from its peg.
 
 ## Colour

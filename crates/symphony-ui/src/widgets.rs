@@ -311,7 +311,13 @@ pub fn segmented<T: PartialEq + Copy>(
             }
         }
         if let Some(rect) = chosen {
-            let r = crate::motion::slide(ui.ctx(), id, rect.translate(-origin)).translate(origin);
+            // Only a two-way switch slides between its choices (DESIGN:
+            // sliding highlights are for window tabs and two-way switches).
+            let r = if options.len() == 2 {
+                crate::motion::slide(ui.ctx(), id, rect.translate(-origin)).translate(origin)
+            } else {
+                rect
+            };
             let fill = if ui.is_enabled() {
                 theme::ACCENT_SELECT_FILL
             } else {

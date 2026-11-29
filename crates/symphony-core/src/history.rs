@@ -41,6 +41,12 @@ pub enum Edit {
         before: Option<[f32; 2]>,
         after: [f32; 2],
     },
+    /// A drawing's pixel paint tiles changed (pixel brush, pixel eraser).
+    SetPaint {
+        drawing: Id,
+        before: Vec<crate::stroke::PlacedImage>,
+        after: Vec<crate::stroke::PlacedImage>,
+    },
     /// The reference board changed.
     SetReference {
         before: Box<crate::reference::Board>,
@@ -258,6 +264,15 @@ impl Edit {
                     s.node_positions.insert(*id, position);
                 } else {
                     s.node_positions.remove(id);
+                }
+            }
+            Edit::SetPaint {
+                drawing,
+                before,
+                after,
+            } => {
+                if let Some(d) = s.drawings.get_mut(drawing) {
+                    d.paint = if forward { after } else { before }.clone();
                 }
             }
             Edit::SetReference { before, after } => {

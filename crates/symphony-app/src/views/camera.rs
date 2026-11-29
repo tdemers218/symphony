@@ -1914,18 +1914,25 @@ pub fn ui(
                 continue;
             };
             let world = view.compose(*m);
+            let image_world = warps
+                .iter()
+                .find(|(w, _, _)| w == d)
+                .and_then(|(_, warp, stage)| {
+                    Some(view.compose(*stage).compose(warp.raster_transform()?))
+                })
+                .unwrap_or(world);
             if let Some(img) = original.image {
-                let image_world = warps
-                    .iter()
-                    .find(|(w, _, _)| w == d)
-                    .and_then(|(_, warp, stage)| {
-                        Some(view.compose(*stage).compose(warp.raster_transform()?))
-                    })
-                    .unwrap_or(world);
                 state
                     .strokes
                     .vectors
                     .paint_image(&painter, &s.doc, img, image_world);
+            }
+            // Pixel paint, over the picture and under the lines.
+            for tile in &original.paint {
+                state
+                    .strokes
+                    .vectors
+                    .paint_image(&painter, &s.doc, *tile, image_world);
             }
             // Under a Mesh Warp: the bent copy, drawn with the warp's
             // outer transform (on the same plane).
@@ -2491,10 +2498,14 @@ pub fn ui(
                     }
                     // A line is exactly its draft: no smoothing or thinning.
                     if a.stroke.points.len() >= 2 {
-                        if let Some(live) = a.live.take() {
-                            state.strokes.adopt(a.stroke.id, live);
+                        if pixel_stroke(s, &a.stroke) {
+                            s.paint_stroke(a.layer, a.frame, a.stroke);
+                        } else {
+                            if let Some(live) = a.live.take() {
+                                state.strokes.adopt(a.stroke.id, live);
+                            }
+                            s.commit_stroke(a.layer, a.frame, a.stroke);
                         }
-                        s.commit_stroke(a.layer, a.frame, a.stroke);
                     }
                 } else if let Some(mut a) = state.active.take() {
                     // Where the pen lifted is part of the line: without it,
@@ -2542,6 +2553,9 @@ pub fn ui(
                         // Close Gap: the rough stroke only says where; it isn't kept.
                         let reach = 40.0 * a.min_step / 0.5;
                         s.close_gap(a.layer, a.frame, &a.stroke.points, reach);
+                    } else if pixel_stroke(s, &a.stroke) {
+                        // Stamped into the drawing's pixels, shown at once.
+                        s.paint_stroke(a.layer, a.frame, a.stroke);
                     } else {
                         // The live image stands in until the committed
                         // stroke is stamped, so it never flickers.
@@ -2857,6 +2871,14 @@ fn eraser_targets(s: &Session, items: &[select::Item], layer_world: Affine) -> V
 
 /// Erase from the last stamp to this one: discs along the segment, so a
 /// fast drag leaves no gaps. `radius` is in scene units.
+/// A brush stroke a pixel brush made: textured, so it has stamps to bake.
+fn pixel_stroke(s: &Session, stroke: &Stroke) -> bool {
+    s.pixel_brush
+        && matches!(s.tool, Tool::Brush | Tool::Line)
+        && stroke.kind == StrokeKind::Brush
+        && stroke.texture.is_some_and(|t| !t.vector)
+}
+
 fn erase_at(s: &mut Session, state: &mut CanvasState, scene_pt: (f32, f32), radius: f32) {
     let Some(e) = state.erasing.as_mut() else {
         return;
@@ -3171,6 +3193,7 @@ mod zoom_key_tests {
             strokes: vec![line],
             fills: Vec::new(),
             image: None,
+            paint: Vec::new(),
             text: Vec::new(),
         };
         let mut cache = Default::default();

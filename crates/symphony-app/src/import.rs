@@ -69,6 +69,10 @@ pub fn extensions() -> Vec<&'static str> {
 /// Where imported files wait before a project is saved (and where
 /// unsaved or recovered scenes find them).
 pub fn cache_dir() -> Option<PathBuf> {
+    // Tests never write into the person's own media folder.
+    if cfg!(test) {
+        return Some(std::env::temp_dir().join("symphony-test-media"));
+    }
     if std::env::var_os("SYMPHONY_SCREENSHOT").is_some() {
         return Some(std::env::temp_dir().join("symphony-shot-media"));
     }

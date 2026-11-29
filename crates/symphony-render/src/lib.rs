@@ -7,6 +7,9 @@ pub mod checkpoint;
 mod effects;
 mod filters;
 pub mod movie;
+pub mod paint;
+
+pub use tiny_skia::Pixmap;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +21,7 @@ use symphony_core::id::Id;
 use symphony_core::math::Affine;
 use symphony_core::stroke::{ArtLayer, StrokeKind};
 use symphony_vector::tessellate;
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Transform};
+use tiny_skia::{FillRule, Paint, PathBuilder, PixmapPaint, Transform};
 
 /// Render `frame` at `width` x `height` pixels (the scene's aspect is
 /// kept; the stage fills the image). Background is white paper.
@@ -291,8 +294,25 @@ static IMAGES: std::sync::Mutex<Vec<(std::path::PathBuf, std::sync::Arc<Pixmap>)
     std::sync::Mutex::new(Vec::new());
 const IMAGE_BUDGET: usize = 768 * 1024 * 1024;
 
+/// Keep already-decoded pixels for the file at `path` (a paint tile just
+/// written), so the next draw doesn't read it back.
+pub(crate) fn remember_image(path: std::path::PathBuf, pix: std::sync::Arc<Pixmap>) {
+    if let Ok(mut cache) = IMAGES.lock() {
+        cache.retain(|(p, _)| *p != path);
+        cache.push((path, pix));
+        let mut total: usize = cache.iter().map(|(_, p)| p.data().len()).sum();
+        while total > IMAGE_BUDGET && cache.len() > 1 {
+            total -= cache.remove(0).1.data().len();
+        }
+    }
+}
+
 /// An imported image, decoded once (premultiplied RGBA).
 pub fn decoded_image(scene: &Scene, key: u64) -> Option<std::sync::Arc<Pixmap>> {
+    // Paint tiles whose file isn't written yet.
+    if let Some(pix) = paint::held(key) {
+        return Some(pix);
+    }
     let path = scene.media_path(key)?;
     if let Ok(mut cache) = IMAGES.lock() {
         if let Some(i) = cache.iter().position(|(p, _)| *p == path) {
@@ -374,6 +394,17 @@ fn paint_drawing(
             .and_then(|warp| warp.raster_transform())
             .map_or(m, |raster| view.compose(project).compose(raster));
         paint_image(pix, scene, img, transform);
+    }
+    // Pixel paint, over the picture and under the lines.
+    if !d.paint.is_empty() {
+        let transform = item
+            .warp
+            .as_deref()
+            .and_then(|warp| warp.raster_transform())
+            .map_or(m, |raster| view.compose(project).compose(raster));
+        for tile in &d.paint {
+            paint_image(pix, scene, *tile, transform);
+        }
     }
     // Under Mesh Warps: draw the drawing bent (pictures aren't bent).
     let bent;

@@ -464,6 +464,11 @@ pub struct Drawing {
     /// fills and lines.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<PlacedImage>,
+    /// Pixels painted with pixel brushes: square tiles, each a picture
+    /// in `Scene::media` placed on a fixed grid (symphony-render paint.rs).
+    /// Above the imported picture, under the fills and lines.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paint: Vec<PlacedImage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub text: Vec<TextObject>,
 }
