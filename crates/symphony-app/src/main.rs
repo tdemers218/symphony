@@ -2999,6 +2999,11 @@ impl SymphonyApp {
             return;
         }
         if let Some(link) = self.remote.new_code() {
+            // Screenshot runs print it, so a browser on this computer can
+            // pair without a camera (the test in docs/plans/remote-workspace.md).
+            if self.shot.is_some() {
+                println!("Pairing link: {link}");
+            }
             let texture = qr_texture(ctx, &link);
             self.pairing = Some((link, texture));
         }

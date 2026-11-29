@@ -204,7 +204,11 @@ arrives, so nothing polls while devices are idle. The tool-size panel
 goes through `Session::scale_tool_size`, the same path as holding R.
 Tests run a real server on localhost against a Rust client speaking the
 page's protocol, and the real `app.js` and `nacl.min.js` were run in Node
-against it (pairing, both directions, stored device). **Still to do:**
-Tristan on iPhone Safari and Android Chrome on home Wi-Fi.
+against it (pairing, both directions, stored device).
+`scripts/remote-browser.sh` repeats that in real headless Chrome at iPhone
+size against the real app window, over this computer's network address:
+pair, move the slider, reload and reconnect as the saved device, with
+screenshots. Still worth doing on real phones (iPhone Safari, Android
+Chrome) as Milestone 2 lands.
 
 `getrandom` is already in the tree. The local address comes from the standard library (the address of a UDP socket "connected" to a private test address; nothing is sent).

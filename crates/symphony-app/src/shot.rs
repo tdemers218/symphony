@@ -60,7 +60,13 @@ impl Shot {
         }
         // A few frames and half a second first, so fonts and layout have
         // settled and opening fades (windows, panels) have finished.
-        let settled = ctx.input(|i| i.time) >= 0.5;
+        // SYMPHONY_SHOT_DELAY=20 waits longer, for a test that drives the
+        // app from outside (a browser paired with Devices) before the shot.
+        let wait = std::env::var("SYMPHONY_SHOT_DELAY")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.5);
+        let settled = ctx.input(|i| i.time) >= wait;
         if self.frames >= 20 && settled && !self.requested {
             self.requested = true;
             let (path, done, ctx2) = (self.path.clone(), self.done.clone(), ctx.clone());
