@@ -100,6 +100,7 @@ fn placeholder(here: Option<View>) -> &'static str {
         Some(View::Library) => "Search the library and views…",
         Some(View::Manual) => "Search the manual and actions…",
         Some(View::UndoHistory) => "Search editing actions and views…",
+        Some(View::Reference) => "Search views and actions…",
         None => "Search tools, actions, and settings…",
     }
 }

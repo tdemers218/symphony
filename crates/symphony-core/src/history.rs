@@ -41,6 +41,11 @@ pub enum Edit {
         before: Option<[f32; 2]>,
         after: [f32; 2],
     },
+    /// The reference board changed.
+    SetReference {
+        before: Box<crate::reference::Board>,
+        after: Box<crate::reference::Board>,
+    },
     /// Node view groups changed (made, taken apart, moved, renamed).
     SetNodeGroups {
         before: Box<crate::node_group::NodeGroups>,
@@ -254,6 +259,9 @@ impl Edit {
                 } else {
                     s.node_positions.remove(id);
                 }
+            }
+            Edit::SetReference { before, after } => {
+                s.reference = if forward { after } else { before }.as_ref().clone();
             }
             Edit::SetNodeGroups { before, after } => {
                 s.node_groups = if forward { after } else { before }.as_ref().clone();

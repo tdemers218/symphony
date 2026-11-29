@@ -340,7 +340,11 @@ pub fn stage_into(paths: &[PathBuf], cache: &Path, opts: ImportOptions) -> Outco
 }
 
 /// A decoded picture (a layer or a frame) into the media cache as PNG.
-fn stage_rgba(img: &image::RgbaImage, name: &str, cache: &Path) -> Result<Staged, String> {
+pub(crate) fn stage_rgba(
+    img: &image::RgbaImage,
+    name: &str,
+    cache: &Path,
+) -> Result<Staged, String> {
     let mut bytes = Vec::new();
     img.write_to(
         &mut std::io::Cursor::new(&mut bytes),

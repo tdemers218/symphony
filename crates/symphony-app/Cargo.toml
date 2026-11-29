@@ -30,6 +30,8 @@ resvg = { version = "0.45", default-features = false, features = ["text", "syste
 symphonia = { version = "0.5", features = ["aac", "isomp4", "mp3", "wav", "pcm", "flac", "vorbis", "ogg", "aiff", "alac"] }
 cpal = "0.15"
 rfd = "0.18"
+# Pasting pictures onto the reference board (already in the tree through egui).
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

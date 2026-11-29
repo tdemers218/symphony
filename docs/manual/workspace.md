@@ -21,7 +21,29 @@ Open any view from the **Windows** menu.
 | 3D View | The scene from the side, to set depth for multiplane shots. |
 | Node Library | Every node type, plus a reference list of Harmony 27's nodes. |
 | Undo History | Every edit in this session. Click one to go back to it. |
+| Reference Board | Pictures and notes to work from, saved with the scene. See [Reference board](#reference-board). |
 | Library | **Planned**: templates and symbols. |
+
+## Reference board
+
+**Windows → Reference Board** opens a board for the pictures you work
+from: model sheets, photos, earlier drawings. It's saved with the scene,
+and its pictures are copied into the project like any import, so the
+board goes wherever the project goes. Nothing on it renders.
+
+- **Add pictures**: drop picture files on the board, paste one (`⌘V`
+  or `Ctrl+V` over the board), or click **Add pictures…**. Text you paste
+  becomes a note.
+- **Notes**: **Add note**, then type. Double-click a note to change it.
+- **Arrange**: drag a picture to move it (Shift-click to pick several),
+  and drag its corner to size it; pictures keep their shape. Right-click
+  to bring one to the front, flip it horizontally (good for checking a
+  pose), or delete it. `Delete` removes the selection.
+- **Look around**: scroll or pinch to zoom, drag the empty board (or
+  hold `Space`) to pan, and **Fit all** to see everything.
+
+Every change can be undone. Big pictures load in the background, so the
+board shows **Loading…** for a moment rather than holding up the app.
 
 ## Workspaces
 

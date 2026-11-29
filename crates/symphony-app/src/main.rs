@@ -321,6 +321,7 @@ struct SymphonyApp {
     node_view: node::NodeViewState,
     manual: views::manual::ManualState,
     colour_lab: views::colour_lab::LabState,
+    reference: views::reference::BoardState,
     quick_colour: views::colour_picker::Quick,
     tool_holds: tool_hold::Holds<(Tool, session::PaintMode)>,
     /// A shortcut whose key is also an adjust key (adjust.rs): it runs when
@@ -1150,6 +1151,7 @@ impl SymphonyApp {
             node_view: Default::default(),
             manual: Default::default(),
             colour_lab: Default::default(),
+            reference: Default::default(),
             quick_colour: Default::default(),
             tool_holds: Default::default(),
             deferred_tap: None,
@@ -1228,6 +1230,7 @@ impl SymphonyApp {
         let size = match view {
             View::Manual => egui::vec2(780.0, 640.0),
             View::ColourLab => egui::vec2(760.0, 560.0),
+            View::Reference => egui::vec2(720.0, 520.0),
             _ => {
                 self.show_view(view);
                 return;
@@ -2009,7 +2012,14 @@ impl SymphonyApp {
                 keymap::Scope::Canvas => canvas,
                 keymap::Scope::Viewport => canvas || hovered == Some(View::Node),
             };
+            // Over the reference board, editing keys are the board's own.
+            let board_keys = here == Some(View::Reference)
+                && matches!(
+                    action,
+                    Action::Copy | Action::Cut | Action::Paste | Action::Delete
+                );
             if !allowed
+                || board_keys
                 || (action == Action::ArrangeNodes && self.node_view.setup.open.is_some())
                 || (control_focused && matches!(action, Action::Delete | Action::PlayPause))
                 || !keymap::pressed(ctx, self.profile, action)
@@ -3580,6 +3590,10 @@ impl SymphonyApp {
                         "window panel tab light lighting shading shadow highlight sphere cube \
                          rim bounce blend mode recipe multiply screen cel tones"
                     }
+                    View::Reference => {
+                        "window panel tab reference ref board moodboard mood pureref pictures \
+                         photos images inspiration notes model sheet"
+                    }
                     _ => "window panel tab",
                 }),
             );
@@ -4346,6 +4360,22 @@ impl SymphonyApp {
         if paths.is_empty() {
             return;
         }
+        // Pictures dropped on the reference board go on the board.
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        let on_board = self.hovered_view == Some(View::Reference)
+            || pointer.is_some_and(|p| self.reference.contains(p));
+        if on_board {
+            let (pictures, rest): (Vec<_>, Vec<_>) = paths
+                .into_iter()
+                .partition(|p| matches!(import::classify(p), import::Kind::Image));
+            if !pictures.is_empty() {
+                self.reference.add_files(ctx, pictures, pointer);
+            }
+            if !rest.is_empty() {
+                self.import_paths(ctx, rest);
+            }
+            return;
+        }
         self.import_paths(ctx, paths);
     }
 
@@ -4587,6 +4617,7 @@ struct Viewer<'a> {
     node_view: &'a mut node::NodeViewState,
     manual: &'a mut views::manual::ManualState,
     colour_lab: &'a mut views::colour_lab::LabState,
+    reference: &'a mut views::reference::BoardState,
     function: &'a mut function::FunctionState,
     timing: &'a mut timing::TimingState,
     samples: &'a [PenSample],
@@ -4650,6 +4681,7 @@ impl Viewer<'_> {
             View::Library => panels::planned(ui, "Library (templates and symbols)", "M6"),
             View::Manual => views::manual::ui(ui, self.manual),
             View::ColourLab => views::colour_lab::ui(ui, self.s, self.colour_lab),
+            View::Reference => views::reference::ui(ui, self.s, self.reference),
         }
     }
 }
@@ -5053,6 +5085,32 @@ impl SymphonyApp {
                 }
             }
         }
+        // SYMPHONY_SHOT_REFERENCE=<file>:<file>…: those pictures and a note
+        // on the reference board, open in a floating window.
+        if let (Some(_), Ok(files)) = (&self.shot, std::env::var("SYMPHONY_SHOT_REFERENCE")) {
+            if !self.shot_imported {
+                self.shot_imported = true;
+                let ctx = ui.ctx().clone();
+                let paths = files.split(':').map(PathBuf::from).collect();
+                self.reference.add_files(&ctx, paths, None);
+                let id = self.s.doc.ids.fresh();
+                self.s
+                    .doc
+                    .reference
+                    .items
+                    .push(symphony_core::reference::Item {
+                    id,
+                    kind: symphony_core::reference::ItemKind::Note {
+                        text:
+                            "Squash on contact, stretch on the way up. Hold the top for two frames."
+                                .into(),
+                    },
+                    rect: [-200.0, 260.0, 300.0, 120.0],
+                    flip: false,
+                });
+                self.show_floating(&ctx, View::Reference);
+            }
+        }
         // SYMPHONY_SHOT_IMPORT=<file>: import any file as if dropped.
         if let (Some(_), Some(p)) = (&self.shot, std::env::var_os("SYMPHONY_SHOT_IMPORT")) {
             if !self.shot_imported {
@@ -5408,6 +5466,7 @@ impl SymphonyApp {
             node_view: &mut self.node_view,
             manual: &mut self.manual,
             colour_lab: &mut self.colour_lab,
+            reference: &mut self.reference,
             function: &mut self.function,
             timing: &mut self.timing,
             samples: &samples,

@@ -21,6 +21,7 @@ pub mod math;
 pub mod node_group;
 pub mod palette;
 pub mod puppet;
+pub mod reference;
 pub mod rig;
 pub mod stroke;
 pub mod warp;

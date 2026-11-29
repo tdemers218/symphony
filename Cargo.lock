@@ -4735,6 +4735,7 @@ dependencies = [
 name = "symphony-app"
 version = "0.1.0-preview.4"
 dependencies = [
+ "arboard",
  "block2 0.6.2",
  "bzip2",
  "cpal",

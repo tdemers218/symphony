@@ -98,7 +98,8 @@ network, through a web browser: no app, no account, no cloud.
 
 ## Projects and production
 
-- **Reference board**: a dockable board for reference images and notes.
+- **Reference boards you reuse** across projects, and opening PureRef
+  boards.
 - **Shared libraries** of drawings, rigs, brushes and palettes across
   projects, with updates you can accept or reject.
 - A **project and scene browser**, and **scene setup** after creation.

@@ -26,10 +26,11 @@ pub enum View {
     UndoHistory,
     Manual,
     ColourLab,
+    Reference,
 }
 
 impl View {
-    pub const ALL: [View; 15] = [
+    pub const ALL: [View; 16] = [
         View::Camera,
         View::Drawing,
         View::Timeline,
@@ -45,6 +46,7 @@ impl View {
         View::UndoHistory,
         View::Manual,
         View::ColourLab,
+        View::Reference,
     ];
 
     pub fn title(self) -> &'static str {
@@ -64,6 +66,7 @@ impl View {
             View::UndoHistory => "Undo History",
             View::Manual => "Manual",
             View::ColourLab => "Colour Lab",
+            View::Reference => "Reference Board",
         }
     }
 }

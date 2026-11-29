@@ -10,6 +10,7 @@ pub mod multiplane;
 pub mod node;
 pub mod palette;
 pub mod panels;
+pub mod reference;
 pub mod rig_edit;
 mod rope;
 pub mod select;

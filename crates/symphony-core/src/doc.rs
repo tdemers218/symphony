@@ -197,6 +197,9 @@ pub struct Scene {
     pub sounds: Vec<SoundClip>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bookmarks: Vec<Bookmark>,
+    /// Pictures and notes to work from (reference.rs). Never rendered.
+    #[serde(default, skip_serializing_if = "crate::reference::Board::is_empty")]
+    pub reference: crate::reference::Board,
     pub composite: NodeId,
     pub display: NodeId,
     #[serde(default = "default_camera_fov")]
@@ -355,6 +358,7 @@ impl Scene {
             graph,
             node_positions: BTreeMap::new(),
             node_groups: Default::default(),
+            reference: Default::default(),
             custom_wiring: false,
             layers: Vec::new(),
             drawings: BTreeMap::new(),
