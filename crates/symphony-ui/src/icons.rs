@@ -18,6 +18,12 @@ pub enum Icon {
     Pen,
     /// The Line tool: a straight line between two dots.
     Line,
+    /// The Line tool drawing ellipses and circles.
+    Ellipse,
+    /// The Line tool drawing rectangles and squares.
+    Rectangle,
+    /// The Line tool drawing triangles.
+    Triangle,
     /// The Text tool: a capital T.
     Text,
     Pencil,
@@ -57,13 +63,16 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Icon; 40] = [
+    pub const ALL: [Icon; 43] = [
         Icon::Select,
         Icon::Cutter,
         Icon::Transform,
         Icon::Brush,
         Icon::Pen,
         Icon::Line,
+        Icon::Ellipse,
+        Icon::Rectangle,
+        Icon::Triangle,
         Icon::Text,
         Icon::Pencil,
         Icon::Eraser,
@@ -243,6 +252,21 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
             g.line(p, &[(3.5, 12.5), (12.5, 3.5)]);
             g.dot(p, 3.5, 12.5, 1.6);
             g.dot(p, 12.5, 3.5, 1.6);
+        }
+        Icon::Ellipse => {
+            let ring: Vec<(f32, f32)> = (0..28)
+                .map(|i| {
+                    let a = i as f32 / 28.0 * std::f32::consts::TAU;
+                    (8.0 + 5.6 * a.cos(), 8.0 + 4.4 * a.sin())
+                })
+                .collect();
+            g.closed(p, &ring);
+        }
+        Icon::Rectangle => {
+            g.closed(p, &[(2.8, 4.2), (13.2, 4.2), (13.2, 11.8), (2.8, 11.8)]);
+        }
+        Icon::Triangle => {
+            g.closed(p, &[(8.0, 3.2), (13.4, 12.6), (2.6, 12.6)]);
         }
         Icon::Pen => {
             // A fountain-pen nib: vector lines.

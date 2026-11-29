@@ -45,6 +45,35 @@ pub enum ToolContext {
     Peg,
 }
 
+/// What the Line tool draws: a line, or a closed shape dragged out
+/// corner to corner (its sub-tools in the toolbar).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineShape {
+    #[default]
+    Line,
+    Ellipse,
+    Rectangle,
+    Triangle,
+}
+
+impl LineShape {
+    pub const ALL: [LineShape; 4] = [
+        LineShape::Line,
+        LineShape::Ellipse,
+        LineShape::Rectangle,
+        LineShape::Triangle,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            LineShape::Line => "Line",
+            LineShape::Ellipse => "Ellipse",
+            LineShape::Rectangle => "Rectangle",
+            LineShape::Triangle => "Triangle",
+        }
+    }
+}
+
 /// Harmony's four Paint tool modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaintMode {
@@ -523,6 +552,8 @@ pub struct Session {
     /// Easy Drag (drag from anywhere inside the box).
     pub marquee_mode: bool,
     pub easy_drag: bool,
+    /// What the Line tool draws.
+    pub line_shape: LineShape,
     /// Copied strokes (Cut/Copy/Paste).
     pub clipboard: Vec<Stroke>,
     drawing_clipboard: Option<symphony_core::stroke::Drawing>,
@@ -640,6 +671,7 @@ impl Session {
             stroke_detail: 0.6,
             colours: CanvasColours::default(),
             marquee_mode: false,
+            line_shape: LineShape::Line,
             easy_drag: true,
             clipboard: Vec::new(),
             drawing_clipboard: None,
@@ -710,6 +742,23 @@ impl Session {
     }
 
     /// Brush strokes on `layer`'s drawing at frame 1, held for `frames`.
+    /// An empty Brush stroke in the current colour, `width` wide
+    /// (screenshot scenes fill in its points).
+    pub fn new_demo_stroke(&mut self, width: f32) -> Stroke {
+        Stroke {
+            id: self.doc.ids.fresh(),
+            kind: StrokeKind::Brush,
+            art: Default::default(),
+            swatch: self.swatch,
+            min_width: width,
+            max_width: width,
+            points: Vec::new(),
+            tips: Default::default(),
+            texture: None,
+            shape: Vec::new(),
+        }
+    }
+
     fn put_demo_art(&mut self, layer: usize, strokes: Vec<Vec<Point>>, swatch: usize, frames: u32) {
         self.put_demo_strokes(layer, strokes, swatch, frames, (1.0, 9.0));
     }

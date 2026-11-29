@@ -19,6 +19,8 @@ pub enum Command {
     ShowView(View),
     OpenPreferences,
     LineSculpt(crate::session::LineSculpt),
+    /// The Line tool, drawing this shape.
+    LineShape(crate::session::LineShape),
     ShowOnionAlignment,
     UndoThrough(usize),
     PerspectiveGuide(crate::views::guides::Perspective),

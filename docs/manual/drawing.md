@@ -17,7 +17,7 @@ with `Tab`.
 | --- | --- | --- |
 | Brush | `B` [`Alt+B`] | Pressure-sensitive lines, drawn as filled shapes. Vector or Textured Vector. |
 | Pencil | – [`Alt+/`] | A centre line with a thickness, with round or flat tips. In the Brush button's variants. |
-| Line | `L` [–] | A straight line in the Brush's style. |
+| Line | `L` [–] | A straight line in the Brush's style. Its flyout also draws an ellipse, a rectangle or a triangle. |
 | Text | `T` [–] | Type text. It becomes vector letter shapes you can edit later. |
 | Eraser | `E` [`Alt+E`] | Erases lines and paint. |
 | Select | `S` [`Alt+S`] | Select, move, scale, rotate and cut artwork. |
@@ -88,6 +88,19 @@ Drag to draw a straight line in the current Brush style.
 - Hold `Shift` while dragging to snap the angle to 22.5° steps.
 - Hold `Alt` while dragging to bend the line into a curve between its
   ends.
+
+### Shapes
+
+Press and hold the Line button (or click the small corner arrow) to pick
+**Ellipse**, **Rectangle** or **Triangle** instead. Tool Properties has the
+same choice. Search finds them too: type "circle", "square" or "triangle".
+
+- Drag from one corner to the opposite one. The shape is one closed line
+  in the current Brush style, so the Paint tool can fill it.
+- Hold `Shift` for an even shape: a circle, a square, or a triangle with
+  equal sides.
+- Hold `Alt` to draw from the centre out.
+- A triangle's point is at the top.
 
 ## Text
 

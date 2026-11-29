@@ -896,9 +896,17 @@ fn tool_properties_body(
         match s.tool {
             Tool::Brush => brush_controls(ui, s, presets, false),
             Tool::Line => {
+                section(ui, "Line");
+                for shape in crate::session::LineShape::ALL {
+                    widgets::radio_value(ui, &mut s.line_shape, shape, shape.title());
+                }
                 hint(
                     ui,
-                    "Drag a straight line in the Brush's style. Hold Shift to snap to 22.5° steps, hold Alt to bend it into a curve.",
+                    if s.line_shape == crate::session::LineShape::Line {
+                        "Drag a straight line in the Brush's style. Hold Shift to snap to 22.5° steps, hold Alt to bend it into a curve."
+                    } else {
+                        "Drag from corner to corner, in the Brush's style. Hold Shift for a circle, square or equal-sided triangle, hold Alt to draw from the centre. The shape is closed, so Paint can fill it."
+                    },
                 );
                 ui.add_space(4.0);
                 brush_controls(ui, s, presets, false);

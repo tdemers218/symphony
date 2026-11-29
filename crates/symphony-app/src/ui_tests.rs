@@ -3421,3 +3421,123 @@ fn dragging_with_the_zoom_tool_zooms() {
     assert!(span(&h) > before * 1.5, "{before} -> {}", span(&h));
     assert!(strokes(&h, 0).is_empty());
 }
+
+/// The Line tool's shapes: dragged corner to corner as one closed stroke;
+/// Shift makes them even (a circle, a square, an equal-sided triangle) and
+/// Alt draws from the centre. A click alone draws nothing.
+#[test]
+fn the_line_tool_draws_closed_shapes() {
+    use crate::session::LineShape;
+    let mut h = rig();
+    h.state_mut().s.add_layer();
+    let layer = h.state().s.selected;
+    h.state_mut().s.tool = Tool::Line;
+    let mods = |h: &mut Harness<'static, Rig>, m: egui::Modifiers| {
+        h.input_mut().events.push(egui::Event::ModifiersChanged(m));
+    };
+    let shape = |h: &mut Harness<'static, Rig>,
+                 kind: LineShape,
+                 m: egui::Modifiers,
+                 from: (f32, f32),
+                 to: (f32, f32)| {
+        h.state_mut().s.line_shape = kind;
+        let before = strokes(h, layer).len();
+        mods(h, m);
+        drag(
+            h,
+            &[from, ((from.0 + to.0) / 2.0, from.1), to, to],
+            1.0,
+            PenTool::Pen,
+        );
+        mods(h, egui::Modifiers::NONE);
+        let all = strokes(h, layer);
+        assert_eq!(all.len(), before + 1, "{kind:?}: one stroke");
+        let st = all.last().cloned().unwrap();
+        let (first, last) = (st.points[0], *st.points.last().unwrap());
+        assert!(
+            (first.x - last.x).abs() < 0.01 && (first.y - last.y).abs() < 0.01,
+            "{kind:?}: closed"
+        );
+        let xs = st.points.iter().map(|p| p.x);
+        let ys = st.points.iter().map(|p| p.y);
+        let b = [
+            xs.clone().fold(f32::MAX, f32::min),
+            ys.clone().fold(f32::MAX, f32::min),
+            xs.fold(f32::MIN, f32::max),
+            ys.fold(f32::MIN, f32::max),
+        ];
+        (st, b)
+    };
+    let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1.5);
+
+    let (st, b) = shape(
+        &mut h,
+        LineShape::Rectangle,
+        egui::Modifiers::NONE,
+        (-100.0, -50.0),
+        (100.0, 60.0),
+    );
+    assert!(near(b, [-100.0, -50.0, 100.0, 60.0]), "rectangle box {b:?}");
+    for (cx, cy) in [
+        (-100.0, -50.0),
+        (100.0, -50.0),
+        (100.0, 60.0),
+        (-100.0, 60.0),
+    ] {
+        assert!(
+            st.points
+                .iter()
+                .any(|p| (p.x - cx).abs() < 0.5 && (p.y - cy).abs() < 0.5),
+            "a corner at {cx},{cy}"
+        );
+    }
+
+    // Shift: a circle, as wide as the drag.
+    let (st, b) = shape(
+        &mut h,
+        LineShape::Ellipse,
+        egui::Modifiers::SHIFT,
+        (0.0, 0.0),
+        (120.0, 50.0),
+    );
+    assert!(near(b, [0.0, 0.0, 120.0, 120.0]), "circle box {b:?}");
+    assert!(st
+        .points
+        .iter()
+        .all(|p| ((p.x - 60.0).hypot(p.y - 60.0) - 60.0).abs() < 0.5));
+
+    // Alt: from the centre; the apex is at the top.
+    let (st, b) = shape(
+        &mut h,
+        LineShape::Triangle,
+        egui::Modifiers::ALT,
+        (0.0, 0.0),
+        (60.0, 90.0),
+    );
+    assert!(near(b, [-60.0, -90.0, 60.0, 90.0]), "triangle box {b:?}");
+    assert!(
+        st.points
+            .iter()
+            .any(|p| p.x.abs() < 0.5 && (p.y + 90.0).abs() < 0.5),
+        "apex"
+    );
+
+    // Shift: equal sides (height = width × √3/2).
+    let (_, b) = shape(
+        &mut h,
+        LineShape::Triangle,
+        egui::Modifiers::SHIFT,
+        (0.0, 0.0),
+        (100.0, 10.0),
+    );
+    assert!(
+        near(b, [0.0, 0.0, 100.0, 100.0 * 3f32.sqrt() / 2.0]),
+        "equilateral box {b:?}"
+    );
+
+    // A click is not a shape.
+    h.state_mut().s.line_shape = LineShape::Rectangle;
+    let before = strokes(&h, layer).len();
+    drag(&mut h, &[(10.0, 10.0), (10.0, 10.0)], 1.0, PenTool::Pen);
+    assert_eq!(strokes(&h, layer).len(), before);
+}

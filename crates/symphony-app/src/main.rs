@@ -599,6 +599,16 @@ fn tool_icon(t: Tool) -> Icon {
     }
 }
 
+/// The Line button's icon for the shape it draws.
+fn line_shape_icon(shape: session::LineShape) -> Icon {
+    match shape {
+        session::LineShape::Line => Icon::Line,
+        session::LineShape::Ellipse => Icon::Ellipse,
+        session::LineShape::Rectangle => Icon::Rectangle,
+        session::LineShape::Triangle => Icon::Triangle,
+    }
+}
+
 fn tool_action(t: Tool) -> Action {
     match t {
         Tool::Select => Action::ToolSelect,
@@ -809,6 +819,28 @@ impl SymphonyApp {
                 Ok("Pencil") => s.tool = Tool::Pencil,
                 Ok("Eraser") => s.tool = Tool::Eraser,
                 Ok("Text") => s.tool = Tool::Text,
+                // The Line tool's shapes, with one of each drawn.
+                Ok(name @ ("Ellipse" | "Rectangle" | "Triangle")) => {
+                    use session::LineShape;
+                    s.tool = Tool::Line;
+                    s.line_shape = LineShape::ALL
+                        .into_iter()
+                        .find(|shape| shape.title() == name)
+                        .unwrap_or_default();
+                    s.add_layer();
+                    let layer = s.selected;
+                    for (shape, a, b) in [
+                        (LineShape::Ellipse, [-560.0, -170.0], [-260.0, 130.0]),
+                        (LineShape::Rectangle, [-170.0, -150.0], [170.0, 110.0]),
+                        (LineShape::Triangle, [260.0, -170.0], [560.0, 0.0]),
+                    ] {
+                        let even = shape != LineShape::Rectangle;
+                        let mut stroke = s.new_demo_stroke(14.0);
+                        stroke.points = views::camera::shape_points(shape, a, b, even, 6.0);
+                        s.commit_stroke(layer, 1, stroke);
+                    }
+                    s.history.clear();
+                }
                 _ => {}
             }
             // SYMPHONY_SHOT_TEXT=<words>: type them with the Text tool.
@@ -2629,6 +2661,13 @@ impl SymphonyApp {
                     tip = format!("Transform the peg\n{tip}");
                     Icon::Transform
                 }
+                // The Line button shows the shape it draws (its flyout).
+                Tool::Line => {
+                    if self.s.line_shape != session::LineShape::Line {
+                        tip.insert_str(0, &format!("{}\n", self.s.line_shape.title()));
+                    }
+                    line_shape_icon(self.s.line_shape)
+                }
                 _ => tool_icon(tool),
             };
             if let Some(milestone) = tool.planned_for() {
@@ -2641,7 +2680,7 @@ impl SymphonyApp {
                 tool.planned_for().is_none(),
                 &tip,
             );
-            if matches!(tool, Tool::Select | Tool::Brush | Tool::Paint) {
+            if matches!(tool, Tool::Select | Tool::Brush | Tool::Line | Tool::Paint) {
                 let marker = response.rect.right_bottom() - egui::vec2(4.0, 4.0);
                 ui.painter().add(egui::Shape::convex_polygon(
                     vec![
@@ -2784,6 +2823,19 @@ impl SymphonyApp {
                                 if row(ui, "Pencil", self.s.tool == Tool::Pencil) {
                                     self.s.tool = Tool::Pencil;
                                     return true;
+                                }
+                            }
+                            Tool::Line => {
+                                for shape in session::LineShape::ALL {
+                                    if row(
+                                        ui,
+                                        shape.title(),
+                                        self.s.tool == tool && self.s.line_shape == shape,
+                                    ) {
+                                        self.s.tool = tool;
+                                        self.s.line_shape = shape;
+                                        return true;
+                                    }
                                 }
                             }
                             Tool::Paint => {
@@ -3059,6 +3111,27 @@ impl SymphonyApp {
                 Entry::new(title, Kind::Action, Command::PerspectiveGuide(mode), id)
                     .words("grid horizon vanishing point drawing")
                     .ctx(&canvas),
+            );
+        }
+        // The Line tool's shapes ("circle", "square", "triangle"). Line
+        // itself is the Line tool's own entry.
+        for (shape, words) in [
+            (
+                session::LineShape::Ellipse,
+                "circle oval round ellipse shape",
+            ),
+            (session::LineShape::Rectangle, "square box rectangle shape"),
+            (session::LineShape::Triangle, "triangle shape"),
+        ] {
+            out.push(
+                Entry::new(
+                    shape.title(),
+                    Kind::Tool,
+                    Command::LineShape(shape),
+                    &format!("tool.line.{}", shape.title().to_lowercase()),
+                )
+                .words(words)
+                .ctx(&canvas),
             );
         }
         for mode in session::LineSculpt::ALL {
@@ -3722,6 +3795,10 @@ impl SymphonyApp {
     fn run_command(&mut self, ctx: &egui::Context, cmd: search::Command) {
         use search::{Command, Setting};
         match cmd {
+            Command::LineShape(shape) => {
+                self.s.tool = Tool::Line;
+                self.s.line_shape = shape;
+            }
             Command::LineSculpt(mode) => {
                 self.s.tool = Tool::LineEditor;
                 self.s.line_sculpt = mode;

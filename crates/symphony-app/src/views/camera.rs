@@ -182,6 +182,94 @@ struct LineDraft {
     end: [f32; 2],
     bend: Option<[f32; 2]>,
     pressure: f32,
+    /// A line, or a closed shape dragged out from `start` to `end`.
+    shape: crate::session::LineShape,
+    /// Shift: a circle, a square, an equilateral triangle.
+    even: bool,
+    /// Alt: `start` is the shape's centre.
+    centred: bool,
+}
+
+impl LineDraft {
+    /// Follow the pen to `p`. A line: Shift snaps its angle, Alt bends it
+    /// through the pen. A shape: Shift makes it even, Alt draws it from
+    /// the centre.
+    fn follow(&mut self, p: [f32; 2], shift: bool, alt: bool) {
+        if self.shape != crate::session::LineShape::Line {
+            self.end = p;
+            self.even = shift;
+            self.centred = alt;
+        } else if alt {
+            self.bend = Some(p);
+        } else {
+            self.end = if shift { snap_line(self.start, p) } else { p };
+        }
+    }
+}
+
+/// The Line tool's points for `shape` dragged from `start` to `end`
+/// (screenshots draw with it, so they show what the tool makes).
+pub fn shape_points(
+    shape: crate::session::LineShape,
+    start: [f32; 2],
+    end: [f32; 2],
+    even: bool,
+    step: f32,
+) -> Vec<Point> {
+    let d = LineDraft {
+        start,
+        end,
+        bend: None,
+        pressure: 1.0,
+        shape,
+        even,
+        centred: false,
+    };
+    line_points(&d, step)
+}
+
+/// A shape's box: left, top, right, bottom.
+fn shape_box(d: &LineDraft) -> [f32; 4] {
+    use crate::session::LineShape;
+    let [sx, sy] = d.start;
+    let (mut w, mut h) = (d.end[0] - sx, d.end[1] - sy);
+    if d.even {
+        let sign = |v: f32| if v < 0.0 { -1.0 } else { 1.0 };
+        // A triangle's height to width, when its sides are equal.
+        let ratio = if d.shape == LineShape::Triangle {
+            3f32.sqrt() / 2.0
+        } else {
+            1.0
+        };
+        if w.abs() * ratio >= h.abs() {
+            h = sign(h) * w.abs() * ratio;
+        } else {
+            w = sign(w) * h.abs() / ratio;
+        }
+    }
+    let (x0, y0, x1, y1) = if d.centred {
+        (sx - w, sy - h, sx + w, sy + h)
+    } else {
+        (sx, sy, sx + w, sy + h)
+    };
+    [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]
+}
+
+/// A closed outline through `corners`, a point about every `step`.
+fn closed_outline(corners: &[[f32; 2]], step: f32) -> Vec<[f32; 2]> {
+    let mut out = Vec::new();
+    for (i, &a) in corners.iter().enumerate() {
+        let b = corners[(i + 1) % corners.len()];
+        let n = (((b[0] - a[0]).hypot(b[1] - a[1]) / step.max(1e-3)) as usize).clamp(1, 64);
+        for k in 0..n {
+            let t = k as f32 / n as f32;
+            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+    }
+    if let Some(&first) = out.first() {
+        out.push(first);
+    }
+    out
 }
 
 /// `end` turned about `start` to the nearest multiple of 22.5 degrees
@@ -200,6 +288,44 @@ fn snap_line(start: [f32; 2], end: [f32; 2]) -> [f32; 2] {
 /// The line's points: straight, or a curve through `bend` (a quadratic
 /// whose middle passes through the bend point). Spaced about `step`.
 fn line_points(d: &LineDraft, step: f32) -> Vec<Point> {
+    use crate::session::LineShape;
+    let point = |[x, y]: [f32; 2]| Point {
+        x,
+        y,
+        pressure: d.pressure,
+        width_offset: 0.0,
+        pen: Default::default(),
+    };
+    if d.shape != LineShape::Line {
+        let [x0, y0, x1, y1] = shape_box(d);
+        // Too small to be a shape yet (a click): nothing to keep.
+        if x1 - x0 < 1.0 && y1 - y0 < 1.0 {
+            return vec![point(d.start)];
+        }
+        let outline = match d.shape {
+            LineShape::Ellipse => {
+                let (cx, cy, rx, ry) = (
+                    (x0 + x1) / 2.0,
+                    (y0 + y1) / 2.0,
+                    (x1 - x0) / 2.0,
+                    (y1 - y0) / 2.0,
+                );
+                let around = std::f32::consts::TAU * ((rx * rx + ry * ry) / 2.0).sqrt();
+                let n = ((around / step.max(1e-3)) as usize).clamp(24, 192);
+                (0..=n)
+                    .map(|i| {
+                        // From the top, so the stroke's ends meet out of the way.
+                        let a = i as f32 / n as f32 * std::f32::consts::TAU
+                            - std::f32::consts::FRAC_PI_2;
+                        [cx + rx * a.cos(), cy + ry * a.sin()]
+                    })
+                    .collect()
+            }
+            LineShape::Rectangle => closed_outline(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]], step),
+            _ => closed_outline(&[[(x0 + x1) / 2.0, y0], [x1, y1], [x0, y1]], step),
+        };
+        return outline.into_iter().map(point).collect();
+    }
     let [sx, sy] = d.start;
     let [ex, ey] = d.end;
     // Control point so the curve's midpoint lands on the bend point.
@@ -2287,25 +2413,20 @@ pub fn ui(
                             end: [first.x, first.y],
                             bend: None,
                             pressure: first.pressure,
+                            shape: s.line_shape,
+                            even: false,
+                            centred: false,
                         }),
                     });
                 }
             }
             Phase::Move => {
                 if let Some(a) = state.active.as_mut().filter(|a| a.line.is_some()) {
-                    // The Line tool: the pen sets the end; Shift snaps its
-                    // angle; Alt bends the line through the pen instead.
+                    // The Line tool: the pen sets the end (or the shape's
+                    // far corner); see LineDraft::follow for Shift and Alt.
                     let (x, y) = a.to_local.apply(sx, sy);
                     if let Some(d) = a.line.as_mut() {
-                        if alt {
-                            d.bend = Some([x, y]);
-                        } else {
-                            d.end = if shift {
-                                snap_line(d.start, [x, y])
-                            } else {
-                                [x, y]
-                            };
-                        }
+                        d.follow([x, y], shift, alt);
                         a.stroke.points = line_points(d, a.min_step * 2.0);
                     }
                     // Rebuilt, not extended: stamp the textured preview anew.
@@ -2365,15 +2486,7 @@ pub fn ui(
                     // Where the pen lifted is the line's end (or bend).
                     let (x, y) = a.to_local.apply(sx, sy);
                     if let Some(d) = a.line.as_mut() {
-                        if alt {
-                            d.bend = Some([x, y]);
-                        } else {
-                            d.end = if shift {
-                                snap_line(d.start, [x, y])
-                            } else {
-                                [x, y]
-                            };
-                        }
+                        d.follow([x, y], shift, alt);
                         a.stroke.points = line_points(d, a.min_step * 2.0);
                     }
                     // A line is exactly its draft: no smoothing or thinning.
