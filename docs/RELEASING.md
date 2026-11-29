@@ -13,8 +13,10 @@ Release notes for artists go in `docs/release-notes/<version>.md`.
 Releases stay on GitHub; nothing goes through the App Store. With five
 repository secrets, every release's Mac launcher and app are signed with
 Developer ID, notarized by Apple, and the launcher has its ticket stapled,
-so it opens with no warning. Without them, builds are signed ad hoc and
-testers use **Open Anyway** once (docs/manual/install.md).
+so it opens with no warning. **Set them up before the next public
+release:** until they exist, the release workflow stops on the Mac builds
+rather than publish unsigned ones. (`scripts/package.sh` still signs ad hoc
+without them, for local builds.)
 
 | Secret | What |
 | --- | --- |

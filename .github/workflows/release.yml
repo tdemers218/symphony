@@ -26,6 +26,14 @@ jobs:
       # Read by the signing step's condition (secrets can't be tested there).
       MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
     steps:
+      # Public Mac builds must be Developer ID signed and notarized, or
+      # people get Gatekeeper's warning. Stop early until the secrets exist
+      # (docs/RELEASING.md, scripts/setup-mac-signing.sh).
+      - name: Mac signing is set up
+        if: runner.os == 'macOS' && env.MACOS_CERTIFICATE == ''
+        run: |
+          echo "::error::Mac signing secrets are missing. Run scripts/setup-mac-signing.sh first (docs/RELEASING.md)."
+          exit 1
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
