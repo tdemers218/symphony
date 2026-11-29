@@ -421,13 +421,8 @@ pub fn apply(image: &mut Pixmap, filter: Filter, scale: f32) {
             source_colour,
         } => stylize::halftone(image, size, angle, colour, source_colour, scale),
         Filter::FindEdges { strength, colour } => stylize::find_edges(image, strength, colour),
-        Filter::Wave {
-            amplitude,
-            wavelength,
-            angle,
-            phase,
-            ..
-        } => stylize::wave(image, amplitude, wavelength, angle, phase, scale),
+        // Refract reads the matte; the renderer passes it (lib.rs).
+        Filter::Distort(d) => crate::distort::apply(image, d, None, scale),
     }
 }
 

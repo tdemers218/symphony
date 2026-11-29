@@ -197,17 +197,9 @@ pub enum Filter {
     },
     /// Keeps only the edges, as lines of `colour`; `strength` 0 to 4.
     FindEdges { strength: f32, colour: [u8; 4] },
-    /// Ripples the image sideways in waves `wavelength` pixels apart,
-    /// travelling along `angle` degrees. `speed` moves them on by that many
-    /// degrees of `phase` each frame, so water and heat haze move by
-    /// themselves.
-    Wave {
-        amplitude: f32,
-        wavelength: f32,
-        angle: f32,
-        phase: f32,
-        speed: f32,
-    },
+    /// Moves pixels around: Wave, Ripple, Twirl, Bulge, Turbulence,
+    /// Turbulent Noise, Refract or Kaleidoscope (distort.rs).
+    Distort(crate::distort::Distort),
 }
 
 /// A channel to read from (Channel Swap's choices).
@@ -430,13 +422,7 @@ impl Filter {
             strength: 1.0,
             colour: [20, 20, 24, 255],
         },
-        Filter::Wave {
-            amplitude: 6.0,
-            wavelength: 80.0,
-            angle: 90.0,
-            phase: 0.0,
-            speed: 0.0,
-        },
+        Filter::Distort(crate::distort::Distort::ALL[0]),
     ];
 
     /// Whether Harmony 27 has this filter (the rest are Symphony's own).
@@ -450,7 +436,6 @@ impl Filter {
                 | Filter::ChromaticAberration { .. }
                 | Filter::Halftone { .. }
                 | Filter::FindEdges { .. }
-                | Filter::Wave { .. }
         )
     }
 
@@ -486,7 +471,7 @@ impl Filter {
             | ChromaticAberration { .. }
             | Halftone { .. }
             | FindEdges { .. }
-            | Wave { .. } => "Stylize",
+            | Distort(_) => "Stylize",
         }
     }
 
@@ -494,24 +479,18 @@ impl Filter {
     pub const GROUPS: [&'static str; 4] = ["Colour", "Light and Detail", "Matte", "Stylize"];
 
     /// The filter as it renders on `frame`: settings that move by
-    /// themselves (Wave's speed) are moved on.
+    /// themselves (Distort's speeds) are moved on.
     pub fn at_frame(self, frame: u32) -> Self {
         match self {
-            Filter::Wave {
-                amplitude,
-                wavelength,
-                angle,
-                phase,
-                speed,
-            } => Filter::Wave {
-                amplitude,
-                wavelength,
-                angle,
-                phase: phase + speed * frame as f32,
-                speed,
-            },
+            Filter::Distort(d) => Filter::Distort(d.at_frame(frame)),
             other => other,
         }
+    }
+
+    /// Reads the matte port as an input (Distort's Refract), rather than
+    /// as a limit on what changes.
+    pub fn reads_matte(self) -> bool {
+        matches!(self, Filter::Distort(d) if d.reads_matte())
     }
 
     /// Harmony's node name.
@@ -547,7 +526,7 @@ impl Filter {
             Filter::ChromaticAberration { .. } => "Chromatic Aberration",
             Filter::Halftone { .. } => "Halftone",
             Filter::FindEdges { .. } => "Find Edges",
-            Filter::Wave { .. } => "Wave",
+            Filter::Distort(_) => "Distort",
         }
     }
 
@@ -598,7 +577,9 @@ impl Filter {
             }
             Filter::Halftone { .. } => "Turns shading into print dots, for a comic look.",
             Filter::FindEdges { .. } => "Keeps only the edges, as lines.",
-            Filter::Wave { .. } => "Ripples the image in moving waves, for water or heat haze.",
+            Filter::Distort(_) => {
+                "Waves, ripples, twirls, bulges, turbulence, noise, refraction or a kaleidoscope."
+            }
         }
     }
 
@@ -645,7 +626,11 @@ impl Filter {
             }
             Filter::Halftone { .. } => "halftone dots comic print manga screentone pop art",
             Filter::FindEdges { .. } => "find edges detect lines sketch contour emboss",
-            Filter::Wave { .. } => "wave warp ripple water heat haze distort wobble",
+            Filter::Distort(_) => {
+                "distort distortion wave warp ripple water heat haze wobble twirl swirl twist \
+                 bulge pinch spherize fisheye turbulence turbulent noise perlin simplex clouds \
+                 refract glass lens kaleidoscope mirror displace"
+            }
         }
     }
 
@@ -1047,28 +1032,7 @@ impl Filter {
                 strength: l(strength, k),
                 colour: c(colour, o),
             },
-            (
-                Wave {
-                    amplitude,
-                    wavelength,
-                    angle,
-                    phase,
-                    speed,
-                },
-                Wave {
-                    amplitude: a,
-                    wavelength: w,
-                    angle: g,
-                    phase: p,
-                    speed: v,
-                },
-            ) => Wave {
-                amplitude: l(amplitude, a),
-                wavelength: l(wavelength, w),
-                angle: l(angle, g),
-                phase: l(phase, p),
-                speed: l(speed, v),
-            },
+            (Distort(a), Distort(b)) => Distort(a.between(b, t)),
             // Channel choices and switches hold until the next key.
             _ => self,
         }
@@ -1111,18 +1075,6 @@ mod tests {
         for f in Filter::ALL {
             assert!(Filter::GROUPS.contains(&f.group()), "{}", f.title());
         }
-    }
-
-    #[test]
-    fn wave_speed_moves_the_phase_each_frame() {
-        let w = Filter::Wave {
-            amplitude: 1.0,
-            wavelength: 10.0,
-            angle: 0.0,
-            phase: 5.0,
-            speed: 2.0,
-        };
-        assert!(matches!(w.at_frame(10), Filter::Wave { phase, .. } if phase == 25.0));
     }
 
     #[test]

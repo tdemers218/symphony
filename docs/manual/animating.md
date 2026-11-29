@@ -20,6 +20,35 @@ Peg settings in **Node Properties**: **Position X** and **Y**,
 **Rotation**, and under **Scale, pivot and depth**: **Scale X**, **Scale
 Y**, the **Pivot** and **Depth Z**. Each can be keyed.
 
+### Shake
+
+Any peg can shake, for camera shake, impacts and jitter. Tick **Shake** in
+the peg's Node Properties, or search **Add Shake** (`Tab`) for a new peg
+that already shakes. Everything connected under it shakes: one drawing,
+or a peg that carries the whole scene.
+
+Pick how it moves. **Shake** and **Quake** are Harmony's two shaking
+nodes, in one place, with their settings:
+
+- **Shake**: smooth vibrations. **Position X**, **Y** and **Z** and
+  **Rotation Z** are how far it can move and turn. **Frequency** (0 to 1)
+  is how often a new vibration starts: 1 every frame, 0.5 every two.
+  **Octaves** add smaller vibrations on top, **Multiplier** sets how
+  strong they are, and **Steps** holds each position for that many frames
+  (2 to match animation on twos).
+- **Quake**: a new random position every **Hold Time** frames, jumping,
+  or gliding there with **Interpolate**. **Move Amplitude** on the axes
+  ticked under **Apply on**, and **Rotation Amplitude**.
+
+**Random Seed** picks a different pattern; give each shake its own.
+**Pivot offset** moves the point it turns around, from the peg's pivot.
+
+**Key the amplitudes** to start and stop the shake: 0 is still. The shake
+rides on top of the peg's own motion and never changes its keys, so you
+can still move and key the peg with the Transform tool.
+
+Not yet: Harmony's Shake rotation around X and Y.
+
 ## Move artwork with the Transform tool
 
 Choose **Transform** (`X` [`Shift+T`]).

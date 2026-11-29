@@ -36,8 +36,8 @@ pub fn apply(image: &mut Pixmap, effect: Effect, scale: f32) {
             }
         }
         Effect::Filter { filter, .. } => crate::filters::apply(image, filter, scale),
-        // Blending happens when the layer lands (`blend`).
-        Effect::Blend { .. } | Effect::Mask { .. } => {}
+        // Blending happens when the layer lands; Time only re-times.
+        Effect::Blend { .. } | Effect::Mask { .. } | Effect::Time { .. } => {}
     }
 }
 
@@ -96,7 +96,14 @@ pub(crate) fn blur(image: &mut Pixmap, radius: f32, mode: BlurMode, scale: f32) 
                 .collect();
             sample_blur(image, &transforms);
         }
-        BlurMode::Motion { .. } => {}
+        BlurMode::Bokeh(lens) => crate::blurs::bokeh(image, radius, lens, scale),
+        // Without its matte, Variable blurs evenly by the black radius
+        // (all of an absent matte is clear).
+        BlurMode::Variable { black_radius, .. } => {
+            blur(image, black_radius, BlurMode::Gaussian, scale)
+        }
+        // A trail is blended before the blur lands (EndTrail).
+        BlurMode::Motion { .. } | BlurMode::Trail { .. } => {}
     }
 }
 
@@ -267,6 +274,11 @@ mod tests {
         source.data_mut()[(24 * 49 + 12) * 4..][..4].copy_from_slice(&[255; 4]);
         let alpha = |image: &Pixmap, x: usize, y: usize| image.data()[(y * 49 + x) * 4 + 3];
         for mode in BlurMode::ALL {
+            // Motion trails and Variable need the graph or a matte; their
+            // own tests are in blurs.rs.
+            if matches!(mode, BlurMode::Trail { .. } | BlurMode::Variable { .. }) {
+                continue;
+            }
             let mut blurred = source.clone();
             let radius = match mode {
                 BlurMode::RadialSpin | BlurMode::RadialZoom => 60.0,

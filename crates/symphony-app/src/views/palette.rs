@@ -120,7 +120,8 @@ pub enum Outcome {
     /// Fading out; keep calling until `Closed`.
     Closing,
     Closed,
-    Chosen(Command, String),
+    /// Boxed: a command can carry a whole node.
+    Chosen(Box<Command>, String),
 }
 
 fn presence_id() -> Id {
@@ -633,7 +634,7 @@ pub fn ui(
     }
     if let Some(i) = chosen {
         let e = &results[i];
-        return Outcome::Chosen(e.command.clone(), e.key.clone());
+        return Outcome::Chosen(Box::new(e.command.clone()), e.key.clone());
     }
     // A click anywhere else closes it.
     let clicked_outside = ctx.input(|i| i.pointer.any_pressed())

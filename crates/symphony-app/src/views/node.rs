@@ -320,6 +320,8 @@ const GRID: f32 = 24.0;
 pub fn kind_label(kind: &NodeKind) -> &'static str {
     match kind {
         NodeKind::Drawing { .. } => "Drawing",
+        // A peg with a shake on comes from the library as Shake.
+        NodeKind::Peg(p) if p.shake.is_some() => "Shake",
         NodeKind::Peg(_) => "Peg",
         NodeKind::Skeleton(_) => "Skeleton",
         NodeKind::Bone(_) => "Bone",
@@ -330,6 +332,7 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
         NodeKind::Chart(_) => "Smart Chart",
         NodeKind::Effect(Effect::Mask { .. }) => "Mask",
         NodeKind::Effect(Effect::Blur { .. }) => "Blur",
+        NodeKind::Effect(Effect::Time { .. }) => "Time",
         NodeKind::Effect(Effect::Grain { .. }) => "Grain",
         NodeKind::Effect(Effect::Opacity { .. }) => "Opacity",
         NodeKind::Effect(Effect::Blend { .. }) => "Blend Modes",
@@ -363,14 +366,24 @@ fn effect_nodes() -> impl Iterator<Item = NodeKind> {
             mode: BlendMode::Multiply,
             amount: 1.0,
         }),
+        NodeKind::Effect(Effect::Time { step: 2, offset: 0 }),
     ]
     .into_iter()
     .chain(Filter::ALL.map(filter_node))
 }
 
+/// A peg that shakes (the library's Shake).
+pub fn shake_peg() -> NodeKind {
+    NodeKind::Peg(symphony_core::graph::PegParams {
+        shake: Some(Box::default()),
+        ..Default::default()
+    })
+}
+
 pub fn addable_nodes() -> impl Iterator<Item = NodeKind> {
     [
         NodeKind::Peg(Default::default()),
+        shake_peg(),
         NodeKind::Skeleton(Default::default()),
         mesh_warp(1920, 1080),
         NodeKind::Composite,
@@ -1310,7 +1323,130 @@ fn filter_form(ui: &mut egui::Ui, filter: &mut Filter, invert_matte: &mut bool) 
             slider(ui, strength, 0.0..=4.0, 0.01, "Strength", "");
             property_row(ui, "Colour", |ui| super::colour_picker::swatch(ui, colour));
         }
-        Filter::Wave {
+        Filter::Distort(d) => distort_form(ui, d),
+    }
+    ui.add_space(4.0);
+    if filter.reads_matte() {
+        ui.checkbox(invert_matte, "Invert Matte")
+            .on_hover_text("Bend through what the matte doesn't cover instead.");
+        hint(
+            ui,
+            "Connect the shape to look through (glass, water) to the second port.",
+        );
+        return;
+    }
+    ui.checkbox(invert_matte, "Invert Matte").on_hover_text(
+        "With a matte on the second port: change what the matte doesn't cover instead.",
+    );
+    hint(
+        ui,
+        "Connect a matte to the second port to change only part of the image.",
+    );
+}
+
+fn distort_form(ui: &mut egui::Ui, d: &mut symphony_core::distort::Distort) {
+    use symphony_core::distort::{Distort, FractalType, NoiseType};
+    fn slider(
+        ui: &mut egui::Ui,
+        value: &mut f32,
+        range: std::ops::RangeInclusive<f32>,
+        step: f64,
+        text: &str,
+        suffix: &str,
+    ) -> egui::Response {
+        widgets::precise_slider(
+            ui,
+            egui::Slider::new(value, range)
+                .step_by(step)
+                .text(text)
+                .suffix(suffix),
+        )
+    }
+    fn centre(ui: &mut egui::Ui, c: &mut [f32; 2]) {
+        property_row(ui, "Centre", |ui| {
+            ui.add(egui::DragValue::new(&mut c[0]).prefix("X "))
+                .on_hover_text("From the middle of the stage, in pixels.");
+            ui.add(egui::DragValue::new(&mut c[1]).prefix("Y "));
+        });
+    }
+    fn noise_form(ui: &mut egui::Ui, n: &mut symphony_core::distort::Noise, fractal: bool) {
+        property_row(ui, "Noise Type", |ui| {
+            egui::ComboBox::from_id_salt("noise-type")
+                .selected_text(n.kind.title())
+                .show_ui(ui, |ui| {
+                    for k in NoiseType::ALL {
+                        ui.selectable_value(&mut n.kind, k, k.title());
+                    }
+                });
+        });
+        if fractal {
+            property_row(ui, "Fractal Type", |ui| {
+                egui::ComboBox::from_id_salt("fractal-type")
+                    .selected_text(n.fractal.title())
+                    .show_ui(ui, |ui| {
+                        for k in FractalType::ALL {
+                            ui.selectable_value(&mut n.fractal, k, k.title());
+                        }
+                    });
+            });
+        }
+        slider(
+            ui,
+            &mut n.frequency[0],
+            0.01..=20.0,
+            0.01,
+            "Frequency X",
+            "",
+        );
+        slider(
+            ui,
+            &mut n.frequency[1],
+            0.01..=20.0,
+            0.01,
+            "Frequency Y",
+            "",
+        );
+        property_row(ui, "Offset", |ui| {
+            ui.add(egui::DragValue::new(&mut n.offset[0]).prefix("X "));
+            ui.add(egui::DragValue::new(&mut n.offset[1]).prefix("Y "));
+        });
+        property_row(ui, "Seed", |ui| ui.add(egui::DragValue::new(&mut n.seed)));
+        slider(ui, &mut n.evolution, -100.0..=100.0, 0.01, "Evolution", "");
+        slider(ui, &mut n.speed, -1.0..=1.0, 0.005, "Speed", "/frame")
+            .on_hover_text("Evolves the noise by itself, every frame.");
+        slider(
+            ui,
+            &mut n.evolution_frequency,
+            0.0..=4.0,
+            0.01,
+            "Evolution Frequency",
+            "",
+        )
+        .on_hover_text("How much faster each finer layer changes.");
+        slider(ui, &mut n.complexity, 0.0..=7.0, 0.1, "Complexity", "")
+            .on_hover_text("Layers of finer detail.");
+        slider(ui, &mut n.gain, 0.0..=1.0, 0.01, "Gain", "")
+            .on_hover_text("How strong each finer layer is.");
+        slider(ui, &mut n.sub_scaling, 1.0..=8.0, 0.01, "Sub Scaling", "")
+            .on_hover_text("How much finer each layer is.");
+    }
+    property_row(ui, "Type", |ui| {
+        egui::ComboBox::from_id_salt("distort-type")
+            .selected_text(d.title())
+            .show_ui(ui, |ui| {
+                for choice in Distort::ALL {
+                    if ui
+                        .selectable_label(d.title() == choice.title(), choice.title())
+                        .clicked()
+                        && d.title() != choice.title()
+                    {
+                        *d = choice;
+                    }
+                }
+            });
+    });
+    match d {
+        Distort::Wave {
             amplitude,
             wavelength,
             angle,
@@ -1324,15 +1460,183 @@ fn filter_form(ui: &mut egui::Ui, filter: &mut Filter, invert_matte: &mut bool) 
             slider(ui, speed, -90.0..=90.0, 0.5, "Speed", "°/frame")
                 .on_hover_text("Moves the waves on by itself, every frame.");
         }
+        Distort::Ripple {
+            amplitude,
+            wavelength,
+            centre: c,
+            phase,
+            speed,
+        } => {
+            slider(ui, amplitude, 0.0..=128.0, 0.1, "Amplitude", " px");
+            slider(ui, wavelength, 2.0..=1000.0, 1.0, "Wavelength", " px");
+            centre(ui, c);
+            slider(ui, phase, -360.0..=360.0, 1.0, "Phase", "°");
+            slider(ui, speed, -90.0..=90.0, 0.5, "Speed", "°/frame")
+                .on_hover_text("Sends the rings outward by itself, every frame.");
+        }
+        Distort::Twirl {
+            angle,
+            radius,
+            centre: c,
+        } => {
+            slider(ui, angle, -1080.0..=1080.0, 1.0, "Angle", "°");
+            slider(ui, radius, 1.0..=2000.0, 1.0, "Radius", " px");
+            centre(ui, c);
+        }
+        Distort::Bulge {
+            amount,
+            radius,
+            centre: c,
+        } => {
+            slider(ui, amount, -0.95..=0.95, 0.01, "Amount", "")
+                .on_hover_text("Positive swells out, negative pinches in.");
+            slider(ui, radius, 1.0..=2000.0, 1.0, "Radius", " px");
+            centre(ui, c);
+        }
+        Distort::Turbulence {
+            amount,
+            pinning,
+            noise,
+        } => {
+            slider(ui, &mut amount[0], 0.0..=256.0, 0.5, "Amount X", " px");
+            slider(ui, &mut amount[1], 0.0..=256.0, 0.5, "Amount Y", " px");
+            ui.checkbox(pinning, "Pinning")
+                .on_hover_text("Keep the picture's edges in place.");
+            noise_form(ui, noise, true);
+        }
+        Distort::TurbulentNoise { noise } => {
+            noise_form(ui, noise, true);
+            hint(
+                ui,
+                "The noise fills the input's shape. Follow with Gradient Map to colour it.",
+            );
+        }
+        Distort::Refract { intensity, height } => {
+            slider(ui, intensity, 0.0..=4.0, 0.01, "Intensity", "");
+            slider(ui, height, 0.0..=128.0, 0.5, "Height", " px");
+        }
+        Distort::Kaleidoscope {
+            segments,
+            angle,
+            centre: c,
+        } => {
+            slider(ui, segments, 1.0..=16.0, 1.0, "Segments", "");
+            slider(ui, angle, -180.0..=180.0, 1.0, "Angle", "°");
+            centre(ui, c);
+        }
     }
-    ui.add_space(4.0);
-    ui.checkbox(invert_matte, "Invert Matte").on_hover_text(
-        "With a matte on the second port: change what the matte doesn't cover instead.",
-    );
-    hint(
-        ui,
-        "Connect a matte to the second port to change only part of the image.",
-    );
+}
+
+fn blur_mode_form(ui: &mut egui::Ui, mode: &mut BlurMode) {
+    let slider = |ui: &mut egui::Ui,
+                  value: &mut f32,
+                  range: std::ops::RangeInclusive<f32>,
+                  step: f64,
+                  text: &str,
+                  suffix: &str| {
+        widgets::precise_slider(
+            ui,
+            egui::Slider::new(value, range)
+                .step_by(step)
+                .text(text)
+                .suffix(suffix),
+        )
+    };
+    match mode {
+        BlurMode::Motion { angle } => {
+            slider(ui, angle, 0.0..=360.0, 1.0, "Angle", "°");
+        }
+        BlurMode::Trail {
+            duration,
+            samples,
+            falloff,
+        } => {
+            slider(ui, duration, 1.0..=24.0, 0.1, "Duration", " frames")
+                .on_hover_text("How far back the trail reaches, this frame included.");
+            property_row(ui, "Samples per Frame", |ui| {
+                ui.add_sized([84.0, 24.0], egui::DragValue::new(samples).range(1..=16))
+            })
+            .on_hover_text("In-betweens added between frames, for a smoother trail.");
+            slider(ui, falloff, 0.0..=1.0, 0.01, "Fall-off Rate", "")
+                .on_hover_text("0: every sample alike. 1: older samples fade fast.");
+            hint(
+                ui,
+                "Blurs real movement: put it under the moving artwork's peg.",
+            );
+        }
+        BlurMode::Bokeh(lens) => {
+            use symphony_core::graph::BokehShape;
+            property_row(ui, "Shape Type", |ui| {
+                egui::ComboBox::from_id_salt("bokeh-shape")
+                    .selected_text(lens.shape.title())
+                    .show_ui(ui, |ui| {
+                        for shape in BokehShape::ALL {
+                            ui.selectable_value(&mut lens.shape, shape, shape.title());
+                        }
+                    });
+            });
+            if lens.shape != BokehShape::Disk {
+                property_row(ui, "Sides", |ui| {
+                    ui.add_sized(
+                        [84.0, 24.0],
+                        egui::DragValue::new(&mut lens.sides).range(3..=12),
+                    )
+                });
+                if lens.shape == BokehShape::Star {
+                    slider(
+                        ui,
+                        &mut lens.indentation,
+                        0.0..=1.0,
+                        0.01,
+                        "Indentation",
+                        "",
+                    );
+                }
+                slider(ui, &mut lens.roundness, 0.0..=1.0, 0.01, "Roundness", "");
+                slider(ui, &mut lens.angle, -180.0..=180.0, 1.0, "Angle", "°");
+            }
+            slider(ui, &mut lens.sharpness, 0.0..=1.0, 0.01, "Sharpness", "")
+                .on_hover_text("A brighter rim on each spot.");
+            ui.checkbox(&mut lens.threshold, "Threshold")
+                .on_hover_text("Brighten highlights first, so they open into clear spots.");
+            if lens.threshold {
+                slider(
+                    ui,
+                    &mut lens.luminance,
+                    0.0..=1.0,
+                    0.01,
+                    "Luminance Threshold",
+                    "",
+                );
+                slider(
+                    ui,
+                    &mut lens.multiplier,
+                    1.0..=10.0,
+                    0.1,
+                    "Brightness Multiplier",
+                    "×",
+                );
+            }
+            ui.checkbox(&mut lens.repeat_edges, "Repeat Edges")
+                .on_hover_text("Keep the picture's edges from darkening.");
+        }
+        BlurMode::Variable {
+            black_radius,
+            keep_inside,
+        } => {
+            slider(ui, black_radius, 0.0..=128.0, 0.1, "Black Radius", " px");
+            ui.checkbox(keep_inside, "Keep inside source image");
+            hint(
+                ui,
+                "Connect a matte to the second port: solid parts take the white radius, \
+                 clear parts the black.",
+            );
+        }
+        _ => {}
+    }
+    if !matches!(mode, BlurMode::Variable { .. }) {
+        hint(ui, "A matte on the second port limits where it blurs.");
+    }
 }
 
 fn hint(ui: &mut egui::Ui, text: &str) {
@@ -1916,6 +2220,99 @@ fn bone_drawings(
     false
 }
 
+/// The peg's Shake section: off, or Shake / Quake with their settings.
+fn shake_form(
+    ui: &mut egui::Ui,
+    shake: &mut Option<Box<symphony_core::shake::Shake>>,
+    frame: u32,
+    animate: bool,
+) {
+    use symphony_core::shake::ShakeStyle;
+    ui.add_space(8.0);
+    property_heading(ui, "Shake");
+    let mut on = shake.is_some();
+    if widgets::checkbox(ui, &mut on, "Shake")
+        .on_hover_text("Random motion on top of the peg's own: camera shake, impacts, jitter.")
+        .changed()
+    {
+        *shake = on.then(Box::default);
+    }
+    let Some(sh) = shake.as_deref_mut() else {
+        return;
+    };
+    widgets::segmented(
+        ui,
+        "shake-style",
+        &mut sh.style,
+        &[(ShakeStyle::Shake, "Shake"), (ShakeStyle::Quake, "Quake")],
+        false,
+    );
+    let number = |ui: &mut egui::Ui, label: &str, v: &mut f32, range, step: f64| {
+        widgets::precise_slider(ui, egui::Slider::new(v, range).step_by(step).text(label))
+    };
+    match sh.style {
+        ShakeStyle::Shake => {
+            let [x, y, z] = &mut sh.position;
+            peg_value(ui, "Position X", x, frame, animate);
+            peg_value(ui, "Position Y", y, frame, animate);
+            peg_value(ui, "Position Z", z, frame, animate);
+            peg_value(ui, "Rotation Z", &mut sh.rotation, frame, animate);
+            number(ui, "Frequency", &mut sh.frequency, 0.0..=1.0, 0.01)
+                .on_hover_text("1: a new vibration every frame. 0.5: every two frames.");
+            property_row(ui, "Octaves", |ui| {
+                ui.add_sized(
+                    [84.0, 24.0],
+                    egui::DragValue::new(&mut sh.octaves).range(0..=8),
+                )
+            })
+            .on_hover_text("Smaller vibrations on top, for a rougher shake.");
+            number(ui, "Multiplier", &mut sh.multiplier, 0.0..=1.0, 0.01)
+                .on_hover_text("How strong the smaller vibrations are.");
+            property_row(ui, "Steps", |ui| {
+                ui.add_sized(
+                    [84.0, 24.0],
+                    egui::DragValue::new(&mut sh.steps).range(1..=12),
+                )
+            })
+            .on_hover_text("Frames each position holds: 2 to match animation on twos.");
+        }
+        ShakeStyle::Quake => {
+            peg_value(ui, "Move Amplitude", &mut sh.move_amplitude, frame, animate);
+            ui.horizontal(|ui| {
+                ui.label("Apply on");
+                widgets::checkbox(ui, &mut sh.axes[0], "X");
+                widgets::checkbox(ui, &mut sh.axes[1], "Y");
+                widgets::checkbox(ui, &mut sh.axes[2], "Z");
+            });
+            peg_value(
+                ui,
+                "Rotation Amplitude",
+                &mut sh.rotation_amplitude,
+                frame,
+                animate,
+            );
+            property_row(ui, "Hold Time", |ui| {
+                ui.add_sized(
+                    [84.0, 24.0],
+                    egui::DragValue::new(&mut sh.hold).range(1..=24),
+                )
+            })
+            .on_hover_text("Frames each position holds. Camera shakes are usually 1 or 2.");
+            widgets::checkbox(ui, &mut sh.interpolate, "Interpolate")
+                .on_hover_text("Glide to the next position instead of jumping.");
+        }
+    }
+    property_row(ui, "Random Seed", |ui| {
+        ui.add_sized([84.0, 24.0], egui::DragValue::new(&mut sh.seed))
+    })
+    .on_hover_text("A different pattern. Give each shake its own.");
+    property_row(ui, "Pivot offset", |ui| {
+        ui.add(egui::DragValue::new(&mut sh.pivot[0]).prefix("X "));
+        ui.add(egui::DragValue::new(&mut sh.pivot[1]).prefix("Y "));
+    });
+    hint(ui, "Key the amplitudes to start and stop the shake.");
+}
+
 fn bone_number(
     ui: &mut egui::Ui,
     label: &str,
@@ -2253,6 +2650,7 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                         ui.add(egui::DragValue::new(&mut peg.pivot.1).prefix("Y "));
                     });
                 });
+                shake_form(ui, &mut peg.shake, s.frame, s.animate);
             }
             if let Some((chart, _)) = s.doc.graph.followed_chart(draft.id) {
                 ui.add_space(8.0);
@@ -2643,24 +3041,42 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                 BlurMode::Motion { .. } => ("Distance", " px"),
                 BlurMode::RadialSpin => ("Rotation", "°"),
                 BlurMode::RadialZoom => ("Zoom amount", "%"),
+                BlurMode::Variable { .. } => ("White Radius", " px"),
                 _ => ("Radius", " px"),
             };
-            widgets::precise_slider(
-                ui,
-                egui::Slider::new(radius, 0.0..=128.0)
-                    .step_by(0.1)
-                    .text(label)
-                    .suffix(suffix),
-            );
-            if let BlurMode::Motion { angle } = mode {
+            // A motion trail has no radius: it blends earlier poses.
+            if !matches!(mode, BlurMode::Trail { .. }) {
                 widgets::precise_slider(
                     ui,
-                    egui::Slider::new(angle, 0.0..=360.0)
-                        .step_by(1.0)
-                        .text("Angle")
-                        .suffix("°"),
+                    egui::Slider::new(radius, 0.0..=128.0)
+                        .step_by(0.1)
+                        .text(label)
+                        .suffix(suffix),
                 );
             }
+            blur_mode_form(ui, mode);
+        }
+        NodeKind::Effect(Effect::Time { step, offset }) => {
+            property_row(ui, "Hold", |ui| {
+                ui.add_sized(
+                    [84.0, 24.0],
+                    egui::DragValue::new(step).range(1..=24).suffix(" frames"),
+                )
+            })
+            .on_hover_text("2 holds each pose for two frames (on twos), 3 on threes.");
+            property_row(ui, "Offset", |ui| {
+                ui.add_sized(
+                    [84.0, 24.0],
+                    egui::DragValue::new(offset)
+                        .range(-10_000..=10_000)
+                        .suffix(" frames"),
+                )
+            })
+            .on_hover_text("Positive shows later frames, negative earlier ones.");
+            hint(
+                ui,
+                "Retimes everything connected above it: drawings, pegs and effects.",
+            );
         }
         NodeKind::Effect(Effect::Grain { amount, seed }) => {
             widgets::precise_slider(
@@ -3553,7 +3969,7 @@ fn card_width(graph: &symphony_core::graph::Graph, id: NodeId) -> f32 {
 /// (danger) are kept for their meanings. Types beyond the table reuse a
 /// table colour shifted lighter or darker, so they read as related.
 pub fn kind_colour(kind: &NodeKind) -> egui::Color32 {
-    const TABLE: [(&str, (u8, u8, u8)); 14] = [
+    const TABLE: [(&str, (u8, u8, u8)); 16] = [
         ("Drawing", (111, 194, 168)),
         ("Peg", (186, 150, 222)),
         ("Skeleton", (181, 139, 196)),
@@ -3568,6 +3984,8 @@ pub fn kind_colour(kind: &NodeKind) -> egui::Color32 {
         ("Blend Modes", (232, 156, 122)),
         ("Gradient", (172, 204, 118)),
         ("Smart Chart", (240, 122, 160)),
+        ("Time", (120, 200, 180)),
+        ("Shake", (236, 186, 96)),
     ];
     // Filters are one family: a mauve, a shade lighter or darker each.
     if let NodeKind::Effect(Effect::Filter { filter, .. }) = kind {
@@ -5590,6 +6008,11 @@ fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
             "Artwork",
             "Exposes a drawing from the Timeline and sends it into the composite.",
         ),
+        NodeKind::Peg(p) if p.shake.is_some() => (
+            "Motion",
+            "A peg that shakes: camera shake, impacts and jitter, smooth or in jumps \
+             (Harmony's Shake and Quake).",
+        ),
         NodeKind::Peg(_) => (
             "Rigging",
             "Moves, rotates, scales, or changes the depth of connected artwork.",
@@ -5627,7 +6050,11 @@ fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
         ),
         NodeKind::Effect(Effect::Blur { .. }) => (
             "Effects",
-            "Softens an image with box, Gaussian, motion or radial blur.",
+            "Box, Gaussian, directional, radial, motion trail, bokeh or matte-driven blur.",
+        ),
+        NodeKind::Effect(Effect::Time { .. }) => (
+            "Motion",
+            "Holds the input on twos or threes, or shifts it earlier or later in time.",
         ),
         NodeKind::Effect(Effect::Grain { .. }) => (
             "Effects",

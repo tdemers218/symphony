@@ -3,10 +3,13 @@
 //!
 //! Export runs on a background thread with progress and cancel (E5.2).
 
+mod blurs;
 pub mod checkpoint;
+mod distort;
 mod effects;
 mod filters;
 pub mod movie;
+mod noise;
 pub mod paint;
 mod stylize;
 
@@ -17,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use image::RgbaImage;
 use symphony_core::doc::Scene;
-use symphony_core::graph::{Effect, RenderCommand, RenderItem};
+use symphony_core::graph::{BlurMode, Effect, RenderCommand, RenderItem};
 use symphony_core::id::Id;
 use symphony_core::math::Affine;
 use symphony_core::stroke::{ArtLayer, StrokeKind};
@@ -248,13 +251,20 @@ fn render_display(
                     None => None,
                 };
                 let mut image = layers.pop()?;
-                match matte {
-                    Some((matte, inverted)) => {
+                match (filter, matte) {
+                    // Refract bends through its matte instead of being
+                    // limited by it.
+                    (symphony_core::filter::Filter::Distort(d), Some((matte, inverted)))
+                        if d.reads_matte() =>
+                    {
+                        distort::apply(&mut image, d, Some((&matte, inverted)), k)
+                    }
+                    (_, Some((matte, inverted))) => {
                         let mut filtered = image.clone();
                         filters::apply(&mut filtered, filter, k);
                         filters::mix(&mut image, &filtered, &matte, inverted);
                     }
-                    None => filters::apply(&mut image, filter, k),
+                    (_, None) => filters::apply(&mut image, filter, k),
                 }
                 match filters::landing(filter) {
                     Some(mode) => effects::blend(layers.last_mut()?, &image, mode, 1.0),
@@ -267,6 +277,57 @@ fn render_display(
                         None,
                     ),
                 }
+            }
+            RenderCommand::EndTrail { samples, falloff } => {
+                let mut trail = Vec::with_capacity(usize::from(samples));
+                for _ in 0..samples {
+                    trail.push(layers.pop()?);
+                }
+                // Popped oldest first; the blend wants newest first.
+                trail.reverse();
+                if let Some(image) = blurs::trail(&trail, falloff) {
+                    layers.last_mut()?.draw_pixmap(
+                        0,
+                        0,
+                        image.as_ref(),
+                        &PixmapPaint::default(),
+                        Transform::identity(),
+                        None,
+                    );
+                }
+            }
+            RenderCommand::EndBlur {
+                radius,
+                mode,
+                matte,
+            } => {
+                let matte = if matte { Some(layers.pop()?) } else { None };
+                let mut image = layers.pop()?;
+                match (mode, &matte) {
+                    (
+                        BlurMode::Variable {
+                            black_radius,
+                            keep_inside,
+                        },
+                        Some(matte),
+                    ) => blurs::variable(&mut image, matte, black_radius, radius, keep_inside, k),
+                    (_, Some(matte)) => {
+                        // A matte limits where the blur shows, as on
+                        // Harmony's blur nodes.
+                        let mut blurred = image.clone();
+                        effects::blur(&mut blurred, radius, mode, k);
+                        filters::mix(&mut image, &blurred, matte, false);
+                    }
+                    (_, None) => effects::blur(&mut image, radius, mode, k),
+                }
+                layers.last_mut()?.draw_pixmap(
+                    0,
+                    0,
+                    image.as_ref(),
+                    &PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
             }
             RenderCommand::EndEffect(Effect::Blend { mode, amount }) => {
                 let image = layers.pop()?;

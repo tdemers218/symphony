@@ -14,18 +14,20 @@ node by name, such as **Add Peg** or **Add Blur**.
 | --- | --- |
 | Drawing | Shows the drawing its layer exposes on the current frame. Added with a layer. |
 | Peg | Moves, rotates, scales and sets the depth of what's under it. See [Keys, pegs and the camera](animating.md). |
+| Shake | A peg that shakes: camera shake, impacts and jitter. Harmony's Shake and Quake in one. See [Shake](animating.md#shake). |
 | Skeleton, Bone | A rig. See [Rigs and deformers](rigging.md). |
 | Mesh Warp | Bends the artwork under it with points. |
 | Smart Chart | Motion that pegs can follow. Draws nothing. See [Smart Charts](smart-charts.md). |
 | Composite | Stacks its inputs into one image. |
 | Group | Holds other nodes, shown as one card. See [Groups](#groups). |
 | Mask | Keeps the part of its **Image** covered by its **Matte**. |
-| Blur | Box, Gaussian, Motion, Radial Spin or Radial Zoom blur. |
+| Blur | Box, Gaussian, Directional, Radial Spin, Radial Zoom, Motion, Bokeh or Variable blur. See [Blur](#blur). |
+| Time | Holds its input on twos or threes, or shifts it in time. See [Time](#time). |
 | Grain | Film grain, with an amount and a seed. |
 | Opacity | Fades its input. |
 | Blend Modes | Blends its input onto what's behind it: Multiply, Screen, Overlay and 17 more, at an opacity. |
 | Gradient | Makes a gradient image on its own, for backgrounds. |
-| Filters | Colour and image filters, named as in Harmony. See [Filters](#filters). |
+| Filters | Colour and image filters, named as in Harmony, and **Distort**. See [Filters](#filters). |
 | Camera | What the Camera view and exports show. Double-click it for the field of view. |
 
 **Windows → Node Library** lists every node type, and a searchable
@@ -186,7 +188,7 @@ result onto what's behind it.
 | Chromatic Aberration *(Symphony)* | Splits red and blue apart by **Amount** pixels along **Angle**, like a lens fringe or a glitch. |
 | Halftone *(Symphony)* | Turns shading into print dots on a turned grid, for a comic or screentone look. The dots are bigger where the image is darker, in one colour or the artwork's own. |
 | Find Edges *(Symphony)* | Keeps only the edges, as lines of one colour. |
-| Wave *(Symphony)* | Ripples the image in waves for water, heat haze or a dream wobble. **Speed** moves the waves on by itself every frame; **Phase** sets where they start (and can be keyed). |
+| Distort | Moves pixels around: eight kinds in one node. See [Distort](#distort). |
 
 Filters marked *(Symphony)* aren't in Harmony. They're in both profiles,
 and a scene that uses them still opens in Harmony's profile.
@@ -203,7 +205,74 @@ and Shadow, Median's Colour Depth, and the Quality setting of Unsharp
 Mask and Bloom. Channel Swap has no Depth choice, Chroma-Keying always
 cuts the colour out (no **Cut Colour** switch), Remove Transparency has
 no separate colour and alpha switches, and Dither always uses random
-noise.
+noise. Blur has no Focus (depth of field by distance), no Quality or
+Truck Factor settings, and Motion has no **Use Camera Motion** or
+**Preroll Motion**. Harmony's Turbulence also bends deformation rigs;
+Symphony's Distort works on the picture.
+
+### Distort
+
+One **Distort** node covers every way of moving pixels: pick its
+**Type**. It brings together Harmony's Turbulence, Turbulent Noise and
+Refract with distortions from other apps, so the Node Library stays
+short. Search finds it by any type's name.
+
+| Type | Does |
+| --- | --- |
+| Wave *(Symphony)* | Ripples the image sideways in waves, for water, heat haze or a dream wobble. **Direction** is where the waves travel. |
+| Ripple *(Symphony)* | Rings spreading from a **Centre**, like a drop in water. |
+| Twirl *(Symphony)* | Turns the middle of a circle further than its edge, like a whirlpool. |
+| Bulge *(Symphony)* | Swells the middle of a circle out (positive **Amount**) or pinches it in (negative), like a fisheye. |
+| Turbulence | Pushes pixels around with noise, up to **Amount** pixels across and down. **Pinning** keeps the frame's edges still. |
+| Turbulent Noise | Fills the input's shape with grey noise, for clouds, smoke, water or texture. Follow it with Gradient Map to colour it. |
+| Refract | Bends the image as if seen through glass or water shaped like the matte on the second port. **Height** sets how far the bend reaches and **Intensity** how strong it is. |
+| Kaleidoscope *(Symphony)* | Mirrors one wedge around a **Centre** into **Segments** pairs. |
+
+Turbulence and Turbulent Noise share Harmony's noise settings: **Noise
+Type** (Perlin, Simplex, Sinusoidal, Sub Scaling, Rocky, Small Bumps),
+**Fractal Type** (Turbulent Twist, Fractional Brownian, Threshold,
+Invert Threshold, Terrain), **Frequency**, **Offset**, **Seed**,
+**Evolution**, **Evolution Frequency**, **Complexity**, **Gain** and **Sub
+Scaling**. **Frequency** counts features per 100 pixels.
+
+**Moving by itself.** Wave and Ripple have a **Speed** (degrees of
+**Phase** per frame), and the noise has one too (**Evolution** per
+frame), so water, heat haze and smoke move without keys. Every setting
+can also be keyed. Centres are in pixels from the middle of the stage.
+
+## Blur
+
+The **Blur** node has one **Blur type** menu for all of Harmony's blur
+nodes that Symphony has:
+
+| Blur type | Does |
+| --- | --- |
+| Box, Gaussian | An even blur by **Radius**. Gaussian is softer. |
+| Directional | Smears along an **Angle** (Harmony's Blur-Directional). Saved scenes from before call this Motion. |
+| Radial Spin, Radial Zoom | Turns or zooms around the middle (Harmony's Blur-Radial and Blur-Radial-Zoom). |
+| Motion | Real motion blur (Harmony's Motion-Blur): the input drawn where it was over the last **Duration** frames, with **Samples per Frame** in-betweens. **Fall-off Rate** fades older samples (0: all alike, 1: a fast fade). Put it under moving artwork; still artwork stays sharp. |
+| Bokeh | A lens blur whose bright spots take the lens's shape (Harmony's Bokeh-Blur): **Disk**, **Blades** (a polygon of **Sides**) or **Star** (with **Indentation**), with **Roundness**, **Angle** and **Sharpness** (a brighter rim). **Threshold** brightens highlights above the **Luminance Threshold** by the **Brightness Multiplier** first, so they open into clear spots. **Repeat Edges** keeps the frame's edges from darkening. |
+| Variable | More blur where the matte on the second port is solid (**White Radius**) and less where it's clear (**Black Radius**), as Harmony's Blur-Variable. **Keep inside source image** stops the blur spreading out of the shape. |
+
+Like Harmony's blur nodes, a Blur takes a matte on its second port: only
+what the matte covers blurs (Variable uses it to set the radius instead).
+
+Motion blur samples between frames by blending each drawing's position,
+so it's smooth even on ones. It draws its input once per sample, so many
+samples on a heavy branch render slower.
+
+## Time
+
+The **Time** node re-times everything connected above it: drawings, pegs
+and effects.
+
+- **Hold**: frames each pose holds. 2 puts smooth peg motion on twos, 3 on
+  threes, like After Effects' Posterize Time. 1 changes nothing.
+- **Offset**: shifts it later (positive) or earlier (negative) by frames,
+  for a delayed copy or a loop that starts part way.
+
+Harmony does this in the Xsheet; Symphony has it as a node so a rig's
+smooth keys can be stepped without rekeying.
 
 ## Preview a node
 

@@ -1,6 +1,6 @@
 //! The pixel work for the channel and matte filters after Harmony 27.1
 //! (Channel Swap, Chroma-Keying, Matte-Resize, …) and for Symphony's own
-//! stylize filters (Outline, Halftone, Wave, …). Images are premultiplied
+//! stylize filters (Outline, Halftone, …). Images are premultiplied
 //! RGBA, as everywhere in the renderer. Sizes in pixels are stage pixels:
 //! `scale` turns them into this render's pixels.
 
@@ -539,36 +539,6 @@ pub fn find_edges(image: &mut Pixmap, strength: f32, colour: [u8; 4]) {
         }
     }
     image.data_mut().copy_from_slice(&out);
-}
-
-pub fn wave(
-    image: &mut Pixmap,
-    amplitude: f32,
-    wavelength: f32,
-    angle: f32,
-    phase: f32,
-    scale: f32,
-) {
-    let (w, h) = (image.width() as usize, image.height() as usize);
-    let (s, c) = angle.to_radians().sin_cos();
-    let length = (wavelength * scale).max(1.0);
-    let amp = amplitude * scale;
-    let phase = phase.to_radians();
-    let src = image.data().to_vec();
-    for (i, px) in image
-        .data_mut()
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .enumerate()
-    {
-        let (x, y) = ((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
-        // Along the travel direction the wave rises and falls; pixels move
-        // across it.
-        let along = x * c + y * s;
-        let off = amp * (along / length * std::f32::consts::TAU + phase).sin();
-        put(px, sample(&src, w, h, x - s * off, y + c * off));
-    }
 }
 
 pub fn dither(image: &mut Pixmap, magnitude: f32, correlate: bool) {

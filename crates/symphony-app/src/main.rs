@@ -3312,11 +3312,20 @@ impl SymphonyApp {
             let name = views::node::kind_label(&kind);
             let filter_words;
             use symphony_core::graph::{Effect, NodeKind};
-            let aliases = match kind {
+            let aliases = match &kind {
                 NodeKind::Skeleton(_) => "node create start rig skeleton puppet",
                 NodeKind::Bone(_) => "node create extend rig bone limb joint",
-                NodeKind::Effect(Effect::Blur { .. }) =>
-                    "node create insert effect box gaussian motion directional radial spin zoom blur",
+                NodeKind::Effect(Effect::Blur { .. }) => {
+                    "node create insert effect box gaussian motion directional radial spin zoom \
+                     blur trail smear bokeh lens depth of field variable focus"
+                }
+                NodeKind::Effect(Effect::Time { .. }) => {
+                    "node create insert effect time posterize twos threes hold step stutter \
+                     offset delay retime"
+                }
+                NodeKind::Peg(p) if p.shake.is_some() => {
+                    "node create shake quake camera shake impact jitter vibrate tremble wiggle"
+                }
                 NodeKind::Effect(Effect::Filter { filter, .. }) => {
                     filter_words = format!("node create insert effect filter {}", filter.words());
                     &filter_words
@@ -3867,7 +3876,7 @@ impl SymphonyApp {
             views::palette::Outcome::Closed => {}
             views::palette::Outcome::Chosen(cmd, key) => {
                 *self.search_uses.entry(key).or_insert(0) += 1;
-                self.run_command(ctx, cmd);
+                self.run_command(ctx, *cmd);
                 // Fade out after running it.
                 st.closing = true;
                 self.palette = Some(st);

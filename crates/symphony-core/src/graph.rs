@@ -40,6 +40,10 @@ pub struct PegParams {
     /// connected there.
     #[serde(default, skip_serializing_if = "Follow::is_default")]
     pub follow: Follow,
+    /// Random motion on top (Harmony's Shake and Quake), when on. Boxed:
+    /// most pegs don't shake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shake: Option<Box<crate::shake::Shake>>,
 }
 
 /// Which parts of a chart's motion a following peg takes. Position always.
@@ -136,6 +140,14 @@ impl PegParams {
         .flatten()
         .chain(self.tilt.iter().flat_map(|angles| angles.iter()))
         .any(|v| v.has_key(frame))
+            || self.shake.as_ref().is_some_and(|s| s.has_key(frame))
+    }
+
+    /// The peg's shake on `frame`, in its parent's space, given where the
+    /// rest of its motion puts it (`placed`): a 2D move and a depth change.
+    fn shake_at(&self, frame: u32, placed: Affine) -> Option<(Affine, f32)> {
+        let shake = self.shake.as_ref()?;
+        Some(shake.transform(frame, placed.apply(self.pivot.0, self.pivot.1)))
     }
 }
 
@@ -196,13 +208,31 @@ pub enum Effect {
         #[serde(default)]
         invert_matte: bool,
     },
+    /// Re-times its input: holds each pose for `step` frames (on twos,
+    /// threes, …: After Effects' Posterize Time) and shifts it by
+    /// `offset` frames.
+    Time {
+        step: u32,
+        offset: i32,
+    },
 }
 
 impl Effect {
-    /// Takes a matte on port 1 (Mask needs one; filters can use one).
+    /// Takes a matte on port 1 (Mask needs one; filters and blurs can use
+    /// one).
     pub fn has_matte_port(&self) -> bool {
-        matches!(self, Effect::Mask { .. } | Effect::Filter { .. })
+        matches!(
+            self,
+            Effect::Mask { .. } | Effect::Filter { .. } | Effect::Blur { .. }
+        )
     }
+}
+
+/// The frame a Time effect shows on `frame`.
+pub fn retime(frame: u32, step: u32, offset: i32) -> u32 {
+    let shifted = (i64::from(frame) + i64::from(offset)).max(0) as u32;
+    let step = step.max(1);
+    shifted / step * step
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -210,30 +240,139 @@ pub enum BlurMode {
     #[default]
     Box,
     Gaussian,
+    /// A blur along one direction (Harmony's Blur-Directional). Saved as
+    /// "Motion", its name before the real Motion blur came.
     Motion {
         angle: f32,
     },
     RadialSpin,
     RadialZoom,
+    /// Real motion blur (Harmony's Motion-Blur): the input drawn where it
+    /// was over the last `duration` frames, `samples` times a frame, the
+    /// older ones fainter by `falloff` (0: all alike, 1: a cubic fade).
+    Trail {
+        duration: f32,
+        samples: u8,
+        falloff: f32,
+    },
+    /// A lens blur whose bright spots take the lens's shape (Harmony's
+    /// Bokeh-Blur).
+    Bokeh(Bokeh),
+    /// More blur where the matte on the second port is solid, less where
+    /// it's clear (Harmony's Blur-Variable). The node's radius is the
+    /// white radius.
+    Variable {
+        black_radius: f32,
+        keep_inside: bool,
+    },
+}
+
+/// Bokeh-Blur's lens.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bokeh {
+    pub shape: BokehShape,
+    /// Blades and Star: 3 to 12.
+    pub sides: u8,
+    /// Star: 0 (no points) to 1 (points to the middle).
+    pub indentation: f32,
+    /// Blades and Star: 0 (sharp corners) to 1 (a disk).
+    pub roundness: f32,
+    pub angle: f32,
+    /// A brighter rim on each spot, 0 to 1.
+    pub sharpness: f32,
+    /// Brighten parts above `luminance` (0 to 1) by `multiplier` first,
+    /// so highlights bloom into clear lens shapes.
+    pub threshold: bool,
+    pub luminance: f32,
+    pub multiplier: f32,
+    /// Treat what's past the frame's edge as its edge pixels, so edges
+    /// don't darken.
+    pub repeat_edges: bool,
+}
+
+impl Default for Bokeh {
+    fn default() -> Self {
+        Bokeh {
+            shape: BokehShape::Disk,
+            sides: 6,
+            indentation: 0.5,
+            roundness: 0.0,
+            angle: 0.0,
+            sharpness: 0.0,
+            threshold: true,
+            luminance: 0.8,
+            multiplier: 3.0,
+            repeat_edges: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BokehShape {
+    Blades,
+    #[default]
+    Disk,
+    Star,
+}
+
+impl BokehShape {
+    pub const ALL: [Self; 3] = [Self::Blades, Self::Disk, Self::Star];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Blades => "Blades",
+            Self::Disk => "Disk",
+            Self::Star => "Star",
+        }
+    }
 }
 
 impl BlurMode {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Box,
         Self::Gaussian,
         Self::Motion { angle: 0.0 },
         Self::RadialSpin,
         Self::RadialZoom,
+        Self::Trail {
+            duration: 3.0,
+            samples: 4,
+            falloff: 0.5,
+        },
+        Self::Bokeh(Bokeh {
+            shape: BokehShape::Disk,
+            sides: 6,
+            indentation: 0.5,
+            roundness: 0.0,
+            angle: 0.0,
+            sharpness: 0.0,
+            threshold: true,
+            luminance: 0.8,
+            multiplier: 3.0,
+            repeat_edges: true,
+        }),
+        Self::Variable {
+            black_radius: 0.0,
+            keep_inside: false,
+        },
     ];
 
     pub fn title(self) -> &'static str {
         match self {
             Self::Box => "Box",
             Self::Gaussian => "Gaussian",
-            Self::Motion { .. } => "Motion",
+            Self::Motion { .. } => "Directional",
             Self::RadialSpin => "Radial Spin",
             Self::RadialZoom => "Radial Zoom",
+            Self::Trail { .. } => "Motion",
+            Self::Bokeh(_) => "Bokeh",
+            Self::Variable { .. } => "Variable",
         }
+    }
+
+    /// The same mode, whatever its settings.
+    pub fn same_mode(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
     }
 }
 
@@ -358,6 +497,7 @@ impl Default for Gradient {
     }
 }
 
+#[derive(Clone, Debug)]
 pub enum RenderCommand {
     Drawing(RenderItem),
     Gradient(Gradient),
@@ -371,6 +511,19 @@ pub enum RenderCommand {
     EndFilter {
         filter: crate::filter::Filter,
         matte: Option<bool>,
+    },
+    /// Closes a blur: the image after a `BeginEffect`, and with `matte`, a
+    /// matte after a second one (Variable's radius map, or a limit).
+    EndBlur {
+        radius: f32,
+        mode: BlurMode,
+        matte: bool,
+    },
+    /// Closes a motion trail: the last `samples` layers are the input at
+    /// earlier times, newest first; they blend, fading by `falloff`.
+    EndTrail {
+        samples: u16,
+        falloff: f32,
     },
 }
 
@@ -421,6 +574,43 @@ impl NodeKey {
                             angle: (a + delta * t).rem_euclid(360.0),
                         }
                     }
+                    (
+                        BlurMode::Trail {
+                            duration: a,
+                            samples,
+                            falloff: f,
+                        },
+                        BlurMode::Trail {
+                            duration: b,
+                            falloff: g,
+                            ..
+                        },
+                    ) => BlurMode::Trail {
+                        duration: lerp(a, b),
+                        samples,
+                        falloff: lerp(f, g),
+                    },
+                    (
+                        BlurMode::Variable {
+                            black_radius: a,
+                            keep_inside,
+                        },
+                        BlurMode::Variable {
+                            black_radius: b, ..
+                        },
+                    ) => BlurMode::Variable {
+                        black_radius: lerp(a, b),
+                        keep_inside,
+                    },
+                    (BlurMode::Bokeh(a), BlurMode::Bokeh(b)) => BlurMode::Bokeh(Bokeh {
+                        indentation: lerp(a.indentation, b.indentation),
+                        roundness: lerp(a.roundness, b.roundness),
+                        angle: lerp(a.angle, b.angle),
+                        sharpness: lerp(a.sharpness, b.sharpness),
+                        luminance: lerp(a.luminance, b.luminance),
+                        multiplier: lerp(a.multiplier, b.multiplier),
+                        ..a
+                    }),
                     _ if mode == next => mode,
                     _ => return self,
                 };
@@ -953,6 +1143,61 @@ impl Graph {
                     out.push(RenderCommand::EndFilter { filter, matte });
                 }
             }
+            NodeKind::Effect(Effect::Time { step, offset }) => {
+                if let Some(image) = self.input(id, 0) {
+                    let (step, offset) = match key.and_then(|key| key.effect) {
+                        Some(Effect::Time { step, offset }) => (step, offset),
+                        _ => (*step, *offset),
+                    };
+                    let shown = if enabled {
+                        retime(frame, step, offset)
+                    } else {
+                        frame
+                    };
+                    self.eval_image(image, xs, shown, depth + 1, matte_pass, out)?;
+                }
+            }
+            NodeKind::Effect(Effect::Blur { radius, mode }) => {
+                if let Some(image) = self.input(id, 0) {
+                    if !enabled {
+                        return self.eval_image(image, xs, frame, depth + 1, matte_pass, out);
+                    }
+                    let (radius, mode) = match key.and_then(|key| key.effect) {
+                        Some(Effect::Blur { radius, mode }) => (radius, mode),
+                        _ => (*radius, *mode),
+                    };
+                    out.push(RenderCommand::BeginEffect);
+                    match mode {
+                        BlurMode::Trail {
+                            duration,
+                            samples,
+                            falloff,
+                        } => self.eval_trail(
+                            image,
+                            xs,
+                            frame,
+                            depth,
+                            matte_pass,
+                            (duration, samples, falloff),
+                            out,
+                        )?,
+                        _ => self.eval_image(image, xs, frame, depth + 1, matte_pass, out)?,
+                    }
+                    let matte = match self.input(id, 1) {
+                        Some(matte) => {
+                            out.push(RenderCommand::BeginEffect);
+                            self.eval_image(matte, xs, frame, depth + 1, true, out)?;
+                            true
+                        }
+                        None => false,
+                    };
+                    out.push(RenderCommand::EndBlur {
+                        radius,
+                        mode,
+                        matte,
+                    });
+                }
+            }
             NodeKind::Effect(effect) => {
                 if let Some(src) = self.input(id, 0) {
                     if enabled {
@@ -997,6 +1242,63 @@ impl Graph {
             | NodeKind::Skeleton(_)
             | NodeKind::Bone(_) => {}
         }
+        Ok(())
+    }
+
+    /// The input at the times a motion trail samples, newest first, each
+    /// in its own layer, then the command that blends them. Times between
+    /// frames come from the frames on either side, with each drawing's
+    /// transform blended (`between_commands`), so a trail is smooth even
+    /// though the graph is evaluated on whole frames.
+    #[allow(clippy::too_many_arguments)]
+    fn eval_trail(
+        &self,
+        image: NodeId,
+        xs: &Xsheet,
+        frame: u32,
+        depth: usize,
+        matte_pass: bool,
+        (duration, samples, falloff): (f32, u8, f32),
+        out: &mut Vec<RenderCommand>,
+    ) -> Result<(), EvalError> {
+        // Duration 3 spans from 2 frames before up to this one.
+        let per_frame = f32::from(samples.clamp(1, 16));
+        let span = (duration.clamp(1.0, 64.0) - 1.0) * per_frame;
+        let count = (span.round() as u32 + 1).min(64);
+        let mut cache: std::collections::HashMap<u32, Vec<RenderCommand>> = Default::default();
+        let mut at = |f: u32| -> Result<Vec<RenderCommand>, EvalError> {
+            if let Some(c) = cache.get(&f) {
+                return Ok(c.clone());
+            }
+            let mut c = Vec::new();
+            self.eval_image(image, xs, f, depth + 1, matte_pass, &mut c)?;
+            cache.insert(f, c.clone());
+            Ok(c)
+        };
+        let mut used = 0;
+        for k in 0..count {
+            let t = frame as f32 - k as f32 / per_frame;
+            // No samples before the first frame.
+            if t < 0.0 {
+                break;
+            }
+            let whole = t.floor();
+            let part = t - whole;
+            let commands = if part <= 1e-4 {
+                at(whole as u32)?
+            } else {
+                let before = at(whole as u32)?;
+                let after = at(whole as u32 + 1)?;
+                between_commands(&before, &after, part)
+            };
+            out.push(RenderCommand::BeginEffect);
+            out.extend(commands);
+            used += 1;
+        }
+        out.push(RenderCommand::EndTrail {
+            samples: used,
+            falloff,
+        });
         Ok(())
     }
 
@@ -1571,9 +1873,12 @@ impl Graph {
     /// A peg's own transform on `frame`, with the chart it follows.
     pub fn peg_transform(&self, id: NodeId, peg: &PegParams, frame: u32) -> Affine {
         let own = peg.stage_transform(frame);
-        self.chart_motion_parts(id, frame)
+        let placed = self
+            .chart_motion_parts(id, frame)
             .map_or(own, |(m, ..)| m.compose(own))
-            .transform
+            .transform;
+        peg.shake_at(frame, placed)
+            .map_or(placed, |(shake, _)| shake.compose(placed))
     }
 
     fn eval_transform(&self, id: NodeId, frame: u32, depth: usize) -> Result<StagePose, EvalError> {
@@ -1591,6 +1896,16 @@ impl Graph {
                 let motion = self.chart_motion_parts(id, frame);
                 let local = p.stage_transform(frame);
                 let local = motion.as_ref().map_or(local, |(m, ..)| m.compose(local));
+                let shake = p.shake_at(frame, local.transform);
+                let local = shake.map_or(local, |(t, dz)| {
+                    StagePose::flat(t)
+                        .compose(StagePose::from_rows([
+                            [1.0, 0.0, 0.0, 0.0],
+                            [0.0, 1.0, 0.0, 0.0],
+                            [0.0, 0.0, 1.0, dz],
+                        ]))
+                        .compose(local)
+                });
                 let mut pose = parent.compose(local);
                 // A chart's tilt turns the peg in 3D like its own tilt does.
                 let tilted = p.tilt_enabled || motion.as_ref().is_some_and(|(.., t)| *t);
@@ -1599,6 +1914,7 @@ impl Graph {
                     let front = parent
                         .front
                         .unwrap_or(parent.transform)
+                        .compose(shake.map_or(Affine::IDENTITY, |(t, _)| t))
                         .compose(motion.as_ref().map_or(flat, |(_, m, _)| m.compose(flat)));
                     pose.front = Some(front);
                     if tilted && p.face_camera {
@@ -1617,6 +1933,46 @@ impl Graph {
             _ => parent,
         })
     }
+}
+
+/// The commands part way (`t`) from `a` to `b`: the same drawings with
+/// their transforms blended, when both frames draw the same things in the
+/// same order; otherwise the nearer frame's.
+fn between_commands(a: &[RenderCommand], b: &[RenderCommand], t: f32) -> Vec<RenderCommand> {
+    let lerp = |x: Affine, y: Affine| Affine {
+        a: x.a + (y.a - x.a) * t,
+        b: x.b + (y.b - x.b) * t,
+        c: x.c + (y.c - x.c) * t,
+        d: x.d + (y.d - x.d) * t,
+        tx: x.tx + (y.tx - x.tx) * t,
+        ty: x.ty + (y.ty - x.ty) * t,
+    };
+    let matches = a.len() == b.len()
+        && a.iter().zip(b).all(|pair| match pair {
+            (RenderCommand::Drawing(x), RenderCommand::Drawing(y)) => {
+                x.node == y.node && x.drawing == y.drawing
+            }
+            (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
+        });
+    if !matches {
+        return if t < 0.5 { a.to_vec() } else { b.to_vec() };
+    }
+    a.iter()
+        .zip(b)
+        .map(|pair| match pair {
+            (RenderCommand::Drawing(x), RenderCommand::Drawing(y)) => {
+                let mut item = x.clone();
+                item.transform = lerp(x.transform, y.transform);
+                item.image_transform = x
+                    .image_transform
+                    .zip(y.image_transform)
+                    .map(|(p, q)| lerp(p, q));
+                item.depth = x.depth + (y.depth - x.depth) * t;
+                RenderCommand::Drawing(item)
+            }
+            (x, _) => x.clone(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1828,6 +2184,82 @@ mod tests {
         g.connect(body_n, comp, 1);
         g.connect(comp, display, 0);
         (g, xs, display, body_peg)
+    }
+
+    /// The body drawn through `effect`, between its drawing and the
+    /// composite.
+    fn through(effect: Effect) -> (Graph, Xsheet, NodeId) {
+        let (mut g, xs, display, _) = scene();
+        let body = g
+            .nodes()
+            .find(|(_, n)| n.name == "Body")
+            .map(|(id, _)| id)
+            .unwrap();
+        let comp = g
+            .nodes()
+            .find(|(_, n)| n.name == "Composite")
+            .map(|(id, _)| id)
+            .unwrap();
+        let fx = g.add("Effect", NodeKind::Effect(effect));
+        g.connect(body, fx, 0);
+        g.connect(fx, comp, 1);
+        (g, xs, display)
+    }
+
+    fn body_moves(commands: &[RenderCommand]) -> Vec<f32> {
+        commands
+            .iter()
+            .filter_map(|c| match c {
+                RenderCommand::Drawing(item) if item.column == Id(2) => Some(item.transform.tx),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn time_holds_poses_on_twos_and_shifts_them() {
+        assert_eq!(retime(3, 2, 0), 2);
+        assert_eq!(retime(5, 1, -2), 3);
+        assert_eq!(retime(1, 1, -5), 0);
+        let (g, xs, display) = through(Effect::Time { step: 2, offset: 0 });
+        // Frame 3 has no body drawing, but on twos it shows frame 2's.
+        assert_eq!(
+            body_moves(&g.render_commands(display, &xs, 3).unwrap()),
+            [10.0]
+        );
+    }
+
+    #[test]
+    fn a_motion_trail_samples_earlier_poses_between_frames() {
+        let (g, xs, display) = through(Effect::Blur {
+            radius: 0.0,
+            mode: BlurMode::Trail {
+                duration: 2.0,
+                samples: 2,
+                falloff: 0.0,
+            },
+        });
+        let commands = g.render_commands(display, &xs, 2).unwrap();
+        // Frame 2, then half way back to frame 1, then frame 1.
+        assert_eq!(body_moves(&commands), [10.0, 5.0, 0.0]);
+        assert!(commands
+            .iter()
+            .any(|c| matches!(c, RenderCommand::EndTrail { samples: 3, .. })));
+    }
+
+    #[test]
+    fn shake_moves_the_render_but_not_the_pegs_own_transform() {
+        let (mut g, xs, display, peg) = scene();
+        let plain = body_moves(&g.render_commands(display, &xs, 2).unwrap());
+        if let Some(NodeKind::Peg(p)) = g.node_mut(peg).map(|n| &mut n.kind) {
+            p.shake = Some(Box::default());
+        }
+        let shaken = body_moves(&g.render_commands(display, &xs, 2).unwrap());
+        assert_ne!(plain, shaken);
+        let Some(NodeKind::Peg(p)) = g.node(peg).map(|n| &n.kind) else {
+            panic!()
+        };
+        assert_eq!(p.transform_at(2).tx, 10.0);
     }
 
     #[test]
