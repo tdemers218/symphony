@@ -189,6 +189,20 @@ pub enum Effect {
         mode: BlendMode,
         amount: f32,
     },
+    /// A colour or image filter (filter.rs). Port 1 takes an optional
+    /// matte: only what it covers changes (what it doesn't, inverted).
+    Filter {
+        filter: crate::filter::Filter,
+        #[serde(default)]
+        invert_matte: bool,
+    },
+}
+
+impl Effect {
+    /// Takes a matte on port 1 (Mask needs one; filters can use one).
+    pub fn has_matte_port(&self) -> bool {
+        matches!(self, Effect::Mask { .. } | Effect::Filter { .. })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -349,7 +363,15 @@ pub enum RenderCommand {
     Gradient(Gradient),
     BeginEffect,
     EndEffect(Effect),
-    EndMask { inverted: bool },
+    EndMask {
+        inverted: bool,
+    },
+    /// Closes a filter: the image was pushed after a `BeginEffect`, and,
+    /// when `matte` is set, a matte after a second one (inverted if true).
+    EndFilter {
+        filter: crate::filter::Filter,
+        matte: Option<bool>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -416,6 +438,16 @@ impl NodeKey {
             (Some(Effect::Opacity { amount: a }), Some(Effect::Opacity { amount: b })) => {
                 Some(Effect::Opacity { amount: lerp(a, b) })
             }
+            (
+                Some(Effect::Filter {
+                    filter,
+                    invert_matte,
+                }),
+                Some(Effect::Filter { filter: next, .. }),
+            ) => Some(Effect::Filter {
+                filter: filter.between(next, t),
+                invert_matte,
+            }),
             // The mode holds until the next key; its opacity eases.
             (Some(Effect::Blend { mode, amount: a }), Some(Effect::Blend { amount: b, .. })) => {
                 Some(Effect::Blend {
@@ -683,7 +715,7 @@ impl Graph {
         let Some(target) = self.node(to) else {
             return false;
         };
-        let mask = matches!(target.kind, NodeKind::Effect(Effect::Mask { .. }));
+        let mask = matches!(&target.kind, NodeKind::Effect(e) if e.has_matte_port());
         if self.is_drawing_matte(from) && !(mask && port == 1) {
             return false;
         }
@@ -890,6 +922,34 @@ impl Graph {
                     } else {
                         self.eval_image(image, xs, frame, depth + 1, matte_pass, out)?;
                     }
+                }
+            }
+            NodeKind::Effect(Effect::Filter {
+                filter,
+                invert_matte,
+            }) => {
+                if let Some(image) = self.input(id, 0) {
+                    if !enabled {
+                        return self.eval_image(image, xs, frame, depth + 1, matte_pass, out);
+                    }
+                    let (filter, invert) = match key.and_then(|key| key.effect) {
+                        Some(Effect::Filter {
+                            filter,
+                            invert_matte,
+                        }) => (filter, invert_matte),
+                        _ => (*filter, *invert_matte),
+                    };
+                    out.push(RenderCommand::BeginEffect);
+                    self.eval_image(image, xs, frame, depth + 1, matte_pass, out)?;
+                    let matte = match self.input(id, 1) {
+                        Some(matte) => {
+                            out.push(RenderCommand::BeginEffect);
+                            self.eval_image(matte, xs, frame, depth + 1, true, out)?;
+                            Some(invert)
+                        }
+                        None => None,
+                    };
+                    out.push(RenderCommand::EndFilter { filter, matte });
                 }
             }
             NodeKind::Effect(effect) => {

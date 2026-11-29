@@ -659,12 +659,26 @@ fn add_node_menu(ui: &mut egui::Ui, s: &mut Session, target: NodeId) {
             ui.close();
         }
         ui.separator();
-        for kind in super::node::addable_nodes() {
+        let filter = |k: &NodeKind| {
+            matches!(
+                k,
+                NodeKind::Effect(symphony_core::graph::Effect::Filter { .. })
+            )
+        };
+        for kind in super::node::addable_nodes().filter(|k| !filter(k)) {
             if ui.button(super::node::kind_label(&kind)).clicked() {
                 super::node::insert_near(s, target, kind);
                 ui.close();
             }
         }
+        ui.menu_button("Filters", |ui| {
+            for kind in super::node::addable_nodes().filter(filter) {
+                if ui.button(super::node::kind_label(&kind)).clicked() {
+                    super::node::insert_near(s, target, kind);
+                    ui.close();
+                }
+            }
+        });
     });
 }
 

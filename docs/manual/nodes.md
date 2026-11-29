@@ -24,6 +24,7 @@ node by name, such as **Add Peg** or **Add Blur**.
 | Opacity | Fades its input. |
 | Blend Modes | Blends its input onto what's behind it: Multiply, Screen, Overlay and 17 more, at an opacity. |
 | Gradient | Makes a gradient image on its own, for backgrounds. |
+| Filters | Colour and image filters, named as in Harmony. See [Filters](#filters). |
 | Camera | What the Camera view and exports show. Double-click it for the field of view. |
 
 **Windows → Node Library** lists every node type, and a searchable
@@ -87,6 +88,48 @@ To draw a matte, right-click a Drawing node and choose **Convert to Mask
 Drawing**. It stays editable in the Drawing view and keeps its exposures
 and cables, but only renders where it feeds a matte. **Convert to
 Drawing** turns it back.
+
+## Filters
+
+Filter nodes change the colours or pixels of what's connected to them.
+Their settings use the names from Harmony 27's Layer Properties, so
+Harmony tutorials apply. Find them under **Filters** in the Node Library,
+under **Add node → Filters** in the Timeline, or by searching (`Tab`) for
+the name or for what you want, such as *sepia*, *sharpen* or *mosaic*.
+
+| Filter | Does |
+| --- | --- |
+| Brightness Contrast | Brightens, darkens or adds contrast. |
+| Hue-Saturation | Shifts hue, saturation and lightness. **Colourize** turns the image grey and tints it with one colour (sepia, for example). |
+| Colour-Scale | Multiplies the red, green, blue and alpha values. Good for day-to-night changes. |
+| Colour-Levels | Input black and white, gamma, and output black and white. |
+| Contrast | Separate contrast for pixels darker and brighter than a midpoint. |
+| Gamma | Gamma for red, green and blue together, then each channel and alpha alone. |
+| Greyscale | Turns the image grey, fully or partly. **Matte Output** keeps the colours and makes dark parts see-through instead. |
+| Negate | Inverts colours, transparency, or both. |
+| Glow | Turns the image into a soft light around its shape, in a colour or its own colours. |
+| Shadow | Turns the image into a soft, see-through silhouette. |
+| Median | Smooths noise and keeps edges. |
+| Pixelate | Square tiles. **Factor** is the tile size as a share of the picture's width. |
+| Unsharp Mask | Sharpens: amount, radius, and a threshold below which nothing changes. |
+| Luminance Threshold | Keeps only the parts brighter than a threshold, optionally as a grey matte. |
+| Bloom | Makes bright parts bloom into a soft light, blended onto the image. |
+
+**Glow and Shadow replace the image** with the glow or the shadow, as in
+Harmony. Connect the drawing to the composite a second time, in front,
+to see it over its glow or shadow. **Multiplicative** multiplies the
+result onto what's behind it.
+
+**Limit a filter with a matte.** Every filter has a second port, like
+Harmony's. Connect a matte there, such as a mask drawing, and only the
+part it covers changes; **Invert Matte** changes the rest instead.
+Without a matte the whole image changes. Harmony's Pixelate needs a
+matte; Symphony's doesn't.
+
+Not yet: Hue-Saturation's per-colour tabs, Colour-Scale's Hue,
+Saturation and Value offsets, directional blur and Truck Factor for Glow
+and Shadow, Median's Colour Depth, and the Quality setting of Unsharp
+Mask and Bloom.
 
 ## Preview a node
 

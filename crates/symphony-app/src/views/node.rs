@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use symphony_core::{
+    filter::Filter,
     graph::{BlendMode, BlurMode, Effect, Link, Node, NodeId, NodeKey, NodeKind},
     history::Edit,
 };
@@ -318,11 +319,20 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
         NodeKind::Effect(Effect::Grain { .. }) => "Grain",
         NodeKind::Effect(Effect::Opacity { .. }) => "Opacity",
         NodeKind::Effect(Effect::Blend { .. }) => "Blend Modes",
+        NodeKind::Effect(Effect::Filter { filter, .. }) => filter.title(),
         NodeKind::Gradient(_) => "Gradient",
     }
 }
 
-fn effect_nodes() -> [NodeKind; 6] {
+/// A new filter node at its starting settings.
+pub fn filter_node(filter: Filter) -> NodeKind {
+    NodeKind::Effect(Effect::Filter {
+        filter,
+        invert_matte: false,
+    })
+}
+
+fn effect_nodes() -> impl Iterator<Item = NodeKind> {
     [
         NodeKind::Effect(Effect::Mask { inverted: false }),
         NodeKind::Effect(Effect::Blur {
@@ -340,6 +350,8 @@ fn effect_nodes() -> [NodeKind; 6] {
             amount: 1.0,
         }),
     ]
+    .into_iter()
+    .chain(Filter::ALL.map(filter_node))
 }
 
 pub fn addable_nodes() -> impl Iterator<Item = NodeKind> {
@@ -917,6 +929,222 @@ fn property_heading(ui: &mut egui::Ui, label: &str) {
 }
 
 /// Share the value column at normal widths and stack the field in narrow docks.
+/// A filter's settings (Harmony's Layer Properties names), then its matte.
+fn filter_form(ui: &mut egui::Ui, filter: &mut Filter, invert_matte: &mut bool) {
+    fn slider(
+        ui: &mut egui::Ui,
+        value: &mut f32,
+        range: std::ops::RangeInclusive<f32>,
+        step: f64,
+        text: &str,
+        suffix: &str,
+    ) {
+        widgets::precise_slider(
+            ui,
+            egui::Slider::new(value, range)
+                .step_by(step)
+                .text(text)
+                .suffix(suffix),
+        );
+    }
+    let radius = |ui: &mut egui::Ui, r: &mut f32| slider(ui, r, 0.0..=128.0, 0.1, "Radius", " px");
+    match filter {
+        Filter::ColourScale {
+            red,
+            green,
+            blue,
+            alpha,
+        } => {
+            slider(ui, red, 0.0..=4.0, 0.01, "Red", "×");
+            slider(ui, green, 0.0..=4.0, 0.01, "Green", "×");
+            slider(ui, blue, 0.0..=4.0, 0.01, "Blue", "×");
+            slider(ui, alpha, 0.0..=4.0, 0.01, "Alpha", "×");
+        }
+        Filter::HueSaturation {
+            hue,
+            saturation,
+            lightness,
+            colourize,
+        } => {
+            ui.checkbox(colourize, "Colourize").on_hover_text(
+                "Turn the image grey, then tint it with one colour made from the values below.",
+            );
+            if *colourize {
+                slider(ui, hue, 0.0..=360.0, 1.0, "Hue", "°");
+                slider(ui, saturation, 0.0..=100.0, 1.0, "Saturation", "");
+            } else {
+                slider(ui, hue, -360.0..=360.0, 1.0, "Hue", "°");
+                slider(ui, saturation, -100.0..=100.0, 1.0, "Saturation", "");
+            }
+            slider(ui, lightness, -100.0..=100.0, 1.0, "Lightness", "");
+        }
+        Filter::BrightnessContrast {
+            brightness,
+            contrast,
+        } => {
+            slider(ui, brightness, -100.0..=100.0, 1.0, "Brightness", "");
+            slider(ui, contrast, -100.0..=100.0, 1.0, "Contrast", "");
+        }
+        Filter::Contrast {
+            mid_point,
+            dark,
+            bright,
+        } => {
+            slider(ui, mid_point, 0.0..=1.0, 0.01, "Mid Point", "");
+            slider(ui, dark, 0.0..=4.0, 0.01, "Dark Pixel Adjustment", "");
+            slider(ui, bright, 0.0..=4.0, 0.01, "Bright Pixel Adjustment", "");
+            hint(
+                ui,
+                "1 changes nothing. Less than 1 brightens, more than 1 darkens.",
+            );
+        }
+        Filter::Gamma {
+            rgb,
+            red,
+            green,
+            blue,
+            alpha,
+        } => {
+            slider(ui, rgb, 0.05..=4.0, 0.01, "RGB Gamma", "");
+            slider(ui, red, 0.05..=4.0, 0.01, "Red Gamma", "");
+            slider(ui, green, 0.05..=4.0, 0.01, "Green Gamma", "");
+            slider(ui, blue, 0.05..=4.0, 0.01, "Blue Gamma", "");
+            slider(ui, alpha, 0.05..=4.0, 0.01, "Alpha Gamma", "");
+        }
+        Filter::Greyscale {
+            percent,
+            matte_output,
+        } => {
+            slider(ui, percent, 0.0..=100.0, 1.0, "Percent", "%");
+            ui.checkbox(matte_output, "Matte Output").on_hover_text(
+                "Keep the colours; the darker a pixel, the more see-through it gets.",
+            );
+        }
+        Filter::Negate {
+            colour,
+            alpha,
+            clamp_to_alpha,
+        } => {
+            ui.checkbox(colour, "Negate Colour");
+            ui.checkbox(alpha, "Negate Alpha");
+            ui.checkbox(clamp_to_alpha, "Negate Colour Clamp to Alpha")
+                .on_hover_text("Invert colour only inside the artwork's shape.");
+        }
+        Filter::Levels {
+            input_black,
+            input_white,
+            gamma,
+            output_black,
+            output_white,
+        } => {
+            slider(ui, input_black, 0.0..=1.0, 0.005, "Input Black", "");
+            slider(ui, input_white, 0.0..=1.0, 0.005, "Input White", "");
+            slider(ui, gamma, 0.05..=4.0, 0.01, "Gamma", "");
+            slider(ui, output_black, 0.0..=1.0, 0.005, "Output Black", "");
+            slider(ui, output_white, 0.0..=1.0, 0.005, "Output White", "");
+        }
+        Filter::Glow {
+            radius: r,
+            colour,
+            source_colour,
+            multiplicative,
+            intensity,
+        }
+        | Filter::Shadow {
+            radius: r,
+            colour,
+            source_colour,
+            multiplicative,
+            intensity,
+        } => {
+            radius(ui, r);
+            ui.checkbox(source_colour, "Use Source Colour")
+                .on_hover_text("Use the artwork's own colours instead of the colour below.");
+            if !*source_colour {
+                property_row(ui, "Colour", |ui| super::colour_picker::swatch(ui, colour));
+            }
+            ui.checkbox(multiplicative, "Multiplicative")
+                .on_hover_text("Multiply onto what's behind, which intensifies the effect.");
+            slider(ui, intensity, 0.0..=1.0, 0.01, "Intensity", "");
+            hint(
+                ui,
+                "Connect the drawing to the composite a second time to see it over this.",
+            );
+        }
+        Filter::Median { radius } => {
+            slider(ui, radius, 0.0..=16.0, 0.5, "Radius", " px");
+        }
+        Filter::Pixelate { factor } => {
+            widgets::precise_slider(
+                ui,
+                egui::Slider::new(factor, 0.001..=1.0)
+                    .logarithmic(true)
+                    .text("Factor"),
+            );
+            hint(ui, "The tile size, as a share of the picture's width.");
+        }
+        Filter::UnsharpMask {
+            amount,
+            radius,
+            threshold,
+        } => {
+            slider(ui, amount, 0.0..=500.0, 1.0, "Amount", "%");
+            slider(ui, radius, 0.0..=100.0, 0.1, "Radius", " px");
+            slider(ui, threshold, 0.0..=255.0, 1.0, "Threshold", "");
+        }
+        Filter::LuminanceThreshold {
+            threshold,
+            soften,
+            gamma,
+            greyscale_matte,
+        } => {
+            slider(ui, threshold, 0.0..=1.0, 0.01, "Threshold", "");
+            ui.checkbox(soften, "Soften Colours");
+            slider(ui, gamma, 0.05..=4.0, 0.01, "Gamma Correction", "");
+            ui.checkbox(greyscale_matte, "Output Greyscale Matte");
+        }
+        Filter::Bloom {
+            threshold,
+            soften,
+            gamma,
+            radius: r,
+            composite,
+            mode,
+        } => {
+            slider(ui, threshold, 0.0..=1.0, 0.01, "Threshold", "");
+            ui.checkbox(soften, "Soften Colours");
+            slider(ui, gamma, 0.05..=4.0, 0.01, "Gamma Correction", "");
+            radius(ui, r);
+            ui.checkbox(composite, "Composite with Source Image");
+            if *composite {
+                egui::ComboBox::from_label("Blend Mode")
+                    .selected_text(mode.title())
+                    .show_ui(ui, |ui| {
+                        for m in BlendMode::ALL {
+                            ui.selectable_value(mode, m, m.title());
+                        }
+                    });
+            }
+        }
+    }
+    ui.add_space(4.0);
+    ui.checkbox(invert_matte, "Invert Matte").on_hover_text(
+        "With a matte on the second port: change what the matte doesn't cover instead.",
+    );
+    hint(
+        ui,
+        "Connect a matte to the second port to change only part of the image.",
+    );
+}
+
+fn hint(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .font(theme::dense())
+            .color(theme::TEXT_SECONDARY),
+    );
+}
+
 fn property_row<R>(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let text = egui::RichText::new(label).color(theme::TEXT_SECONDARY);
     if ui.available_width() >= 240.0 {
@@ -2247,6 +2475,10 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                 ui.add_sized([84.0, 24.0], egui::DragValue::new(seed))
             });
         }
+        NodeKind::Effect(Effect::Filter {
+            filter,
+            invert_matte,
+        }) => filter_form(ui, filter, invert_matte),
         NodeKind::Effect(Effect::Mask { inverted }) => {
             ui.checkbox(inverted, "Invert matte")
                 .on_hover_text("Cut away pixels covered by the matte.");
@@ -3127,6 +3359,16 @@ pub fn kind_colour(kind: &NodeKind) -> egui::Color32 {
         ("Gradient", (172, 204, 118)),
         ("Smart Chart", (240, 122, 160)),
     ];
+    // Filters are one family: a mauve, a shade lighter or darker each.
+    if let NodeKind::Effect(Effect::Filter { filter, .. }) = kind {
+        let i = Filter::ALL
+            .iter()
+            .position(|f| f.title() == filter.title())
+            .unwrap_or(0);
+        let shift = 0.76 + 0.032 * i as f32;
+        let f = |v: f32| (v * shift).round().clamp(0.0, 255.0) as u8;
+        return egui::Color32::from_rgb(f(204.0), f(158.0), f(206.0));
+    }
     let label = kind_label(kind);
     if let Some((_, (r, g, b))) = TABLE.iter().find(|(name, _)| *name == label) {
         return egui::Color32::from_rgb(*r, *g, *b);
@@ -3359,7 +3601,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
             used
         } else if matches!(node.kind, NodeKind::Gradient(_) | NodeKind::Chart(_)) {
             vec![]
-        } else if matches!(node.kind, NodeKind::Effect(Effect::Mask { .. }))
+        } else if matches!(&node.kind, NodeKind::Effect(e) if e.has_matte_port())
             || (matches!(node.kind, NodeKind::Peg(_)) && has_chart)
         {
             vec![0, 1]
@@ -4237,7 +4479,8 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         let peg = node.is_some_and(|n| matches!(n.kind, NodeKind::Peg(_)));
         let motion = peg && input.1 == symphony_core::graph::MOTION_PORT;
         if zoom >= 0.75
-            && node.is_some_and(|node| matches!(node.kind, NodeKind::Effect(Effect::Mask { .. })))
+            && node
+                .is_some_and(|node| matches!(&node.kind, NodeKind::Effect(e) if e.has_matte_port()))
         {
             painter.text(
                 point - Vec2::Y * 8.0,
@@ -4550,6 +4793,7 @@ fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
             "Effects",
             "Adds an adjustable grain texture to the input image.",
         ),
+        NodeKind::Effect(Effect::Filter { filter, .. }) => ("Filters", filter.description()),
         NodeKind::Display => (
             "Output",
             "Shows the final composite in Camera. Every scene starts with one.",
@@ -4583,6 +4827,7 @@ pub fn library(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                     "Motion",
                     "Compositing",
                     "Effects",
+                    "Filters",
                     "Output",
                 ] {
                     let items: Vec<_> = std::iter::once(drawing.clone())

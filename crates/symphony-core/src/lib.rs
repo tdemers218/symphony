@@ -12,6 +12,7 @@ pub mod chart;
 pub mod colour;
 pub mod doc;
 pub mod dynamics;
+pub mod filter;
 pub mod graph;
 pub mod history;
 pub mod id;

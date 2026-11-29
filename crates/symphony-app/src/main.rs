@@ -3240,12 +3240,17 @@ impl SymphonyApp {
         }
         for kind in views::node::addable_nodes() {
             let name = views::node::kind_label(&kind);
+            let filter_words;
             use symphony_core::graph::{Effect, NodeKind};
             let aliases = match kind {
                 NodeKind::Skeleton(_) => "node create start rig skeleton puppet",
                 NodeKind::Bone(_) => "node create extend rig bone limb joint",
                 NodeKind::Effect(Effect::Blur { .. }) =>
                     "node create insert effect box gaussian motion directional radial spin zoom blur",
+                NodeKind::Effect(Effect::Filter { filter, .. }) => {
+                    filter_words = format!("node create insert effect filter {}", filter.words());
+                    &filter_words
+                }
                 _ => "node create insert effect",
             };
             let mut entry = Entry::new(
@@ -4983,6 +4988,25 @@ impl SymphonyApp {
                 }
             }
             self.node_view.setup.open = Some(skeleton);
+        }
+        // SYMPHONY_SHOT_FILTER=<name>: that filter under the selected
+        // layer, with its properties open.
+        if let (Some(_), Ok(name)) = (&self.shot, std::env::var("SYMPHONY_SHOT_FILTER")) {
+            use symphony_core::graph::{Effect, NodeKind};
+            let placed = self
+                .s
+                .doc
+                .graph
+                .nodes()
+                .any(|(_, n)| matches!(n.kind, NodeKind::Effect(Effect::Filter { .. })));
+            let filter = symphony_core::filter::Filter::ALL
+                .into_iter()
+                .find(|f| f.title() == name);
+            let layer = self.s.doc.layers.get(self.s.selected).map(|l| l.node);
+            if let (false, Some(filter), Some(layer)) = (placed, filter, layer) {
+                views::node::insert_near(&mut self.s, layer, views::node::filter_node(filter));
+                views::node::show_selected_properties(&self.s, &mut self.node_view);
+            }
         }
         // SYMPHONY_SHOT_IMPORT=<file>: import any file as if dropped.
         if let (Some(_), Some(p)) = (&self.shot, std::env::var_os("SYMPHONY_SHOT_IMPORT")) {

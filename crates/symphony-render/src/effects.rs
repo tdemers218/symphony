@@ -35,12 +35,13 @@ pub fn apply(image: &mut Pixmap, effect: Effect, scale: f32) {
                 *value = (*value as f32 * amount).round() as u8;
             }
         }
+        Effect::Filter { filter, .. } => crate::filters::apply(image, filter, scale),
         // Blending happens when the layer lands (`blend`).
         Effect::Blend { .. } | Effect::Mask { .. } => {}
     }
 }
 
-fn blur(image: &mut Pixmap, radius: f32, mode: BlurMode, scale: f32) {
+pub(crate) fn blur(image: &mut Pixmap, radius: f32, mode: BlurMode, scale: f32) {
     if !radius.is_finite() || radius <= 0.0 {
         return;
     }

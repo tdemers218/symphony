@@ -5,6 +5,7 @@
 
 pub mod checkpoint;
 mod effects;
+mod filters;
 pub mod movie;
 
 use std::path::{Path, PathBuf};
@@ -236,6 +237,32 @@ fn render_display(
                     Transform::identity(),
                     None,
                 );
+            }
+            RenderCommand::EndFilter { filter, matte } => {
+                let matte = match matte {
+                    Some(inverted) => Some((layers.pop()?, inverted)),
+                    None => None,
+                };
+                let mut image = layers.pop()?;
+                match matte {
+                    Some((matte, inverted)) => {
+                        let mut filtered = image.clone();
+                        filters::apply(&mut filtered, filter, k);
+                        filters::mix(&mut image, &filtered, &matte, inverted);
+                    }
+                    None => filters::apply(&mut image, filter, k),
+                }
+                match filters::landing(filter) {
+                    Some(mode) => effects::blend(layers.last_mut()?, &image, mode, 1.0),
+                    None => layers.last_mut()?.draw_pixmap(
+                        0,
+                        0,
+                        image.as_ref(),
+                        &PixmapPaint::default(),
+                        Transform::identity(),
+                        None,
+                    ),
+                }
             }
             RenderCommand::EndEffect(Effect::Blend { mode, amount }) => {
                 let image = layers.pop()?;
@@ -1266,6 +1293,54 @@ mod tests {
         let textured = render_frame(&scene, 1, 200, 100).unwrap();
         assert_ne!(textured, blurred);
         assert_eq!(textured, render_frame(&scene, 1, 200, 100).unwrap());
+    }
+
+    #[test]
+    fn a_filter_changes_only_what_its_matte_covers() {
+        use symphony_core::graph::{Gradient, NodeKind};
+        let mut scene = scene_with_line();
+        let line = scene.layers[0].node;
+        let gradient = scene.graph.add(
+            "Gradient",
+            NodeKind::Gradient(Gradient {
+                start: [240, 20, 10, 255],
+                end: [240, 20, 10, 255],
+                angle: 0.0,
+            }),
+        );
+        let grey = scene.graph.add(
+            "Greyscale",
+            NodeKind::Effect(Effect::Filter {
+                filter: symphony_core::filter::Filter::Greyscale {
+                    percent: 100.0,
+                    matte_output: false,
+                },
+                invert_matte: false,
+            }),
+        );
+        scene.graph.disconnect_inputs(scene.composite);
+        scene.graph.connect(gradient, grey, 0);
+        scene.graph.connect(line, grey, 1);
+        scene.graph.connect(grey, scene.composite, 0);
+        let grey_px = |img: &RgbaImage, x, y| {
+            let [r, g, b, _] = img[(x, y)].0;
+            r == g && g == b
+        };
+        let img = render_frame(&scene, 1, 200, 100).unwrap();
+        assert!(grey_px(&img, 100, 50), "under the line");
+        assert!(!grey_px(&img, 100, 10), "away from it");
+        // The matte drawing itself doesn't show.
+        assert_eq!(img[(100, 50)].0[3], 255);
+
+        let Some(node) = scene.graph.node_mut(grey) else {
+            unreachable!()
+        };
+        if let NodeKind::Effect(Effect::Filter { invert_matte, .. }) = &mut node.kind {
+            *invert_matte = true;
+        }
+        let inverted = render_frame(&scene, 1, 200, 100).unwrap();
+        assert!(!grey_px(&inverted, 100, 50));
+        assert!(grey_px(&inverted, 100, 10));
     }
 
     #[test]
