@@ -444,7 +444,10 @@ and animation state.
   - **Expand** (180 ms, ease-out): something changing size, like a list
     gaining results or a panel growing.
   - **Select** (150 ms, ease-in-out): a selection or state changing, like
-    tabs and toggles. Colours blend.
+    tabs and toggles. Colours blend. The highlight itself slides only on
+    window tabs and on switches of two or three choices (Vector / Textured
+    Vector / Pixel). With four or more, or in tool strips and lists, it
+    moves at once.
   - **Settle** (220 ms, ease-out with a slight overshoot): something landing
     in place, like a docked view, a snapped divider or a dropped item.
 - **D9.2 Motion never delays input.** An animation in progress never

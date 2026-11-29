@@ -311,9 +311,10 @@ pub fn segmented<T: PartialEq + Copy>(
             }
         }
         if let Some(rect) = chosen {
-            // Only a two-way switch slides between its choices (DESIGN:
-            // sliding highlights are for window tabs and two-way switches).
-            let r = if options.len() == 2 {
+            // Two or three choices slide between each other; past three the
+            // highlight travels too far to read as one motion, so it jumps
+            // (DESIGN D9.4, Select).
+            let r = if options.len() <= 3 {
                 crate::motion::slide(ui.ctx(), id, rect.translate(-origin)).translate(origin)
             } else {
                 rect
