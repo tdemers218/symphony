@@ -143,7 +143,16 @@ fn slider(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInc
     hint(ui, label);
     ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(80.0);
     let step = f64::from((range.end() - range.start()) / 200.0);
-    widgets::precise_slider(ui, egui::Slider::new(v, range).step_by(step));
+    // Clamp (and round to the step) only what the artist edits. Always
+    // clamping rounds a value just by drawing it: a preset's smoothing of
+    // 0.4 became 0.399 and read as "Changed from" once Tool Properties
+    // showed it.
+    widgets::precise_slider(
+        ui,
+        egui::Slider::new(v, range)
+            .step_by(step)
+            .clamping(egui::SliderClamping::Edits),
+    );
 }
 
 /// A sample stroke that shows what the settings will do: pressure rises
