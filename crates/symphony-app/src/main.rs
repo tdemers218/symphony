@@ -189,6 +189,9 @@ struct Saved {
     /// DESIGN D16.2: on by default.
     #[serde(default = "yes")]
     use_no_ai: bool,
+    /// The depth model Height Map's Estimate uses, by file name.
+    #[serde(default)]
+    depth_model: Option<String>,
     #[serde(default)]
     pressure_gamma: Option<f32>,
     /// Brush size cursor, on by default (Tristan: the size preview is
@@ -726,6 +729,9 @@ impl SymphonyApp {
             .and_then(|s| s.import_options)
             .unwrap_or_default();
         keymap::set_remaps(saved.as_ref().map(|s| s.remaps.clone()).unwrap_or_default());
+        if let Some(file) = saved.as_ref().and_then(|s| s.depth_model.clone()) {
+            symphony_assist::choose_depth(&file);
+        }
         let (mut workspace, mut layouts, profile, use_no_ai, gamma) = match saved {
             Some(s) => (
                 s.workspace,
@@ -2946,8 +2952,15 @@ impl SymphonyApp {
     /// Height Map estimate is being worked out.
     fn assisted_tools(&mut self, ctx: &egui::Context) {
         symphony_assist::set_enabled(!self.use_no_ai);
-        if !self.use_no_ai && !self.s.doc.assisted && self.s.doc.graph.uses_assisted() {
-            self.s.doc.assisted = true;
+        if !self.use_no_ai && self.s.doc.graph.uses_assisted() {
+            let doc = &mut self.s.doc;
+            doc.assisted = true;
+            // A model for non-commercial work only touched this scene: say
+            // so for good, so it's never sold by mistake.
+            let model = symphony_assist::depth_model();
+            if !model.commercial && symphony_assist::installed(model) {
+                doc.non_commercial = true;
+            }
         }
         if symphony_render::assist_pending() || self.models.busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -2972,7 +2985,9 @@ impl SymphonyApp {
             // The scene's AI record (docs/AI-POLICY.md).
             dense(
                 ui,
-                if s.doc.assisted {
+                if s.doc.non_commercial {
+                    "Assisted tools used · non-commercial model".into()
+                } else if s.doc.assisted {
                     "Assisted tools used".into()
                 } else {
                     "No AI used".into()
@@ -5002,6 +5017,7 @@ impl eframe::App for SymphonyApp {
             layouts: self.layouts.clone(),
             profile: self.profile,
             use_no_ai: self.use_no_ai,
+            depth_model: Some(symphony_assist::depth_model().file.to_owned()),
             pressure_gamma: Some(self.s.pressure_gamma),
             brush_size_cursor: self.s.brush_size_cursor,
             overlay_underlay: self.s.overlay_underlay,

@@ -1731,8 +1731,21 @@ pub fn prefs_ai(ui: &mut egui::Ui, use_no_ai: &mut bool, models: &mut Models) {
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(egui::RichText::new(model.title).strong());
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(model.title).strong());
+                    if !model.commercial {
+                        ui.colored_label(theme::STATE_DANGER, "Non-commercial only");
+                    }
+                });
                 ui.label(model.purpose);
+                if !model.commercial {
+                    hint(
+                        ui,
+                        "Its licence allows personal, school and other unpaid work only. \
+                         Scenes it works on are marked, and shouldn't be used for paid \
+                         work. Small is free for any use.",
+                    );
+                }
                 hint(
                     ui,
                     &format!(
@@ -1760,14 +1773,22 @@ pub fn prefs_ai(ui: &mut egui::Ui, use_no_ai: &mut bool, models: &mut Models) {
                             cancel.store(true, Ordering::Relaxed);
                         }
                     } else if symphony_assist::installed(model) {
-                        ui.label("Downloaded");
+                        let active = std::ptr::eq(symphony_assist::depth_model(), model);
+                        let mut on = active;
+                        if ui.radio_value(&mut on, true, "Use for Estimate").clicked() && !active {
+                            symphony_assist::choose_depth(model.file);
+                        }
                         if ui.button("Remove").clicked() {
                             if let Err(e) = symphony_assist::remove(model) {
                                 models.errors.push((model.title, e));
                             }
                         }
                     } else if ui
-                        .button(format!("Download ({})", megabytes(model.bytes)))
+                        .button(if model.commercial {
+                            format!("Download ({})", megabytes(model.bytes))
+                        } else {
+                            format!("Download ({}, non-commercial)", megabytes(model.bytes))
+                        })
                         .on_hover_text(format!("From {}", model.page))
                         .clicked()
                     {

@@ -196,11 +196,13 @@ The height comes from a **Source**:
 **Smooth** softens the height, and **Invert** turns bumps into dents.
 
 **Estimate** is an assisted tool ([AI policy](../AI-POLICY.md)). It does
-nothing until you turn off **Use no AI** and download the depth model on
-Preferences → AI-free (99 MB, Apache-2.0). It runs on your computer and
-takes about a second the first time it sees each picture; until it's
-done, and whenever AI is off, the node shows Inflate. Exports wait for
-it. Using it marks the scene **Assisted tools used**.
+nothing until you turn off **Use no AI** and download a depth model on
+Preferences → AI-free: Small (99 MB, any use), or Base or Large (finer,
+slower, **non-commercial work only**). It runs on your computer and takes
+a second or more the first time it sees each picture; until it's done,
+and whenever AI is off, the node shows Inflate. Exports wait for it.
+Using it marks the scene **Assisted tools used**, and **non-commercial
+model** too when Base or Large did the work.
 
 ### Matte
 

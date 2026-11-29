@@ -35,12 +35,23 @@ pub struct ModelInfo {
     pub sha256: &'static str,
     pub bytes: u64,
     pub licence: &'static str,
+    /// Its licence allows work you're paid for. When false, the app says
+    /// so wherever the model can be picked or is in use.
+    pub commercial: bool,
     pub hardware: &'static str,
+    size: DepthSize,
 }
 
-/// Depth Anything V2 Small (Yang et al., 2024), from its authors' own
-/// Hugging Face page. Apache-2.0: the larger sizes are non-commercial, so
-/// only Small is offered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DepthSize {
+    Small,
+    Base,
+    Large,
+}
+
+/// Depth Anything V2 (Yang et al., 2024), from its authors' own Hugging
+/// Face pages. Small is Apache-2.0; Base and Large are CC-BY-NC-4.0, for
+/// non-commercial work only, and say so.
 pub const DEPTH: ModelInfo = ModelInfo {
     title: "Depth Anything V2 Small",
     purpose: "Guesses how near each part of a picture is, for Height Map's Estimate.",
@@ -51,10 +62,63 @@ pub const DEPTH: ModelInfo = ModelInfo {
     sha256: "715fade13be8f229f8a70cc02066f656f2423a59effd0579197bbf57860e1378",
     bytes: 99_218_434,
     licence: "Apache-2.0",
-    hardware: "Runs on the processor; about a second a frame, once per picture.",
+    commercial: true,
+    hardware: "Runs on the processor; about a second a picture.",
+    size: DepthSize::Small,
 };
 
-pub const MODELS: [&ModelInfo; 1] = [&DEPTH];
+pub const DEPTH_BASE: ModelInfo = ModelInfo {
+    title: "Depth Anything V2 Base",
+    purpose: "Finer depth than Small, for Height Map's Estimate.",
+    used_by: "Height Map → Source → Estimate",
+    file: "depth_anything_v2_vitb.pth",
+    url: "https://huggingface.co/depth-anything/Depth-Anything-V2-Base/resolve/main/depth_anything_v2_vitb.pth",
+    page: "https://huggingface.co/depth-anything/Depth-Anything-V2-Base",
+    sha256: "0d2b7002e62d39d655571c371333340bd88f67ab95050c03591555aa05645328",
+    bytes: 389_961_218,
+    licence: "CC-BY-NC-4.0",
+    commercial: false,
+    hardware: "Runs on the processor; a few seconds a picture.",
+    size: DepthSize::Base,
+};
+
+pub const DEPTH_LARGE: ModelInfo = ModelInfo {
+    title: "Depth Anything V2 Large",
+    purpose: "The finest depth, for Height Map's Estimate.",
+    used_by: "Height Map → Source → Estimate",
+    file: "depth_anything_v2_vitl.pth",
+    url: "https://huggingface.co/depth-anything/Depth-Anything-V2-Large/resolve/main/depth_anything_v2_vitl.pth",
+    page: "https://huggingface.co/depth-anything/Depth-Anything-V2-Large",
+    sha256: "a7ea19fa0ed99244e67b624c72b8580b7e9553043245905be58796a608eb9345",
+    bytes: 1_341_395_338,
+    licence: "CC-BY-NC-4.0",
+    commercial: false,
+    hardware: "Runs on the processor; ten seconds or more a picture, and 2 GB of memory.",
+    size: DepthSize::Large,
+};
+
+pub const MODELS: [&ModelInfo; 3] = [&DEPTH, &DEPTH_BASE, &DEPTH_LARGE];
+
+/// The depth model Estimate uses, by file name (Preferences → AI-free).
+static CHOSEN_DEPTH: Mutex<Option<String>> = Mutex::new(None);
+
+/// Pick the depth model Estimate uses (by `ModelInfo::file`).
+pub fn choose_depth(file: &str) {
+    if let Ok(mut c) = CHOSEN_DEPTH.lock() {
+        *c = Some(file.to_owned());
+    }
+}
+
+/// The depth model Estimate uses: the chosen one when it's downloaded,
+/// else the first downloaded, else Small.
+pub fn depth_model() -> &'static ModelInfo {
+    let chosen = CHOSEN_DEPTH.lock().ok().and_then(|c| c.clone());
+    let depth = [&DEPTH, &DEPTH_BASE, &DEPTH_LARGE];
+    chosen
+        .and_then(|f| depth.into_iter().find(|m| m.file == f && installed(m)))
+        .or_else(|| depth.into_iter().find(|m| installed(m)))
+        .unwrap_or(&DEPTH)
+}
 
 static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -150,7 +214,7 @@ pub fn download(model: &ModelInfo, done: &AtomicU64, cancel: &AtomicBool) -> Res
 
 /// Delete a downloaded model (and forget it if it's loaded).
 pub fn remove(model: &ModelInfo) -> Result<(), String> {
-    if std::ptr::eq(model, &DEPTH) {
+    if MODELS.iter().any(|m| std::ptr::eq(*m, model)) {
         send(Job::Forget);
     }
     match path(model) {
@@ -186,7 +250,7 @@ fn send(job: Job) {
         let _ = std::thread::Builder::new()
             .name("symphony-assist".into())
             .spawn(move || {
-                let mut model = None;
+                let mut model: Option<(&'static str, depth_anything_v2::DepthAnythingV2)> = None;
                 for job in rx {
                     match job {
                         Job::Forget => model = None,
@@ -255,30 +319,39 @@ pub fn estimate_depth(rgb: &[u8], w: usize, h: usize) -> Result<DepthMap, String
 }
 
 fn run_depth(
-    model: &mut Option<depth_anything_v2::DepthAnythingV2>,
+    model: &mut Option<(&'static str, depth_anything_v2::DepthAnythingV2)>,
     rgb: &[u8],
     w: usize,
     h: usize,
 ) -> Result<DepthMap, String> {
     use candle::{DType, Device, Module, Tensor};
     let device = Device::Cpu;
-    if model.is_none() {
-        let file = path(&DEPTH)
+    let info = depth_model();
+    // Load (or switch to) the chosen model.
+    if model.as_ref().is_none_or(|(file, _)| *file != info.file) {
+        *model = None;
+        let file = path(info)
             .filter(|p| p.is_file())
             .ok_or("The depth model isn't downloaded (Preferences → AI-free).")?;
         let vb = candle_nn::VarBuilder::from_pth(&file, DType::F32, &device)
             .map_err(|e| format!("Couldn't read the depth model ({e})."))?;
-        let encoder = dinov2::vit_small(vb.pp("pretrained"))
-            .map_err(|e| format!("Couldn't load the depth model ({e})."))?;
-        let loaded = depth_anything_v2::DepthAnythingV2::new(
-            std::sync::Arc::new(encoder),
-            depth_anything_v2::DepthAnythingV2Config::vit_small(),
-            vb,
-        )
+        let encoder = match info.size {
+            DepthSize::Small => dinov2::vit_small(vb.pp("pretrained")),
+            DepthSize::Base => dinov2::vit_base(vb.pp("pretrained")),
+            DepthSize::Large => dinov2::vit_large(vb.pp("pretrained")),
+        }
         .map_err(|e| format!("Couldn't load the depth model ({e})."))?;
-        *model = Some(loaded);
+        let config = match info.size {
+            DepthSize::Small => depth_anything_v2::DepthAnythingV2Config::vit_small(),
+            DepthSize::Base => depth_anything_v2::DepthAnythingV2Config::vit_base(),
+            DepthSize::Large => depth_anything_v2::DepthAnythingV2Config::vit_large(),
+        };
+        let loaded =
+            depth_anything_v2::DepthAnythingV2::new(std::sync::Arc::new(encoder), config, vb)
+                .map_err(|e| format!("Couldn't load the depth model ({e})."))?;
+        *model = Some((info.file, loaded));
     }
-    let model = model.as_ref().ok_or("The depth model didn't load.")?;
+    let (_, model) = model.as_ref().ok_or("The depth model didn't load.")?;
     // Squeezed to 518 x 518 and normalised as the model was trained
     // (ImageNet mean and spread).
     const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
@@ -327,6 +400,13 @@ mod tests {
         assert!(!ready(&DEPTH));
     }
 
+    #[test]
+    fn non_commercial_models_say_so() {
+        for m in MODELS {
+            assert_eq!(m.commercial, !m.licence.contains("NC"), "{}", m.title);
+        }
+    }
+
     /// Runs the real model when one is at $SYMPHONY_DEPTH_MODEL (it isn't
     /// in the repository), on the binary PPM at $SYMPHONY_DEPTH_IMAGE,
     /// writing the depth next to it as a PGM to look at. The picture's
@@ -342,6 +422,9 @@ mod tests {
         };
         set_dir(file.parent().unwrap().to_path_buf());
         set_enabled(true);
+        if let Some(name) = file.file_name().and_then(|n| n.to_str()) {
+            choose_depth(name);
+        }
         let bytes = std::fs::read(&image).unwrap();
         let header: Vec<&[u8]> = bytes.splitn(5, |b| b.is_ascii_whitespace()).collect();
         let w: usize = std::str::from_utf8(header[1]).unwrap().parse().unwrap();

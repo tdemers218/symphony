@@ -134,13 +134,19 @@ the toolbar while it's on.
 
 Symphony has no generative AI: it never makes art, colours or poses for
 you. It has one optional **assisted tool**, Height Map's **Estimate**,
-which uses a small model to guess height from a picture. The model isn't
-included: download it from the AI-free page if you want it (99 MB), and
-remove it any time. It runs on your computer and never sends your work
+which uses a model to guess height from a picture. The model isn't
+included: download one from the AI-free page if you want it, and remove
+it any time. It runs on your computer and never sends your work
 anywhere.
+
+There are three sizes. **Small** (99 MB) is free for any use. **Base**
+(390 MB) and **Large** (1.3 GB) are finer but slower, and their licence
+allows **non-commercial work only**: personal, school and other unpaid
+projects. Pick which one Estimate uses with **Use for Estimate**.
 
 **Use no AI** is on until you turn it off, and while it's on, assisted
 tools do nothing. The status bar shows the scene's record: **No AI used**,
-or **Assisted tools used** once an assisted tool has worked on it. That
-record is saved with the scene and never cleared. Read the
+**Assisted tools used** once an assisted tool has worked on it, or
+**Assisted tools used · non-commercial model** if a non-commercial model
+did. That record is saved with the scene and never cleared. Read the
 [AI policy](../AI-POLICY.md).

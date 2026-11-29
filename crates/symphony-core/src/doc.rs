@@ -204,6 +204,10 @@ pub struct Scene {
     /// point. Never cleared, so "No AI used" can be trusted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub assisted: bool,
+    /// A model licensed for non-commercial work only was used on it. Never
+    /// cleared: the scene shouldn't go into paid work.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub non_commercial: bool,
     pub composite: NodeId,
     pub display: NodeId,
     #[serde(default = "default_camera_fov")]
@@ -364,6 +368,7 @@ impl Scene {
             node_groups: Default::default(),
             reference: Default::default(),
             assisted: false,
+            non_commercial: false,
             custom_wiring: false,
             layers: Vec::new(),
             drawings: BTreeMap::new(),

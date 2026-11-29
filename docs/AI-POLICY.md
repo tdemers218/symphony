@@ -25,6 +25,12 @@ exactly where AI is and isn't used, so you never have to guess.
 - Models are never bundled. Each is downloaded only when you click
   **Download** on Preferences → AI-free, straight from its publisher,
   checked against a fixed SHA-256, and **Remove** deletes it again.
+- Some models are licensed for **non-commercial work only**. Symphony
+  offers them because they can be better, but says so on the download
+  button, on the model, in the node using it, and in the status bar. A
+  scene one works on is marked **non-commercial model** for good, so it
+  isn't sold or used for paid work by mistake. The Symphony app itself
+  stays free for any use.
 
 ## What isn't AI
 Many tools in an animation app are ordinary algorithms that follow fixed
@@ -41,7 +47,7 @@ even with the switch on:
 ## Assisted tools list
 | Tool | What the model does | Runs where | Since |
 |---|---|---|---|
-| Height Map → Source → **Estimate** | [Depth Anything V2 Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Small) (Apache-2.0, 99 MB) guesses how near each part of the picture is. The node turns that into height, normals or shading you can adjust, and Custom, Inflate and Bevel do the same job without it. | Your computer's processor, through [candle](https://github.com/huggingface/candle) | The preview after 0.1.0-preview.4 |
+| Height Map → Source → **Estimate** | [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) guesses how near each part of the picture is. Pick one size: Small (Apache-2.0, 99 MB, any use), or Base (390 MB) or Large (1.3 GB), which are CC-BY-NC-4.0: **non-commercial work only**. The node turns that into height, normals or shading you can adjust, and Custom, Inflate and Bevel do the same job without it. | Your computer's processor, through [candle](https://github.com/huggingface/candle) | The preview after 0.1.0-preview.4 |
 
 ## Why
 Animators deserve tools that respect their craft and their ownership. Some

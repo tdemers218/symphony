@@ -111,11 +111,15 @@ fn estimate(image: &Pixmap) -> Option<Arc<Estimate>> {
     }
     #[cfg(feature = "assisted")]
     {
-        use symphony_assist::{ready, DEPTH};
-        if !ready(&DEPTH) {
+        let model = symphony_assist::depth_model();
+        if !symphony_assist::ready(model) {
             return None;
         }
-        let key = fingerprint(image);
+        // Another model guesses differently: its own cache entries.
+        let key = fingerprint(image)
+            ^ model.file.bytes().fold(0u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+            });
         if let Some(e) = cached(key) {
             return Some(e);
         }

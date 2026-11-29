@@ -1387,12 +1387,13 @@ fn height_form(ui: &mut egui::Ui, hm: &mut symphony_core::height::HeightMap) {
         }
         HeightSource::Custom => {}
         HeightSource::Estimate => {
-            use symphony_assist::{enabled, installed, DEPTH};
+            use symphony_assist::{depth_model, enabled, installed};
+            let model = depth_model();
             // Assisted tools are marked wherever they appear (AI-POLICY).
             let state = if !enabled() {
                 "Assisted: off while Use no AI is on (Preferences → AI-free). Shows \
                  Inflate until then."
-            } else if !installed(&DEPTH) {
+            } else if !installed(model) {
                 "Assisted: download the depth model in Preferences → AI-free. Shows \
                  Inflate until then."
             } else if symphony_render::assist_pending() {
@@ -1402,6 +1403,15 @@ fn height_form(ui: &mut egui::Ui, hm: &mut symphony_core::height::HeightMap) {
                  computer only."
             };
             hint(ui, state);
+            if installed(model) {
+                hint(ui, &format!("Model: {} ({}).", model.title, model.licence));
+                if !model.commercial {
+                    ui.colored_label(
+                        theme::STATE_DANGER,
+                        "Non-commercial model: don't use this scene for paid work.",
+                    );
+                }
+            }
             slider(ui, &mut hm.width, 1.0..=400.0, 0.5, "Width", " px")
                 .on_hover_text("Inflate's width, shown until the estimate is ready.");
         }

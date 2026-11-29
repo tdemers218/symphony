@@ -5,7 +5,7 @@
 //! (src/models/dinov2.rs), licensed MIT OR Apache-2.0, both compatible
 //! with Symphony's GPL-3.0-or-later. Changed: the ImageNet classification
 //! head is gone (Depth Anything's checkpoint has none), so only the
-//! layers it uses load.
+//! layers it uses load; Base and Large sizes added.
 
 use candle::{IndexOp, Result, Tensor, D};
 use candle_nn::{layer_norm, LayerNorm, Linear, Module, VarBuilder};
@@ -345,4 +345,13 @@ impl DinoVisionTransformer {
 
 pub fn vit_small(vb: VarBuilder) -> Result<DinoVisionTransformer> {
     DinoVisionTransformer::new(vb, 12, 384, 6)
+}
+
+// Base and Large: Symphony's additions, with DINOv2's published sizes.
+pub fn vit_base(vb: VarBuilder) -> Result<DinoVisionTransformer> {
+    DinoVisionTransformer::new(vb, 12, 768, 12)
+}
+
+pub fn vit_large(vb: VarBuilder) -> Result<DinoVisionTransformer> {
+    DinoVisionTransformer::new(vb, 24, 1024, 16)
 }
