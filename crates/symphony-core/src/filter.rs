@@ -115,11 +115,159 @@ pub enum Filter {
         composite: bool,
         mode: BlendMode,
     },
+    /// Builds each output channel from any input channel (Channel Swap).
+    ChannelSwap {
+        red: Channel,
+        green: Channel,
+        blue: Channel,
+        alpha: Channel,
+    },
+    /// Lets only the ticked channels through (Channel Selector). Without
+    /// alpha, the image lands as if its alpha were red + green + blue.
+    ChannelSelector {
+        red: bool,
+        green: bool,
+        blue: bool,
+        alpha: bool,
+    },
+    /// Up to four flat colours by brightness, like cel shading (Colour
+    /// Banding). A band's colour covers pixels at least as bright as its
+    /// threshold (0 to 100; 100 leaves the band out).
+    ColourBanding { bands: [Band; 4] },
+    /// Keys out one colour (Chroma-Keying). `threshold`, the points and
+    /// the distance from the key are all 0 to 1.
+    ChromaKeying {
+        colour: [u8; 4],
+        black_point: f32,
+        white_point: f32,
+        blur_passes: f32,
+        adjacent_pixels: f32,
+        threshold_matte: bool,
+        threshold: f32,
+    },
+    /// Multiplies every pixel's opacity (1 to 100; Harmony starts at 1.8).
+    IncreaseOpacity { factor: f32 },
+    /// Pixels with alpha above `threshold` (0 to 255) become opaque, the
+    /// rest clear: hard edges for a matte (Remove Transparency).
+    RemoveTransparency { threshold: f32 },
+    /// Grows (positive) or shrinks (negative) the shape by `radius` pixels
+    /// (Matte-Resize).
+    MatteResize { radius: f32 },
+    /// Breaks up colour banding with fine noise (Dither). `magnitude` 1 is
+    /// even; above 1 leans brighter. `correlate` moves red, green and blue
+    /// together.
+    Dither { magnitude: f32, correlate: bool },
+    // Symphony's own, after other animation and paint apps.
+    /// A line of `colour` around the shape, `width` pixels wide.
+    Outline {
+        width: f32,
+        colour: [u8; 4],
+        /// Leave only the line, without the artwork inside.
+        outline_only: bool,
+    },
+    /// `levels` steps per channel (2 to 64), for flat, poster-like colour.
+    Posterize { levels: f32 },
+    /// Recolours by brightness: dark parts take `shadows`, bright parts
+    /// `highlights`, `amount` (0 to 1) of the way.
+    GradientMap {
+        shadows: [u8; 4],
+        highlights: [u8; 4],
+        amount: f32,
+    },
+    /// Shades the picture's edges toward `colour`. `size` is where the
+    /// shading starts and `softness` how far it fades, as shares of the
+    /// distance from the centre to a corner.
+    Vignette {
+        amount: f32,
+        size: f32,
+        softness: f32,
+        colour: [u8; 4],
+    },
+    /// Red and blue split apart by `amount` pixels along `angle` degrees,
+    /// like a cheap lens.
+    ChromaticAberration { amount: f32, angle: f32 },
+    /// Dots on a grid, bigger where the image is darker, as in print.
+    Halftone {
+        /// The grid's spacing in pixels.
+        size: f32,
+        angle: f32,
+        colour: [u8; 4],
+        /// Dots in the image's own colours instead of `colour`.
+        source_colour: bool,
+    },
+    /// Keeps only the edges, as lines of `colour`; `strength` 0 to 4.
+    FindEdges { strength: f32, colour: [u8; 4] },
+    /// Ripples the image sideways in waves `wavelength` pixels apart,
+    /// travelling along `angle` degrees. `speed` moves them on by that many
+    /// degrees of `phase` each frame, so water and heat haze move by
+    /// themselves.
+    Wave {
+        amplitude: f32,
+        wavelength: f32,
+        angle: f32,
+        phase: f32,
+        speed: f32,
+    },
+}
+
+/// A channel to read from (Channel Swap's choices).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Channel {
+    Red,
+    Green,
+    Blue,
+    Alpha,
+    Luminance,
+    Hue,
+    Saturation,
+    Lightness,
+    FullOn,
+    FullOff,
+}
+
+impl Channel {
+    pub const ALL: [Self; 10] = [
+        Self::Red,
+        Self::Green,
+        Self::Blue,
+        Self::Alpha,
+        Self::Luminance,
+        Self::Hue,
+        Self::Saturation,
+        Self::Lightness,
+        Self::FullOn,
+        Self::FullOff,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Red => "Red",
+            Self::Green => "Green",
+            Self::Blue => "Blue",
+            Self::Alpha => "Alpha",
+            Self::Luminance => "Luminance",
+            Self::Hue => "Hue",
+            Self::Saturation => "Saturation",
+            Self::Lightness => "Lightness",
+            Self::FullOn => "Full On",
+            Self::FullOff => "Full Off",
+        }
+    }
+}
+
+/// One of Colour Banding's four colours.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Band {
+    /// 0 to 100; 100 leaves the band out.
+    pub threshold: f32,
+    pub colour: [u8; 4],
+    /// Softens the band's edge, in pixels.
+    pub blur: f32,
 }
 
 impl Filter {
     /// Every filter at its starting settings, in the Node Library's order.
-    pub const ALL: [Filter; 15] = [
+    pub const ALL: [Filter; 31] = [
         Filter::BrightnessContrast {
             brightness: 0.0,
             contrast: 20.0,
@@ -199,7 +347,172 @@ impl Filter {
             composite: true,
             mode: BlendMode::Screen,
         },
+        Filter::ChannelSwap {
+            red: Channel::Red,
+            green: Channel::Green,
+            blue: Channel::Blue,
+            alpha: Channel::Alpha,
+        },
+        Filter::ChannelSelector {
+            red: true,
+            green: true,
+            blue: true,
+            alpha: true,
+        },
+        Filter::ColourBanding {
+            bands: [
+                Band {
+                    threshold: 0.0,
+                    colour: [52, 46, 92, 255],
+                    blur: 0.0,
+                },
+                Band {
+                    threshold: 35.0,
+                    colour: [126, 112, 176, 255],
+                    blur: 0.0,
+                },
+                Band {
+                    threshold: 70.0,
+                    colour: [232, 222, 244, 255],
+                    blur: 0.0,
+                },
+                Band {
+                    threshold: 100.0,
+                    colour: [255, 255, 255, 255],
+                    blur: 0.0,
+                },
+            ],
+        },
+        Filter::ChromaKeying {
+            colour: [0, 177, 64, 255],
+            black_point: 0.05,
+            white_point: 0.7,
+            blur_passes: 0.0,
+            adjacent_pixels: 1.0,
+            threshold_matte: false,
+            threshold: 0.1,
+        },
+        Filter::IncreaseOpacity { factor: 1.8 },
+        Filter::RemoveTransparency { threshold: 128.0 },
+        Filter::MatteResize { radius: 4.0 },
+        Filter::Dither {
+            magnitude: 1.0,
+            correlate: true,
+        },
+        Filter::Outline {
+            width: 4.0,
+            colour: [20, 20, 24, 255],
+            outline_only: false,
+        },
+        Filter::Posterize { levels: 4.0 },
+        Filter::GradientMap {
+            shadows: [40, 24, 72, 255],
+            highlights: [255, 214, 150, 255],
+            amount: 1.0,
+        },
+        Filter::Vignette {
+            amount: 0.6,
+            size: 0.55,
+            softness: 0.45,
+            colour: [0, 0, 0, 255],
+        },
+        Filter::ChromaticAberration {
+            amount: 3.0,
+            angle: 0.0,
+        },
+        Filter::Halftone {
+            size: 8.0,
+            angle: 45.0,
+            colour: [20, 20, 24, 255],
+            source_colour: true,
+        },
+        Filter::FindEdges {
+            strength: 1.0,
+            colour: [20, 20, 24, 255],
+        },
+        Filter::Wave {
+            amplitude: 6.0,
+            wavelength: 80.0,
+            angle: 90.0,
+            phase: 0.0,
+            speed: 0.0,
+        },
     ];
+
+    /// Whether Harmony 27 has this filter (the rest are Symphony's own).
+    pub fn in_harmony(self) -> bool {
+        !matches!(
+            self,
+            Filter::Outline { .. }
+                | Filter::Posterize { .. }
+                | Filter::GradientMap { .. }
+                | Filter::Vignette { .. }
+                | Filter::ChromaticAberration { .. }
+                | Filter::Halftone { .. }
+                | Filter::FindEdges { .. }
+                | Filter::Wave { .. }
+        )
+    }
+
+    /// The Node Library heading it's under.
+    pub fn group(self) -> &'static str {
+        use Filter::*;
+        match self {
+            ColourScale { .. }
+            | HueSaturation { .. }
+            | BrightnessContrast { .. }
+            | Contrast { .. }
+            | Gamma { .. }
+            | Greyscale { .. }
+            | Negate { .. }
+            | Levels { .. }
+            | ChannelSwap { .. }
+            | ChannelSelector { .. }
+            | ColourBanding { .. }
+            | Dither { .. }
+            | Posterize { .. }
+            | GradientMap { .. } => "Colour",
+            Glow { .. } | Shadow { .. } | Bloom { .. } | Median { .. } | UnsharpMask { .. } => {
+                "Light and Detail"
+            }
+            LuminanceThreshold { .. }
+            | ChromaKeying { .. }
+            | IncreaseOpacity { .. }
+            | RemoveTransparency { .. }
+            | MatteResize { .. } => "Matte",
+            Pixelate { .. }
+            | Outline { .. }
+            | Vignette { .. }
+            | ChromaticAberration { .. }
+            | Halftone { .. }
+            | FindEdges { .. }
+            | Wave { .. } => "Stylize",
+        }
+    }
+
+    /// The headings, in the Node Library's order.
+    pub const GROUPS: [&'static str; 4] = ["Colour", "Light and Detail", "Matte", "Stylize"];
+
+    /// The filter as it renders on `frame`: settings that move by
+    /// themselves (Wave's speed) are moved on.
+    pub fn at_frame(self, frame: u32) -> Self {
+        match self {
+            Filter::Wave {
+                amplitude,
+                wavelength,
+                angle,
+                phase,
+                speed,
+            } => Filter::Wave {
+                amplitude,
+                wavelength,
+                angle,
+                phase: phase + speed * frame as f32,
+                speed,
+            },
+            other => other,
+        }
+    }
 
     /// Harmony's node name.
     pub fn title(self) -> &'static str {
@@ -219,6 +532,22 @@ impl Filter {
             Filter::UnsharpMask { .. } => "Unsharp Mask",
             Filter::LuminanceThreshold { .. } => "Luminance Threshold",
             Filter::Bloom { .. } => "Bloom",
+            Filter::ChannelSwap { .. } => "Channel Swap",
+            Filter::ChannelSelector { .. } => "Channel Selector",
+            Filter::ColourBanding { .. } => "Colour Banding",
+            Filter::ChromaKeying { .. } => "Chroma-Keying",
+            Filter::IncreaseOpacity { .. } => "Increase-Opacity",
+            Filter::RemoveTransparency { .. } => "Remove Transparency",
+            Filter::MatteResize { .. } => "Matte-Resize",
+            Filter::Dither { .. } => "Dither",
+            Filter::Outline { .. } => "Outline",
+            Filter::Posterize { .. } => "Posterize",
+            Filter::GradientMap { .. } => "Gradient Map",
+            Filter::Vignette { .. } => "Vignette",
+            Filter::ChromaticAberration { .. } => "Chromatic Aberration",
+            Filter::Halftone { .. } => "Halftone",
+            Filter::FindEdges { .. } => "Find Edges",
+            Filter::Wave { .. } => "Wave",
         }
     }
 
@@ -246,6 +575,30 @@ impl Filter {
             Filter::UnsharpMask { .. } => "Sharpens the image.",
             Filter::LuminanceThreshold { .. } => "Keeps only the parts brighter than a threshold.",
             Filter::Bloom { .. } => "Makes bright parts bloom into a soft light.",
+            Filter::ChannelSwap { .. } => "Builds each channel from another, e.g. red from blue.",
+            Filter::ChannelSelector { .. } => "Lets only the chosen colour channels through.",
+            Filter::ColourBanding { .. } => {
+                "Up to four flat colours by brightness, for a cel-shaded look."
+            }
+            Filter::ChromaKeying { .. } => "Removes one background colour, such as a green screen.",
+            Filter::IncreaseOpacity { .. } => "Makes see-through parts more solid.",
+            Filter::RemoveTransparency { .. } => {
+                "Makes soft edges hard: each pixel solid or clear."
+            }
+            Filter::MatteResize { .. } => "Grows or shrinks the shape, for a matte or a choke.",
+            Filter::Dither { .. } => "Adds fine noise that hides banding in gradients.",
+            Filter::Outline { .. } => "Draws a line of one colour around the artwork.",
+            Filter::Posterize { .. } => "Cuts colours down to a few flat steps.",
+            Filter::GradientMap { .. } => {
+                "Recolours dark and bright parts with two colours, like a duotone."
+            }
+            Filter::Vignette { .. } => "Darkens or tints the picture's edges.",
+            Filter::ChromaticAberration { .. } => {
+                "Splits red and blue apart, like a lens fringe or a glitch."
+            }
+            Filter::Halftone { .. } => "Turns shading into print dots, for a comic look.",
+            Filter::FindEdges { .. } => "Keeps only the edges, as lines.",
+            Filter::Wave { .. } => "Ripples the image in moving waves, for water or heat haze.",
         }
     }
 
@@ -269,6 +622,30 @@ impl Filter {
             Filter::UnsharpMask { .. } => "unsharp mask sharpen sharp crisp detail",
             Filter::LuminanceThreshold { .. } => "luminance threshold bright key matte isolate",
             Filter::Bloom { .. } => "bloom glow bright light lamp specular",
+            Filter::ChannelSwap { .. } => "channel swap shuffle rgb red green blue switch",
+            Filter::ChannelSelector { .. } => "channel selector rgb red green blue only isolate",
+            Filter::ColourBanding { .. } => {
+                "colour color banding toon cel shading bands steps flat tone"
+            }
+            Filter::ChromaKeying { .. } => {
+                "chroma key keying green screen blue screen remove background"
+            }
+            Filter::IncreaseOpacity { .. } => "increase opacity solid alpha thicken",
+            Filter::RemoveTransparency { .. } => {
+                "remove transparency hard edge alias alpha threshold"
+            }
+            Filter::MatteResize { .. } => "matte resize grow shrink choke spread dilate erode",
+            Filter::Dither { .. } => "dither banding noise gradient smooth",
+            Filter::Outline { .. } => "outline stroke border line edge sticker contour",
+            Filter::Posterize { .. } => "posterize posterise flat steps levels reduce colours",
+            Filter::GradientMap { .. } => "gradient map duotone tint recolour grade mood",
+            Filter::Vignette { .. } => "vignette edges darken corners frame lens",
+            Filter::ChromaticAberration { .. } => {
+                "chromatic aberration rgb split fringe glitch lens offset"
+            }
+            Filter::Halftone { .. } => "halftone dots comic print manga screentone pop art",
+            Filter::FindEdges { .. } => "find edges detect lines sketch contour emboss",
+            Filter::Wave { .. } => "wave warp ripple water heat haze distort wobble",
         }
     }
 
@@ -521,6 +898,178 @@ impl Filter {
                 composite,
                 mode,
             },
+            (ColourBanding { bands }, ColourBanding { bands: next }) => ColourBanding {
+                bands: std::array::from_fn(|i| Band {
+                    threshold: l(bands[i].threshold, next[i].threshold),
+                    colour: c(bands[i].colour, next[i].colour),
+                    blur: l(bands[i].blur, next[i].blur),
+                }),
+            },
+            (
+                ChromaKeying {
+                    colour,
+                    black_point,
+                    white_point,
+                    blur_passes,
+                    adjacent_pixels,
+                    threshold_matte,
+                    threshold,
+                },
+                ChromaKeying {
+                    colour: k,
+                    black_point: b,
+                    white_point: w,
+                    blur_passes: p,
+                    adjacent_pixels: a,
+                    threshold: t,
+                    ..
+                },
+            ) => ChromaKeying {
+                colour: c(colour, k),
+                black_point: l(black_point, b),
+                white_point: l(white_point, w),
+                blur_passes: l(blur_passes, p),
+                adjacent_pixels: l(adjacent_pixels, a),
+                threshold_matte,
+                threshold: l(threshold, t),
+            },
+            (IncreaseOpacity { factor }, IncreaseOpacity { factor: f }) => IncreaseOpacity {
+                factor: l(factor, f),
+            },
+            (RemoveTransparency { threshold }, RemoveTransparency { threshold: k }) => {
+                RemoveTransparency {
+                    threshold: l(threshold, k),
+                }
+            }
+            (MatteResize { radius }, MatteResize { radius: r }) => MatteResize {
+                radius: l(radius, r),
+            },
+            (
+                Dither {
+                    magnitude,
+                    correlate,
+                },
+                Dither { magnitude: m, .. },
+            ) => Dither {
+                magnitude: l(magnitude, m),
+                correlate,
+            },
+            (
+                Outline {
+                    width,
+                    colour,
+                    outline_only,
+                },
+                Outline {
+                    width: w,
+                    colour: k,
+                    ..
+                },
+            ) => Outline {
+                width: l(width, w),
+                colour: c(colour, k),
+                outline_only,
+            },
+            (Posterize { levels }, Posterize { levels: n }) => Posterize {
+                levels: l(levels, n),
+            },
+            (
+                GradientMap {
+                    shadows,
+                    highlights,
+                    amount,
+                },
+                GradientMap {
+                    shadows: d,
+                    highlights: h,
+                    amount: a,
+                },
+            ) => GradientMap {
+                shadows: c(shadows, d),
+                highlights: c(highlights, h),
+                amount: l(amount, a),
+            },
+            (
+                Vignette {
+                    amount,
+                    size,
+                    softness,
+                    colour,
+                },
+                Vignette {
+                    amount: a,
+                    size: z,
+                    softness: f,
+                    colour: k,
+                },
+            ) => Vignette {
+                amount: l(amount, a),
+                size: l(size, z),
+                softness: l(softness, f),
+                colour: c(colour, k),
+            },
+            (
+                ChromaticAberration { amount, angle },
+                ChromaticAberration {
+                    amount: a,
+                    angle: g,
+                },
+            ) => ChromaticAberration {
+                amount: l(amount, a),
+                angle: l(angle, g),
+            },
+            (
+                Halftone {
+                    size,
+                    angle,
+                    colour,
+                    source_colour,
+                },
+                Halftone {
+                    size: z,
+                    angle: g,
+                    colour: k,
+                    ..
+                },
+            ) => Halftone {
+                size: l(size, z),
+                angle: l(angle, g),
+                colour: c(colour, k),
+                source_colour,
+            },
+            (
+                FindEdges { strength, colour },
+                FindEdges {
+                    strength: k,
+                    colour: o,
+                },
+            ) => FindEdges {
+                strength: l(strength, k),
+                colour: c(colour, o),
+            },
+            (
+                Wave {
+                    amplitude,
+                    wavelength,
+                    angle,
+                    phase,
+                    speed,
+                },
+                Wave {
+                    amplitude: a,
+                    wavelength: w,
+                    angle: g,
+                    phase: p,
+                    speed: v,
+                },
+            ) => Wave {
+                amplitude: l(amplitude, a),
+                wavelength: l(wavelength, w),
+                angle: l(angle, g),
+                phase: l(phase, p),
+                speed: l(speed, v),
+            },
+            // Channel choices and switches hold until the next key.
             _ => self,
         }
     }
@@ -555,6 +1104,25 @@ mod tests {
                 matte_output: false
             }
         );
+    }
+
+    #[test]
+    fn every_filter_is_under_a_library_heading() {
+        for f in Filter::ALL {
+            assert!(Filter::GROUPS.contains(&f.group()), "{}", f.title());
+        }
+    }
+
+    #[test]
+    fn wave_speed_moves_the_phase_each_frame() {
+        let w = Filter::Wave {
+            amplitude: 1.0,
+            wavelength: 10.0,
+            angle: 0.0,
+            phase: 5.0,
+            speed: 2.0,
+        };
+        assert!(matches!(w.at_frame(10), Filter::Wave { phase, .. } if phase == 25.0));
     }
 
     #[test]

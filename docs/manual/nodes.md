@@ -125,10 +125,14 @@ Timeline's layer list, and Harmony's Group with Composite.
 ## Filters
 
 Filter nodes change the colours or pixels of what's connected to them.
-Their settings use the names from Harmony 27's Layer Properties, so
-Harmony tutorials apply. Find them under **Filters** in the Node Library,
-under **Add node → Filters** in the Timeline, or by searching (`Tab`) for
-the name or for what you want, such as *sepia*, *sharpen* or *mosaic*.
+Settings for Harmony's filters use the names from Harmony 27's Layer
+Properties, so Harmony tutorials apply. The Node Library sorts them under
+four headings: **Colour**, **Light and Detail**, **Matte** and **Stylize**. The
+Timeline's **Add node** menu has the same four submenus. You can also
+search (`Tab`) for a name or for what you want, such as *sepia*,
+*green screen*, *sticker* or *heat haze*.
+
+### Colour
 
 | Filter | Does |
 | --- | --- |
@@ -140,18 +144,52 @@ the name or for what you want, such as *sepia*, *sharpen* or *mosaic*.
 | Gamma | Gamma for red, green and blue together, then each channel and alpha alone. |
 | Greyscale | Turns the image grey, fully or partly. **Matte Output** keeps the colours and makes dark parts see-through instead. |
 | Negate | Inverts colours, transparency, or both. |
+| Channel Swap | Builds each channel from another: red, green, blue, alpha, luminance, hue, saturation, lightness, full on or full off. |
+| Channel Selector | Lets only the ticked channels through. With **Alpha** off, the image lands as if its alpha were red + green + blue, like light. |
+| Colour Banding | Up to four flat colours by brightness, for a cel-shaded look. Each colour covers the parts at least as bright as its **Threshold** (0 to 100; 100 leaves it out), with an optional **Blur** on its edge. Parts darker than every threshold keep their colour. |
+| Dither | Fine noise that hides banding in smooth gradients. **Correlate** moves red, green and blue together. |
+| Posterize *(Symphony)* | Cuts each channel down to a few flat **Levels**. |
+| Gradient Map *(Symphony)* | Recolours by brightness: dark parts take the **Shadows** colour, bright parts **Highlights**. A quick duotone or mood grade. |
+
+### Light and detail
+
+| Filter | Does |
+| --- | --- |
 | Glow | Turns the image into a soft light around its shape, in a colour or its own colours. |
 | Shadow | Turns the image into a soft, see-through silhouette. |
-| Median | Smooths noise and keeps edges. |
-| Pixelate | Square tiles. **Factor** is the tile size as a share of the picture's width. |
-| Unsharp Mask | Sharpens: amount, radius, and a threshold below which nothing changes. |
-| Luminance Threshold | Keeps only the parts brighter than a threshold, optionally as a grey matte. |
 | Bloom | Makes bright parts bloom into a soft light, blended onto the image. |
+| Median | Smooths noise and keeps edges. |
+| Unsharp Mask | Sharpens: amount, radius, and a threshold below which nothing changes. |
 
 **Glow and Shadow replace the image** with the glow or the shadow, as in
 Harmony. Connect the drawing to the composite a second time, in front,
 to see it over its glow or shadow. **Multiplicative** multiplies the
 result onto what's behind it.
+
+### Matte
+
+| Filter | Does |
+| --- | --- |
+| Luminance Threshold | Keeps only the parts brighter than a threshold, optionally as a grey matte. |
+| Chroma-Keying | Removes one colour, such as a green screen behind live footage. Set **Colour** to the background's (use the dropper). **Black Point** keys out more and **White Point** keeps more of the edge. **Blur Passes** and **Adjacent Pixels per Pass** soften the edge. **Threshold Matte** keys out everything within the **Threshold**, with a hard edge. |
+| Increase-Opacity | Multiplies every pixel's opacity by **Factor** (1.8 to start, as in Harmony). |
+| Remove Transparency | Each pixel turns solid or clear: alpha above **Threshold** (0 to 255) turns solid. |
+| Matte-Resize | Grows (positive **Radius**) or shrinks (negative) the shape. It stays round at any size; grown edges take the colour of the nearest edge. |
+
+### Stylize
+
+| Filter | Does |
+| --- | --- |
+| Pixelate | Square tiles. **Factor** is the tile size as a share of the picture's width. |
+| Outline *(Symphony)* | A line of one colour around the artwork, **Width** pixels wide, behind it, for a sticker or a pop-out look. **Outline Only** leaves just the line. |
+| Vignette *(Symphony)* | Shades the picture's edges toward a colour. **Size** is where the shading starts and **Softness** how far it fades. Put it after the last Composite to shade the whole frame. |
+| Chromatic Aberration *(Symphony)* | Splits red and blue apart by **Amount** pixels along **Angle**, like a lens fringe or a glitch. |
+| Halftone *(Symphony)* | Turns shading into print dots on a turned grid, for a comic or screentone look. The dots are bigger where the image is darker, in one colour or the artwork's own. |
+| Find Edges *(Symphony)* | Keeps only the edges, as lines of one colour. |
+| Wave *(Symphony)* | Ripples the image in waves for water, heat haze or a dream wobble. **Speed** moves the waves on by itself every frame; **Phase** sets where they start (and can be keyed). |
+
+Filters marked *(Symphony)* aren't in Harmony. They're in both profiles,
+and a scene that uses them still opens in Harmony's profile.
 
 **Limit a filter with a matte.** Every filter has a second port, like
 Harmony's. Connect a matte there, such as a mask drawing, and only the
@@ -162,7 +200,10 @@ matte; Symphony's doesn't.
 Not yet: Hue-Saturation's per-colour tabs, Colour-Scale's Hue,
 Saturation and Value offsets, directional blur and Truck Factor for Glow
 and Shadow, Median's Colour Depth, and the Quality setting of Unsharp
-Mask and Bloom.
+Mask and Bloom. Channel Swap has no Depth choice, Chroma-Keying always
+cuts the colour out (no **Cut Colour** switch), Remove Transparency has
+no separate colour and alpha switches, and Dither always uses random
+noise.
 
 ## Preview a node
 

@@ -939,6 +939,7 @@ impl Graph {
                         }) => (filter, invert_matte),
                         _ => (*filter, *invert_matte),
                     };
+                    let filter = filter.at_frame(frame);
                     out.push(RenderCommand::BeginEffect);
                     self.eval_image(image, xs, frame, depth + 1, matte_pass, out)?;
                     let matte = match self.input(id, 1) {

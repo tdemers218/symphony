@@ -671,14 +671,23 @@ fn add_node_menu(ui: &mut egui::Ui, s: &mut Session, target: NodeId) {
                 ui.close();
             }
         }
-        ui.menu_button("Filters", |ui| {
-            for kind in super::node::addable_nodes().filter(filter) {
-                if ui.button(super::node::kind_label(&kind)).clicked() {
-                    super::node::insert_near(s, target, kind);
-                    ui.close();
+        // Filters by their Node Library heading: one long menu is hard to
+        // scan.
+        for group in symphony_core::filter::Filter::GROUPS {
+            ui.menu_button(group, |ui| {
+                for kind in super::node::addable_nodes().filter(|k| match k {
+                    NodeKind::Effect(symphony_core::graph::Effect::Filter { filter, .. }) => {
+                        filter.group() == group
+                    }
+                    _ => false,
+                }) {
+                    if ui.button(super::node::kind_label(&kind)).clicked() {
+                        super::node::insert_near(s, target, kind);
+                        ui.close();
+                    }
                 }
-            }
-        });
+            });
+        }
     });
 }
 

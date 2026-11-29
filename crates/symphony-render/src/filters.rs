@@ -2,19 +2,31 @@
 //! premultiplied RGBA; colour filters work on straight colour and
 //! premultiply again, so edges stay clean.
 
-use crate::effects;
+use crate::{effects, stylize};
 use symphony_core::filter::Filter;
 use symphony_core::graph::{BlendMode, BlurMode};
 use tiny_skia::Pixmap;
 
 /// Rec. 709 luma of straight colour in 0..1.
-fn luma(c: [f32; 3]) -> f32 {
+pub(crate) fn luma(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
 }
 
 /// Runs `f` on every pixel as straight colour and alpha in 0..1.
-fn map(image: &mut Pixmap, f: impl Fn([f32; 4]) -> [f32; 4]) {
-    for px in image.data_mut().as_chunks_mut::<4>().0 {
+pub(crate) fn map(image: &mut Pixmap, f: impl Fn([f32; 4]) -> [f32; 4]) {
+    map_indexed(image, |_, c| f(c));
+}
+
+/// `map`, with each pixel's index (row by row) for filters that depend on
+/// where a pixel is.
+pub(crate) fn map_indexed(image: &mut Pixmap, f: impl Fn(usize, [f32; 4]) -> [f32; 4]) {
+    for (index, px) in image
+        .data_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .enumerate()
+    {
         let a = px[3] as f32 / 255.0;
         let straight = |v: u8| {
             if px[3] == 0 {
@@ -23,7 +35,10 @@ fn map(image: &mut Pixmap, f: impl Fn([f32; 4]) -> [f32; 4]) {
                 (v as f32 / px[3] as f32).min(1.0)
             }
         };
-        let out = f([straight(px[0]), straight(px[1]), straight(px[2]), a]);
+        let out = f(
+            index,
+            [straight(px[0]), straight(px[1]), straight(px[2]), a],
+        );
         let a = out[3].clamp(0.0, 1.0);
         for i in 0..3 {
             px[i] = (out[i].clamp(0.0, 1.0) * a * 255.0).round() as u8;
@@ -34,7 +49,7 @@ fn map(image: &mut Pixmap, f: impl Fn([f32; 4]) -> [f32; 4]) {
 
 /// Runs `f` on each colour channel through a 256-entry table (fast for
 /// filters that treat channels alike and alone).
-fn map_channels(
+pub(crate) fn map_channels(
     image: &mut Pixmap,
     f: impl Fn(usize, f32) -> f32,
     alpha: Option<&dyn Fn(f32) -> f32>,
@@ -77,7 +92,7 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [f32; 3] {
     [r + m, g + m, b + m]
 }
 
-fn rgb_to_hsl(c: [f32; 3]) -> (f32, f32, f32) {
+pub(crate) fn rgb_to_hsl(c: [f32; 3]) -> (f32, f32, f32) {
     let max = c[0].max(c[1]).max(c[2]);
     let min = c[0].min(c[1]).min(c[2]);
     let l = (max + min) / 2.0;
@@ -332,6 +347,87 @@ pub fn apply(image: &mut Pixmap, filter: Filter, scale: f32) {
                 *image = bright;
             }
         }
+        Filter::ChannelSwap {
+            red,
+            green,
+            blue,
+            alpha,
+        } => stylize::channel_swap(image, [red, green, blue, alpha]),
+        Filter::ChannelSelector {
+            red,
+            green,
+            blue,
+            alpha,
+        } => stylize::channel_selector(image, [red, green, blue, alpha]),
+        Filter::ColourBanding { bands } => stylize::colour_banding(image, bands, scale),
+        Filter::ChromaKeying {
+            colour,
+            black_point,
+            white_point,
+            blur_passes,
+            adjacent_pixels,
+            threshold_matte,
+            threshold,
+        } => stylize::chroma_key(
+            image,
+            colour,
+            black_point,
+            white_point,
+            blur_passes,
+            adjacent_pixels,
+            threshold_matte,
+            threshold,
+            scale,
+        ),
+        Filter::IncreaseOpacity { factor } => {
+            let k = factor.clamp(1.0, 100.0);
+            map(image, |c| [c[0], c[1], c[2], c[3] * k]);
+        }
+        Filter::RemoveTransparency { threshold } => {
+            let t = threshold.clamp(0.0, 255.0) / 255.0;
+            map(image, |c| {
+                [c[0], c[1], c[2], if c[3] > t { 1.0 } else { 0.0 }]
+            });
+        }
+        Filter::MatteResize { radius } => stylize::matte_resize(image, radius, scale),
+        Filter::Dither {
+            magnitude,
+            correlate,
+        } => stylize::dither(image, magnitude, correlate),
+        Filter::Outline {
+            width,
+            colour,
+            outline_only,
+        } => stylize::outline(image, width, colour, outline_only, scale),
+        Filter::Posterize { levels } => stylize::posterize(image, levels),
+        Filter::GradientMap {
+            shadows,
+            highlights,
+            amount,
+        } => stylize::gradient_map(image, shadows, highlights, amount),
+        Filter::Vignette {
+            amount,
+            size,
+            softness,
+            colour,
+        } => stylize::vignette(image, amount, size, softness, colour),
+        Filter::ChromaticAberration { amount, angle } => {
+            stylize::chromatic_aberration(image, amount, angle, scale)
+        }
+        Filter::Halftone {
+            size,
+            angle,
+            colour,
+            source_colour,
+        } => stylize::halftone(image, size, angle, colour, source_colour, scale),
+        Filter::FindEdges { strength, colour } => stylize::find_edges(image, strength, colour),
+        Filter::Wave {
+            amplitude,
+            wavelength,
+            angle,
+            phase,
+            ..
+        } => stylize::wave(image, amplitude, wavelength, angle, phase, scale),
     }
 }
 
@@ -499,6 +595,8 @@ mod tests {
             if !matches!(
                 f,
                 Filter::ColourScale { .. }
+                    | Filter::ChannelSwap { .. }
+                    | Filter::ChannelSelector { .. }
                     | Filter::HueSaturation { .. }
                     | Filter::Contrast { .. }
                     | Filter::Gamma { .. }

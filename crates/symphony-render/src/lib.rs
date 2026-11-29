@@ -8,6 +8,7 @@ mod effects;
 mod filters;
 pub mod movie;
 pub mod paint;
+mod stylize;
 
 pub use tiny_skia::Pixmap;
 

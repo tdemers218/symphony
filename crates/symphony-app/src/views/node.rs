@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use symphony_core::{
-    filter::Filter,
+    filter::{Channel, Filter},
     graph::{BlendMode, BlurMode, Effect, Link, Node, NodeId, NodeKey, NodeKind},
     history::Edit,
     node_group::{GroupId, NodeGroups, Place},
@@ -952,14 +952,14 @@ fn filter_form(ui: &mut egui::Ui, filter: &mut Filter, invert_matte: &mut bool) 
         step: f64,
         text: &str,
         suffix: &str,
-    ) {
+    ) -> egui::Response {
         widgets::precise_slider(
             ui,
             egui::Slider::new(value, range)
                 .step_by(step)
                 .text(text)
                 .suffix(suffix),
-        );
+        )
     }
     let radius = |ui: &mut egui::Ui, r: &mut f32| slider(ui, r, 0.0..=128.0, 0.1, "Radius", " px");
     match filter {
@@ -1139,6 +1139,190 @@ fn filter_form(ui: &mut egui::Ui, filter: &mut Filter, invert_matte: &mut bool) 
                         }
                     });
             }
+        }
+        Filter::ChannelSwap {
+            red,
+            green,
+            blue,
+            alpha,
+        } => {
+            for (label, ch) in [
+                ("Red Channel From", red),
+                ("Green Channel From", green),
+                ("Blue Channel From", blue),
+                ("Alpha Channel From", alpha),
+            ] {
+                property_row(ui, label, |ui| {
+                    egui::ComboBox::from_id_salt(label)
+                        .selected_text(ch.title())
+                        .show_ui(ui, |ui| {
+                            for c in Channel::ALL {
+                                ui.selectable_value(ch, c, c.title());
+                            }
+                        });
+                });
+            }
+        }
+        Filter::ChannelSelector {
+            red,
+            green,
+            blue,
+            alpha,
+        } => {
+            ui.checkbox(red, "Red");
+            ui.checkbox(green, "Green");
+            ui.checkbox(blue, "Blue");
+            ui.checkbox(alpha, "Alpha").on_hover_text(
+                "Off: the image lands as if its alpha were red + green + blue, like a light.",
+            );
+        }
+        Filter::ColourBanding { bands } => {
+            for (i, band) in bands.iter_mut().enumerate() {
+                ui.push_id(i, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Colour {}", i + 1))
+                            .color(theme::TEXT_SECONDARY),
+                    );
+                    slider(ui, &mut band.threshold, 0.0..=100.0, 1.0, "Threshold", "");
+                    property_row(ui, "Colour", |ui| {
+                        super::colour_picker::swatch(ui, &mut band.colour)
+                    });
+                    slider(ui, &mut band.blur, 0.0..=64.0, 0.1, "Blur", " px");
+                });
+            }
+            hint(
+                ui,
+                "A colour covers parts at least as bright as its threshold. 100 leaves it out.",
+            );
+        }
+        Filter::ChromaKeying {
+            colour,
+            black_point,
+            white_point,
+            blur_passes,
+            adjacent_pixels,
+            threshold_matte,
+            threshold,
+        } => {
+            property_row(ui, "Colour", |ui| super::colour_picker::swatch(ui, colour));
+            slider(ui, black_point, 0.0..=1.0, 0.01, "Black Point", "")
+                .on_hover_text("Higher keys out more, pulling the edge in.");
+            slider(ui, white_point, 0.0..=1.0, 0.01, "White Point", "")
+                .on_hover_text("Higher keys out less, keeping more of the edge.");
+            slider(ui, blur_passes, 0.0..=10.0, 1.0, "Blur Passes", "");
+            slider(
+                ui,
+                adjacent_pixels,
+                0.0..=10.0,
+                0.5,
+                "Adjacent Pixels per Pass",
+                " px",
+            );
+            ui.checkbox(threshold_matte, "Threshold Matte")
+                .on_hover_text("Key out everything within the threshold, with a hard edge.");
+            if *threshold_matte {
+                slider(ui, threshold, 0.0..=1.0, 0.01, "Threshold", "");
+            }
+            hint(
+                ui,
+                "Set the colour to the background's own, with the dropper.",
+            );
+        }
+        Filter::IncreaseOpacity { factor } => {
+            slider(ui, factor, 1.0..=100.0, 0.1, "Factor", "×");
+        }
+        Filter::RemoveTransparency { threshold } => {
+            slider(ui, threshold, 0.0..=255.0, 1.0, "Threshold", "");
+            hint(ui, "Alpha above this turns solid; the rest turns clear.");
+        }
+        Filter::MatteResize { radius } => {
+            slider(ui, radius, -64.0..=64.0, 0.5, "Radius", " px");
+            hint(ui, "Positive grows the shape, negative shrinks it.");
+        }
+        Filter::Dither {
+            magnitude,
+            correlate,
+        } => {
+            slider(ui, magnitude, 0.0..=4.0, 0.01, "Magnitude", "");
+            ui.checkbox(correlate, "Correlate")
+                .on_hover_text("Change red, green and blue together, for truer colour.");
+        }
+        Filter::Outline {
+            width,
+            colour,
+            outline_only,
+        } => {
+            slider(ui, width, 0.0..=64.0, 0.5, "Width", " px");
+            property_row(ui, "Colour", |ui| super::colour_picker::swatch(ui, colour));
+            ui.checkbox(outline_only, "Outline Only")
+                .on_hover_text("Leave only the line, without the artwork inside.");
+        }
+        Filter::Posterize { levels } => {
+            slider(ui, levels, 2.0..=64.0, 1.0, "Levels", "");
+        }
+        Filter::GradientMap {
+            shadows,
+            highlights,
+            amount,
+        } => {
+            property_row(ui, "Shadows", |ui| {
+                super::colour_picker::swatch(ui, shadows)
+            });
+            property_row(ui, "Highlights", |ui| {
+                super::colour_picker::swatch(ui, highlights)
+            });
+            slider(ui, amount, 0.0..=1.0, 0.01, "Amount", "");
+        }
+        Filter::Vignette {
+            amount,
+            size,
+            softness,
+            colour,
+        } => {
+            slider(ui, amount, 0.0..=1.0, 0.01, "Amount", "");
+            slider(ui, size, 0.0..=1.5, 0.01, "Size", "");
+            slider(ui, softness, 0.0..=1.5, 0.01, "Softness", "");
+            property_row(ui, "Colour", |ui| super::colour_picker::swatch(ui, colour));
+            hint(
+                ui,
+                "Put it after the scene's last Composite to shade the whole picture.",
+            );
+        }
+        Filter::ChromaticAberration { amount, angle } => {
+            slider(ui, amount, 0.0..=64.0, 0.1, "Amount", " px");
+            slider(ui, angle, -180.0..=180.0, 1.0, "Angle", "°");
+        }
+        Filter::Halftone {
+            size,
+            angle,
+            colour,
+            source_colour,
+        } => {
+            slider(ui, size, 2.0..=64.0, 0.5, "Size", " px");
+            slider(ui, angle, -90.0..=90.0, 1.0, "Angle", "°");
+            ui.checkbox(source_colour, "Use Source Colour")
+                .on_hover_text("Dots in the artwork's own colours.");
+            if !*source_colour {
+                property_row(ui, "Colour", |ui| super::colour_picker::swatch(ui, colour));
+            }
+        }
+        Filter::FindEdges { strength, colour } => {
+            slider(ui, strength, 0.0..=4.0, 0.01, "Strength", "");
+            property_row(ui, "Colour", |ui| super::colour_picker::swatch(ui, colour));
+        }
+        Filter::Wave {
+            amplitude,
+            wavelength,
+            angle,
+            phase,
+            speed,
+        } => {
+            slider(ui, amplitude, 0.0..=128.0, 0.1, "Amplitude", " px");
+            slider(ui, wavelength, 2.0..=1000.0, 1.0, "Wavelength", " px");
+            slider(ui, angle, -180.0..=180.0, 1.0, "Direction", "°");
+            slider(ui, phase, -360.0..=360.0, 1.0, "Phase", "°");
+            slider(ui, speed, -90.0..=90.0, 0.5, "Speed", "°/frame")
+                .on_hover_text("Moves the waves on by itself, every frame.");
         }
     }
     ui.add_space(4.0);
@@ -3391,7 +3575,7 @@ pub fn kind_colour(kind: &NodeKind) -> egui::Color32 {
             .iter()
             .position(|f| f.title() == filter.title())
             .unwrap_or(0);
-        let shift = 0.76 + 0.032 * i as f32;
+        let shift = 0.72 + 0.56 * i as f32 / (Filter::ALL.len() - 1) as f32;
         let f = |v: f32| (v * shift).round().clamp(0.0, 255.0) as u8;
         return egui::Color32::from_rgb(f(204.0), f(158.0), f(206.0));
     }
@@ -5449,7 +5633,7 @@ fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
             "Effects",
             "Adds an adjustable grain texture to the input image.",
         ),
-        NodeKind::Effect(Effect::Filter { filter, .. }) => ("Filters", filter.description()),
+        NodeKind::Effect(Effect::Filter { filter, .. }) => (filter.group(), filter.description()),
         NodeKind::Display => (
             "Output",
             "Shows the final composite in Camera. Every scene starts with one.",
@@ -5483,7 +5667,10 @@ pub fn library(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                     "Motion",
                     "Compositing",
                     "Effects",
-                    "Filters",
+                    "Colour",
+                    "Light and Detail",
+                    "Matte",
+                    "Stylize",
                     "Output",
                 ] {
                     let items: Vec<_> = std::iter::once(drawing.clone())
