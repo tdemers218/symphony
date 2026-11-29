@@ -44,6 +44,8 @@ on the view under the pointer.
 | Animate mode | **Auto-key** |
 | Display node | **Camera** node in the Node view |
 | Toggle Full Screen | **Maximise view** (same `Ctrl+F`) |
+| Shift and Trace | **Align onion skins**: move or rotate the onion-skin ghosts to trace over them |
+| Contour Editor, Pencil Editor, Smooth Editor | **Line Editor** (`N`): select points and move them, or push, smooth, thicken and thin lines with a soft brush |
 
 ## Only in Symphony
 

@@ -3338,7 +3338,10 @@ impl SymphonyApp {
                 Command::ShowOnionAlignment,
                 "onion.align",
             )
-            .words("move reposition rotate scale offset ghost previous next")
+            .words(
+                "move reposition rotate scale offset ghost previous next shift and trace \
+                 shift trace tracing",
+            )
             .ctx(&canvas),
         );
         use views::guides::Perspective;
@@ -3667,9 +3670,17 @@ impl SymphonyApp {
                 "view" | "drawing" | "onion" | "chart" => (Kind::Action, canvas.to_vec()),
                 _ => (Kind::Action, Vec::new()),
             };
+            // Harmony's names for the same job, so its users find it.
+            let harmony = match a {
+                Action::ToolLineEditor => {
+                    " contour editor pencil editor centerline editor smooth editor reshape \
+                     points thickness width"
+                }
+                _ => "",
+            };
             out.push(
                 Entry::new(a.name(), kind, Command::Action(a), id)
-                    .words(&id.replace(['.', '_'], " "))
+                    .words(&format!("{}{harmony}", id.replace(['.', '_'], " ")))
                     .ctx(&ctx),
             );
         }

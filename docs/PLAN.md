@@ -151,7 +151,7 @@ continues.
 - ⬜ Preferences dialog (all tabs)
 - 🟡 Rotate, flip and zoom the canvas. Reset view. (Harmony toolbars and resets done; flipping the view still to do)
 - ⬜ Field guide, grid, rulers, safe areas, guides (including perspective guides)
-- ⬜ Light table and Shift & Trace
+- ✅ Light table and Shift & Trace (Symphony: **Align onion skins**)
 
 ### 4.2 Drawing
 - 🟡 Pressure and tilt input (macOS ✅)
@@ -171,7 +171,7 @@ continues.
   alignment; the letters become vector shapes, like Harmony's text after
   Break Apart. Still to do: re-editing committed text, Justify.)
 - 🟡 Stroke tool (invisible lines used for painting zones): invisible strokes exist (Close Gap makes them); the drawing tool is next
-- ⬜ Contour Editor (edit vector points and Béziers)
+- 🟡 Contour Editor (edit vector points and Béziers): the **Line Editor** selects and moves points, and pushes, smooths, thickens and thins lines
 - ⬜ Centerline Editor
 - ⬜ Pencil Editor (reshape thickness)
 - ⬜ Smooth Editor
