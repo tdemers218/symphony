@@ -130,9 +130,17 @@ the toolbar while it's on.
 | Canvas | Stage, surround and onion-skin colours; show strokes; preview all art layers |
 | Workflow and shortcuts | The shortcut profile, and every shortcut, with a filter |
 | Video | Whether movie export uses the OpenH264 codec, and downloading or removing it |
-| AI-free | The **Use no AI** switch (see below) |
+| AI-free | The **Use no AI** switch, and downloading or removing assisted-tool models (see below) |
 
-Symphony has no generative AI and no assisted tools, so nothing in it
-uses AI today. The **Use no AI** switch is there so it stays that way for
-you if optional assisted tools ever arrive. Read the
+Symphony has no generative AI: it never makes art, colours or poses for
+you. It has one optional **assisted tool**, Height Map's **Estimate**,
+which uses a small model to guess height from a picture. The model isn't
+included: download it from the AI-free page if you want it (99 MB), and
+remove it any time. It runs on your computer and never sends your work
+anywhere.
+
+**Use no AI** is on until you turn it off, and while it's on, assisted
+tools do nothing. The status bar shows the scene's record: **No AI used**,
+or **Assisted tools used** once an assisted tool has worked on it. That
+record is saved with the scene and never cleared. Read the
 [AI policy](../AI-POLICY.md).

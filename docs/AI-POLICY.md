@@ -7,7 +7,8 @@ exactly where AI is and isn't used, so you never have to guess.
 - **Symphony has no generative AI and no chatbots or language models (LLMs).**
   It never makes images, drawings, colours, poses, in-betweens or text for
   you, and it never will.
-- **Right now Symphony uses no AI at all.**
+- **Symphony has one assisted tool**, Height Map's Estimate (below). It
+  does nothing until you turn AI on and download its model.
 - If we ever add an *assisted* tool, one that uses a trained model to
   help with a chore (for example suggesting which zones to fill with which
   colour), it:
@@ -19,8 +20,11 @@ exactly where AI is and isn't used, so you never have to guess.
 - One switch, **Preferences → AI → Use no AI**, turns off every assisted
   tool at once. It's on by default.
 - Each scene records whether any assisted tool was ever used on it. If
-  none were, the scene shows **No AI used**, and that record goes with the
-  file, so you can show your work is entirely yours.
+  none were, the status bar shows **No AI used**, and that record goes
+  with the file, so you can show your work is entirely yours.
+- Models are never bundled. Each is downloaded only when you click
+  **Download** on Preferences → AI-free, straight from its publisher,
+  checked against a fixed SHA-256, and **Remove** deletes it again.
 
 ## What isn't AI
 Many tools in an animation app are ordinary algorithms that follow fixed
@@ -37,7 +41,7 @@ even with the switch on:
 ## Assisted tools list
 | Tool | What the model does | Runs where | Since |
 |---|---|---|---|
-| *(none)* | | | |
+| Height Map → Source → **Estimate** | [Depth Anything V2 Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Small) (Apache-2.0, 99 MB) guesses how near each part of the picture is. The node turns that into height, normals or shading you can adjust, and Custom, Inflate and Bevel do the same job without it. | Your computer's processor, through [candle](https://github.com/huggingface/candle) | The preview after 0.1.0-preview.4 |
 
 ## Why
 Animators deserve tools that respect their craft and their ownership. Some

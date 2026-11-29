@@ -17,6 +17,8 @@ struct RenderKey {
     hidden_text: Option<(Id, Vec<Id>)>,
     /// Sketch strength, in percent.
     sketch: u8,
+    /// Height Map estimates landed so far: a new one renders again.
+    assist: u64,
 }
 
 type Rendered = (RenderKey, Option<(u32, u32, Vec<u8>)>);
@@ -75,6 +77,7 @@ impl Cache {
             selection,
             hidden_text,
             sketch: (s.sketch_opacity() * 100.0).round() as u8,
+            assist: symphony_render::assist_generation(),
         };
         // Collect a finished render.
         if let Some((_, rx)) = &self.job {

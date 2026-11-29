@@ -119,7 +119,8 @@ network, through a web browser: no app, no account, no cloud.
 
 ## AI
 
-Symphony will never include generative AI. If optional assisted tools are
-ever added (for example, suggesting normal maps), they'll run on your
-computer, be off by default, be labelled, keep their results editable,
-and respect the **Use no AI** switch. See the [AI policy](../AI-POLICY.md).
+Symphony will never include generative AI. Assisted tools, like Height
+Map's Estimate, run on your computer, are off by default, are labelled,
+keep their results editable, and respect the **Use no AI** switch. More
+may come where they save a chore, such as live lighting from estimated
+heights. See the [AI policy](../AI-POLICY.md).

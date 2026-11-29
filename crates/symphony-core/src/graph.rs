@@ -228,6 +228,22 @@ impl Effect {
     }
 }
 
+impl Graph {
+    /// Any node here uses an assisted tool (docs/AI-POLICY.md), at its
+    /// own settings or at a key.
+    pub fn uses_assisted(&self) -> bool {
+        let assisted =
+            |e: &Effect| matches!(e, Effect::Filter { filter, .. } if filter.is_assisted());
+        self.nodes().any(|(id, n)| {
+            matches!(&n.kind, NodeKind::Effect(e) if assisted(e))
+                || self.keys(id).is_some_and(|keys| {
+                    keys.values()
+                        .any(|k| k.effect.as_ref().is_some_and(assisted))
+                })
+        })
+    }
+}
+
 /// The frame a Time effect shows on `frame`.
 pub fn retime(frame: u32, step: u32, offset: i32) -> u32 {
     let shifted = (i64::from(frame) + i64::from(offset)).max(0) as u32;

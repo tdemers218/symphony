@@ -421,8 +421,10 @@ pub fn apply(image: &mut Pixmap, filter: Filter, scale: f32) {
             source_colour,
         } => stylize::halftone(image, size, angle, colour, source_colour, scale),
         Filter::FindEdges { strength, colour } => stylize::find_edges(image, strength, colour),
-        // Refract reads the matte; the renderer passes it (lib.rs).
+        // Refract and a custom Height Map read the matte; the renderer
+        // passes it through `apply_reading`.
         Filter::Distort(d) => crate::distort::apply(image, d, None, scale),
+        Filter::HeightMap(h) => crate::height::apply(image, h, None, scale),
     }
 }
 
@@ -559,6 +561,16 @@ pub fn mix(original: &mut Pixmap, filtered: &Pixmap, matte: &Pixmap, inverted: b
             let (a, b) = (px[ch] as f32, f[i * 4 + ch] as f32);
             px[ch] = (a + (b - a) * k).round() as u8;
         }
+    }
+}
+
+/// A filter that reads its matte port as an input (Refract's height, a
+/// custom height map) rather than as a limit.
+pub fn apply_reading(image: &mut Pixmap, filter: Filter, matte: (&Pixmap, bool), scale: f32) {
+    match filter {
+        Filter::Distort(d) => crate::distort::apply(image, d, Some(matte), scale),
+        Filter::HeightMap(h) => crate::height::apply(image, h, Some(matte), scale),
+        other => apply(image, other, scale),
     }
 }
 

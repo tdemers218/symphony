@@ -200,6 +200,9 @@ pub enum Filter {
     /// Moves pixels around: Wave, Ripple, Twirl, Bulge, Turbulence,
     /// Turbulent Noise, Refract or Kaleidoscope (distort.rs).
     Distort(crate::distort::Distort),
+    /// A height for every pixel, then the height, its normals or the
+    /// artwork lit across it (height.rs).
+    HeightMap(crate::height::HeightMap),
 }
 
 /// A channel to read from (Channel Swap's choices).
@@ -259,7 +262,7 @@ pub struct Band {
 
 impl Filter {
     /// Every filter at its starting settings, in the Node Library's order.
-    pub const ALL: [Filter; 31] = [
+    pub const ALL: [Filter; 32] = [
         Filter::BrightnessContrast {
             brightness: 0.0,
             contrast: 20.0,
@@ -423,6 +426,20 @@ impl Filter {
             colour: [20, 20, 24, 255],
         },
         Filter::Distort(crate::distort::Distort::ALL[0]),
+        Filter::HeightMap(crate::height::HeightMap {
+            source: crate::height::HeightSource::Inflate,
+            width: 40.0,
+            smooth: 2.0,
+            invert: false,
+            strength: 2.0,
+            output: crate::height::HeightOutput::Shaded,
+            light_angle: 135.0,
+            light_elevation: 45.0,
+            intensity: 1.0,
+            ambient: 0.35,
+            light_colour: [255, 250, 240, 255],
+            bands: 0.0,
+        }),
     ];
 
     /// Whether Harmony 27 has this filter (the rest are Symphony's own).
@@ -457,9 +474,12 @@ impl Filter {
             | Dither { .. }
             | Posterize { .. }
             | GradientMap { .. } => "Colour",
-            Glow { .. } | Shadow { .. } | Bloom { .. } | Median { .. } | UnsharpMask { .. } => {
-                "Light and Detail"
-            }
+            Glow { .. }
+            | Shadow { .. }
+            | Bloom { .. }
+            | Median { .. }
+            | UnsharpMask { .. }
+            | HeightMap(_) => "Light and Detail",
             LuminanceThreshold { .. }
             | ChromaKeying { .. }
             | IncreaseOpacity { .. }
@@ -490,7 +510,16 @@ impl Filter {
     /// Reads the matte port as an input (Distort's Refract), rather than
     /// as a limit on what changes.
     pub fn reads_matte(self) -> bool {
-        matches!(self, Filter::Distort(d) if d.reads_matte())
+        match self {
+            Filter::Distort(d) => d.reads_matte(),
+            Filter::HeightMap(h) => h.source == crate::height::HeightSource::Custom,
+            _ => false,
+        }
+    }
+
+    /// Uses a trained model (docs/AI-POLICY.md).
+    pub fn is_assisted(self) -> bool {
+        matches!(self, Filter::HeightMap(h) if h.source.is_assisted())
     }
 
     /// Harmony's node name.
@@ -527,6 +556,7 @@ impl Filter {
             Filter::Halftone { .. } => "Halftone",
             Filter::FindEdges { .. } => "Find Edges",
             Filter::Distort(_) => "Distort",
+            Filter::HeightMap(_) => "Height Map",
         }
     }
 
@@ -580,6 +610,9 @@ impl Filter {
             Filter::Distort(_) => {
                 "Waves, ripples, twirls, bulges, turbulence, noise, refraction or a kaleidoscope."
             }
+            Filter::HeightMap(_) => {
+                "Gives artwork height, then shows it, its normals, or lights the artwork."
+            }
         }
     }
 
@@ -630,6 +663,10 @@ impl Filter {
                 "distort distortion wave warp ripple water heat haze wobble twirl swirl twist \
                  bulge pinch spherize fisheye turbulence turbulent noise perlin simplex clouds \
                  refract glass lens kaleidoscope mirror displace"
+            }
+            Filter::HeightMap(_) => {
+                "height map depth bump normal map light lighting shade shading relief \
+                 inflate bevel emboss 3d volume rim"
             }
         }
     }
@@ -1033,6 +1070,7 @@ impl Filter {
                 colour: c(colour, o),
             },
             (Distort(a), Distort(b)) => Distort(a.between(b, t)),
+            (HeightMap(a), HeightMap(b)) => HeightMap(a.between(b, t)),
             // Channel choices and switches hold until the next key.
             _ => self,
         }

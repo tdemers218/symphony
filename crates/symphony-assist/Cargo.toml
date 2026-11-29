@@ -1,0 +1,15 @@
+[package]
+name = "symphony-assist"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Symphony's assisted tools: small trained models that run on this computer, off until the artist turns them on (docs/AI-POLICY.md)."
+
+[dependencies]
+# Pure-Rust inference on the processor: no Python, no CUDA, no separate
+# runtime to install, the same on macOS, Windows and Linux.
+candle = { package = "candle-core", version = "0.11.1" }
+candle-nn = "0.11.1"
+# Downloads, as the launcher does them: timeouts, then a SHA-256 check.
+sha2 = "0.11"
+ureq = "3"

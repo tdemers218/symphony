@@ -1324,15 +1324,26 @@ fn filter_form(ui: &mut egui::Ui, filter: &mut Filter, invert_matte: &mut bool) 
             property_row(ui, "Colour", |ui| super::colour_picker::swatch(ui, colour));
         }
         Filter::Distort(d) => distort_form(ui, d),
+        Filter::HeightMap(hm) => height_form(ui, hm),
     }
     ui.add_space(4.0);
     if filter.reads_matte() {
-        ui.checkbox(invert_matte, "Invert Matte")
-            .on_hover_text("Bend through what the matte doesn't cover instead.");
-        hint(
-            ui,
-            "Connect the shape to look through (glass, water) to the second port.",
-        );
+        if matches!(filter, Filter::HeightMap(_)) {
+            ui.checkbox(invert_matte, "Invert Map")
+                .on_hover_text("Dark parts high and bright parts low instead.");
+            hint(
+                ui,
+                "Connect your height map to the second port: an imported picture, a \
+                 drawing or a Gradient. Brighter is higher.",
+            );
+        } else {
+            ui.checkbox(invert_matte, "Invert Matte")
+                .on_hover_text("Bend through what the matte doesn't cover instead.");
+            hint(
+                ui,
+                "Connect the shape to look through (glass, water) to the second port.",
+            );
+        }
         return;
     }
     ui.checkbox(invert_matte, "Invert Matte").on_hover_text(
@@ -1342,6 +1353,110 @@ fn filter_form(ui: &mut egui::Ui, filter: &mut Filter, invert_matte: &mut bool) 
         ui,
         "Connect a matte to the second port to change only part of the image.",
     );
+}
+
+fn height_form(ui: &mut egui::Ui, hm: &mut symphony_core::height::HeightMap) {
+    use symphony_core::height::{HeightOutput, HeightSource};
+    let slider = |ui: &mut egui::Ui,
+                  value: &mut f32,
+                  range: std::ops::RangeInclusive<f32>,
+                  step: f64,
+                  text: &str,
+                  suffix: &str| {
+        widgets::precise_slider(
+            ui,
+            egui::Slider::new(value, range)
+                .step_by(step)
+                .text(text)
+                .suffix(suffix),
+        )
+    };
+    property_row(ui, "Source", |ui| {
+        egui::ComboBox::from_id_salt("height-source")
+            .selected_text(hm.source.title())
+            .show_ui(ui, |ui| {
+                for source in HeightSource::ALL {
+                    ui.selectable_value(&mut hm.source, source, source.title());
+                }
+            });
+    });
+    match hm.source {
+        HeightSource::Inflate | HeightSource::Bevel => {
+            slider(ui, &mut hm.width, 1.0..=400.0, 0.5, "Width", " px")
+                .on_hover_text("How far in from the outline the height rises.");
+        }
+        HeightSource::Custom => {}
+        HeightSource::Estimate => {
+            use symphony_assist::{enabled, installed, DEPTH};
+            // Assisted tools are marked wherever they appear (AI-POLICY).
+            let state = if !enabled() {
+                "Assisted: off while Use no AI is on (Preferences → AI-free). Shows \
+                 Inflate until then."
+            } else if !installed(&DEPTH) {
+                "Assisted: download the depth model in Preferences → AI-free. Shows \
+                 Inflate until then."
+            } else if symphony_render::assist_pending() {
+                "Assisted: working out heights on this computer…"
+            } else {
+                "Assisted: a downloaded model guesses height from the picture, on this \
+                 computer only."
+            };
+            hint(ui, state);
+            slider(ui, &mut hm.width, 1.0..=400.0, 0.5, "Width", " px")
+                .on_hover_text("Inflate's width, shown until the estimate is ready.");
+        }
+    }
+    slider(ui, &mut hm.smooth, 0.0..=64.0, 0.5, "Smooth", " px");
+    ui.checkbox(&mut hm.invert, "Invert")
+        .on_hover_text("High becomes low: dents instead of bumps.");
+    ui.add_space(4.0);
+    widgets::segmented(
+        ui,
+        "height-output",
+        &mut hm.output,
+        &HeightOutput::ALL.map(|o| (o, o.title())),
+        false,
+    );
+    match hm.output {
+        HeightOutput::Height => hint(
+            ui,
+            "White is high. Feed it to Refract, Variable blur or anything that takes a matte.",
+        ),
+        HeightOutput::Normals => {
+            slider(ui, &mut hm.strength, 0.0..=10.0, 0.05, "Strength", "");
+            hint(ui, "A normal map, as 3D apps read them.");
+        }
+        HeightOutput::Shaded => {
+            slider(ui, &mut hm.strength, 0.0..=10.0, 0.05, "Strength", "")
+                .on_hover_text("How steep the surface is.");
+            slider(
+                ui,
+                &mut hm.light_angle,
+                0.0..=360.0,
+                1.0,
+                "Light Angle",
+                "°",
+            )
+            .on_hover_text("Where the light comes from: 0 is the right, 90 the top.");
+            slider(
+                ui,
+                &mut hm.light_elevation,
+                0.0..=90.0,
+                1.0,
+                "Elevation",
+                "°",
+            )
+            .on_hover_text("0 grazes the surface, 90 shines straight down.");
+            slider(ui, &mut hm.intensity, 0.0..=4.0, 0.01, "Intensity", "");
+            slider(ui, &mut hm.ambient, 0.0..=1.0, 0.01, "Ambient", "")
+                .on_hover_text("Light that reaches every part, even facing away.");
+            property_row(ui, "Light Colour", |ui| {
+                super::colour_picker::swatch(ui, &mut hm.light_colour)
+            });
+            slider(ui, &mut hm.bands, 0.0..=8.0, 1.0, "Bands", "")
+                .on_hover_text("0: smooth shading. 2 or more: flat cel bands.");
+        }
+    }
 }
 
 fn distort_form(ui: &mut egui::Ui, d: &mut symphony_core::distort::Distort) {

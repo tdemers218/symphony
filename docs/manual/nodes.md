@@ -163,10 +163,44 @@ search (`Tab`) for a name or for what you want, such as *sepia*,
 | Median | Smooths noise and keeps edges. |
 | Unsharp Mask | Sharpens: amount, radius, and a threshold below which nothing changes. |
 
+| Height Map | Gives the artwork height, then shows the height, its normals, or the artwork lit by a light. See [Height Map](#height-map). |
+
 **Glow and Shadow replace the image** with the glow or the shadow, as in
 Harmony. Connect the drawing to the composite a second time, in front,
 to see it over its glow or shadow. **Multiplicative** multiplies the
 result onto what's behind it.
+
+### Height Map
+
+**Height Map** gives every pixel of the artwork a height, then shows one
+of three **Outputs**:
+
+- **Height**: grey, white highest. Feed it to Distort's Refract, Blur's
+  Variable, or anything that takes a matte.
+- **Normals**: a normal map, as 3D apps read them.
+- **Shaded**: the artwork lit by a light across that surface. Set the
+  **Light Angle** (0 is from the right, 90 from the top), **Elevation**,
+  **Intensity**, **Ambient** light and **Light Colour**. **Bands** of 2 or
+  more give flat cel shading instead of smooth. **Strength** sets how steep
+  the surface looks.
+
+The height comes from a **Source**:
+
+| Source | Height from |
+| --- | --- |
+| Custom | Your own map, connected to the second port: an imported picture, a drawing or a Gradient. Brighter is higher; **Invert Map** flips it. |
+| Inflate | The artwork's outline, rounded up like a balloon over **Width** pixels. |
+| Bevel | The outline too, sloping up over **Width** and flat on top. |
+| Estimate (assisted) | A small model's guess from the picture. See below. |
+
+**Smooth** softens the height, and **Invert** turns bumps into dents.
+
+**Estimate** is an assisted tool ([AI policy](../AI-POLICY.md)). It does
+nothing until you turn off **Use no AI** and download the depth model on
+Preferences → AI-free (99 MB, Apache-2.0). It runs on your computer and
+takes about a second the first time it sees each picture; until it's
+done, and whenever AI is off, the node shows Inflate. Exports wait for
+it. Using it marks the scene **Assisted tools used**.
 
 ### Matte
 

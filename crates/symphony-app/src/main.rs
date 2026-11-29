@@ -305,6 +305,8 @@ struct SymphonyApp {
     layouts: Vec<(Workspace, DockState<View>)>,
     profile: Profile,
     use_no_ai: bool,
+    /// Assisted-tool model downloads (Preferences → AI-free).
+    models: panels::Models,
     pen: Option<PenInput>,
     /// Pen samples taken early by `raw_input_hook`, for this frame's canvas.
     pen_backlog: Vec<PenSample>,
@@ -639,6 +641,11 @@ fn save_project(scene: &Scene, path: &std::path::Path, create: bool) -> Result<(
     symphony_io::save(scene, path).map_err(|e| e.0)
 }
 
+/// Where downloaded assisted-tool models live (docs/AI-POLICY.md).
+fn models_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("Symphony").join("models"))
+}
+
 fn recovery_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("Symphony").join("recovery"))
 }
@@ -648,6 +655,9 @@ impl SymphonyApp {
         #[cfg(target_os = "macos")]
         app_icon::set_dock_icon();
         theme::apply(&cc.egui_ctx);
+        if let Some(dir) = models_dir() {
+            symphony_assist::set_dir(dir);
+        }
         // Search looks in the guide once this is built (off the UI thread).
         guide_search::warm();
         // Dark window frame on every OS (DESIGN D12.3).
@@ -1161,6 +1171,7 @@ impl SymphonyApp {
             layouts,
             profile,
             use_no_ai,
+            models: panels::Models::default(),
             pen,
             pen_backlog: Vec::new(),
             camera: {
@@ -2930,6 +2941,19 @@ impl SymphonyApp {
         }
     }
 
+    /// Keep assisted tools in step with **Use no AI**, record on the scene
+    /// when one is used (docs/AI-POLICY.md), and look again while a
+    /// Height Map estimate is being worked out.
+    fn assisted_tools(&mut self, ctx: &egui::Context) {
+        symphony_assist::set_enabled(!self.use_no_ai);
+        if !self.use_no_ai && !self.s.doc.assisted && self.s.doc.graph.uses_assisted() {
+            self.s.doc.assisted = true;
+        }
+        if symphony_render::assist_pending() || self.models.busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+    }
+
     fn status_bar(&mut self, ui: &mut egui::Ui, device: Option<&DeviceInfo>) {
         let dense = |ui: &mut egui::Ui, text: String, colour: egui::Color32| {
             ui.label(egui::RichText::new(text).font(theme::dense()).color(colour));
@@ -2943,6 +2967,16 @@ impl SymphonyApp {
                     "{} × {} · {} fps",
                     s.doc.settings.width, s.doc.settings.height, s.doc.settings.fps
                 ),
+                theme::TEXT_SECONDARY,
+            );
+            // The scene's AI record (docs/AI-POLICY.md).
+            dense(
+                ui,
+                if s.doc.assisted {
+                    "Assisted tools used".into()
+                } else {
+                    "No AI used".into()
+                },
                 theme::TEXT_SECONDARY,
             );
             if s.doc.column(s.selected).is_some_and(|column| column.locked) {
@@ -4937,6 +4971,7 @@ impl eframe::App for SymphonyApp {
         if let Some(rgb) = screen_colour::take(ui.ctx(), &self.s.key) {
             self.s.use_screen_colour(rgb);
         }
+        self.assisted_tools(ui.ctx());
         self.frame_ui(ui, frame);
         perf_log(start.elapsed());
         eframe::egui_wgpu::perf_ui_end();
@@ -5451,7 +5486,9 @@ impl SymphonyApp {
                                         panels::prefs_workflow(ui, &mut self.profile)
                                     }
                                     PrefsPage::Video => self.video_preferences(ui),
-                                    PrefsPage::Ai => panels::prefs_ai(ui, &mut self.use_no_ai),
+                                    PrefsPage::Ai => {
+                                        panels::prefs_ai(ui, &mut self.use_no_ai, &mut self.models)
+                                    }
                                 }
                             })
                         });

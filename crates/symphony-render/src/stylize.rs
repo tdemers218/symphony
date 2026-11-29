@@ -266,7 +266,7 @@ fn transform_line(f: &[f32], d: &mut [f32], arg: &mut [usize], v: &mut [usize], 
 /// How far each pixel is from the nearest `inside` pixel (in pixels), and
 /// that pixel's index. Exact Euclidean distance, in linear time, so wide
 /// outlines stay round and fast.
-fn distance(inside: &[bool], w: usize, h: usize) -> (Vec<f32>, Vec<usize>) {
+pub(crate) fn distance(inside: &[bool], w: usize, h: usize) -> (Vec<f32>, Vec<usize>) {
     let n = w.max(h);
     let (mut f, mut d) = (vec![0.0; n], vec![0.0; n]);
     let (mut arg, mut v) = (vec![0; n], vec![0; n]);

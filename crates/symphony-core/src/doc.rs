@@ -200,6 +200,10 @@ pub struct Scene {
     /// Pictures and notes to work from (reference.rs). Never rendered.
     #[serde(default, skip_serializing_if = "crate::reference::Board::is_empty")]
     pub reference: crate::reference::Board,
+    /// An assisted tool (docs/AI-POLICY.md) was used on this scene at some
+    /// point. Never cleared, so "No AI used" can be trusted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assisted: bool,
     pub composite: NodeId,
     pub display: NodeId,
     #[serde(default = "default_camera_fov")]
@@ -359,6 +363,7 @@ impl Scene {
             node_positions: BTreeMap::new(),
             node_groups: Default::default(),
             reference: Default::default(),
+            assisted: false,
             custom_wiring: false,
             layers: Vec::new(),
             drawings: BTreeMap::new(),

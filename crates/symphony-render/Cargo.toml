@@ -5,7 +5,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["assisted"]
+# Height Map's Estimate (docs/AI-POLICY.md): builds the model runner in.
+# The model itself is downloaded only when the artist asks.
+assisted = ["dep:symphony-assist"]
+
 [dependencies]
+symphony-assist = { path = "../symphony-assist", optional = true }
 # Stamping a drawing's textured strokes in parallel.
 rayon = "1"
 symphony-core = { path = "../symphony-core" }

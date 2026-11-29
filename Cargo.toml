@@ -6,6 +6,7 @@ members = [
     "crates/symphony-vector",
     "crates/symphony-io",
     "crates/symphony-render",
+    "crates/symphony-assist",
     "crates/symphony-pen",
     "crates/symphony-pentest",
     "crates/symphony-ui",

@@ -1654,10 +1654,134 @@ pub fn prefs_workflow(ui: &mut egui::Ui, profile: &mut Profile) {
     );
 }
 
+/// Downloads of assisted-tool models, running on worker threads.
+#[derive(Default)]
+pub struct Models {
+    jobs: Vec<ModelJob>,
+    /// The last thing that went wrong, per model title.
+    errors: Vec<(&'static str, String)>,
+}
+
+struct ModelJob {
+    title: &'static str,
+    done: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    result: std::sync::mpsc::Receiver<Result<(), String>>,
+}
+
+impl Models {
+    pub fn busy(&self) -> bool {
+        !self.jobs.is_empty()
+    }
+
+    fn start(&mut self, model: &'static symphony_assist::ModelInfo) {
+        use std::sync::atomic::{AtomicBool, AtomicU64};
+        let done = std::sync::Arc::new(AtomicU64::new(0));
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (d, c) = (done.clone(), cancel.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(symphony_assist::download(model, &d, &c));
+        });
+        self.errors.retain(|(t, _)| *t != model.title);
+        self.jobs.push(ModelJob {
+            title: model.title,
+            done,
+            cancel,
+            result: rx,
+        });
+    }
+
+    fn collect(&mut self) {
+        let mut finished = Vec::new();
+        self.jobs.retain(|job| match job.result.try_recv() {
+            Ok(result) => {
+                finished.push((job.title, result));
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(_) => false,
+        });
+        for (title, result) in finished {
+            if let Err(e) = result {
+                self.errors.push((title, e));
+            }
+        }
+    }
+}
+
+fn megabytes(bytes: u64) -> String {
+    format!("{} MB", (bytes as f64 / 1_000_000.0).round())
+}
+
 /// Preferences > AI.
-pub fn prefs_ai(ui: &mut egui::Ui, use_no_ai: &mut bool) {
+pub fn prefs_ai(ui: &mut egui::Ui, use_no_ai: &mut bool, models: &mut Models) {
+    use std::sync::atomic::Ordering;
+    models.collect();
     widgets::checkbox(ui, use_no_ai, "Use no AI");
-    hint(ui, "Symphony has no generative AI. It has no assisted tools yet either, so nothing in it uses AI. Search understands plain words with a hand-written word list, not AI.");
+    hint(ui, "Symphony has no generative AI: it never makes art, colours or poses for you. Search understands plain words with a hand-written word list, not AI. With this on, assisted tools do nothing.");
+    ui.add_space(12.0);
+    ui.label(egui::RichText::new("Assisted tools").strong());
+    hint(ui, "Small models that help with a chore, run on this computer and never send your work anywhere. Symphony doesn't include them: download one only if you want it, and remove it any time.");
+    for model in symphony_assist::MODELS {
+        ui.add_space(8.0);
+        egui::Frame::new()
+            .fill(theme::BG_RAISED)
+            .corner_radius(theme::RADIUS_CONTROL)
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(egui::RichText::new(model.title).strong());
+                ui.label(model.purpose);
+                hint(
+                    ui,
+                    &format!(
+                        "Used by {}. {}. Licence {}. {}",
+                        model.used_by,
+                        megabytes(model.bytes),
+                        model.licence,
+                        model.hardware
+                    ),
+                );
+                ui.hyperlink_to("Model page", model.page);
+                let job = models
+                    .jobs
+                    .iter()
+                    .find(|j| j.title == model.title)
+                    .map(|j| (j.done.load(Ordering::Relaxed), j.cancel.clone()));
+                ui.horizontal(|ui| {
+                    if let Some((done, cancel)) = job {
+                        ui.add(
+                            egui::ProgressBar::new(done as f32 / model.bytes.max(1) as f32)
+                                .desired_width(180.0)
+                                .text(format!("{} of {}", megabytes(done), megabytes(model.bytes))),
+                        );
+                        if ui.button("Stop").clicked() {
+                            cancel.store(true, Ordering::Relaxed);
+                        }
+                    } else if symphony_assist::installed(model) {
+                        ui.label("Downloaded");
+                        if ui.button("Remove").clicked() {
+                            if let Err(e) = symphony_assist::remove(model) {
+                                models.errors.push((model.title, e));
+                            }
+                        }
+                    } else if ui
+                        .button(format!("Download ({})", megabytes(model.bytes)))
+                        .on_hover_text(format!("From {}", model.page))
+                        .clicked()
+                    {
+                        models.start(model);
+                    }
+                });
+                if let Some((_, e)) = models.errors.iter().find(|(t, _)| *t == model.title) {
+                    ui.colored_label(theme::STATE_DANGER, e);
+                }
+                if *use_no_ai && symphony_assist::installed(model) {
+                    hint(ui, "Downloaded, but off while Use no AI is on.");
+                }
+            });
+    }
     ui.hyperlink_to(
         "How Symphony uses AI",
         "https://github.com/tdemers218/symphony/blob/main/docs/AI-POLICY.md",

@@ -68,8 +68,7 @@ fn to_pixels(image: &Pixmap, p: [f32; 2], scale: f32) -> (f32, f32) {
 }
 
 /// Refract's height map: the matte's coverage, softened over `radius`
-/// pixels so the surface curves. Softened in floats: 8-bit steps would
-/// show as grain once the slope bends the picture.
+/// stage pixels so the surface curves.
 fn heights(matte: &Pixmap, radius: f32, scale: f32) -> Vec<f32> {
     let (w, h) = (matte.width() as usize, matte.height() as usize);
     let mut v: Vec<f32> = matte
@@ -79,11 +78,19 @@ fn heights(matte: &Pixmap, radius: f32, scale: f32) -> Vec<f32> {
         .iter()
         .map(|p| f32::from(p[3]) / 255.0)
         .collect();
+    blur_floats(&mut v, w, h, radius * scale);
+    v
+}
+
+/// A soft blur of `pixels` reach over a `w` x `h` grid of floats. Done in
+/// floats: 8-bit steps would show as grain once a slope bends or lights
+/// the picture.
+pub(crate) fn blur_floats(v: &mut [f32], w: usize, h: usize, pixels: f32) {
     // Three box passes each way approximate a Gaussian.
-    let sigma = (radius * scale / 2.0).max(0.0);
+    let sigma = (pixels / 2.0).max(0.0);
     let r = (((1.0 + sigma * sigma * 4.0).sqrt() - 1.0) / 2.0).round() as usize;
-    if r == 0 {
-        return v;
+    if r == 0 || w == 0 || h == 0 {
+        return;
     }
     let mut line = Vec::new();
     for _ in 0..3 {
@@ -105,7 +112,6 @@ fn heights(matte: &Pixmap, radius: f32, scale: f32) -> Vec<f32> {
             }
         }
     }
-    v
 }
 
 pub fn apply(image: &mut Pixmap, distort: Distort, matte: Option<(&Pixmap, bool)>, scale: f32) {

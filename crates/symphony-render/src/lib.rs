@@ -8,6 +8,7 @@ pub mod checkpoint;
 mod distort;
 mod effects;
 mod filters;
+mod height;
 pub mod movie;
 mod noise;
 pub mod paint;
@@ -18,6 +19,7 @@ pub use tiny_skia::Pixmap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use height::{assist_generation, assist_pending, wait_for_assist};
 use image::RgbaImage;
 use symphony_core::doc::Scene;
 use symphony_core::graph::{BlurMode, Effect, RenderCommand, RenderItem};
@@ -252,12 +254,10 @@ fn render_display(
                 };
                 let mut image = layers.pop()?;
                 match (filter, matte) {
-                    // Refract bends through its matte instead of being
-                    // limited by it.
-                    (symphony_core::filter::Filter::Distort(d), Some((matte, inverted)))
-                        if d.reads_matte() =>
-                    {
-                        distort::apply(&mut image, d, Some((&matte, inverted)), k)
+                    // Refract bends through its matte, and a custom
+                    // Height Map reads it, instead of being limited by it.
+                    (f, Some((matte, inverted))) if f.reads_matte() => {
+                        filters::apply_reading(&mut image, f, (&matte, inverted), k)
                     }
                     (_, Some((matte, inverted))) => {
                         let mut filtered = image.clone();
@@ -746,6 +746,17 @@ pub struct Exported {
 /// on disk as soon as it's rendered, and exporting the same scene again
 /// to the same place continues from there.
 pub fn export(
+    scene: &Scene,
+    job: &ExportJob,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(u32, u32),
+) -> Result<Exported, String> {
+    // Height Map estimates are worked out for every frame, not shown as
+    // Inflate while they're pending.
+    wait_for_assist(|| export_frames(scene, job, cancel, progress))
+}
+
+fn export_frames(
     scene: &Scene,
     job: &ExportJob,
     cancel: &AtomicBool,
