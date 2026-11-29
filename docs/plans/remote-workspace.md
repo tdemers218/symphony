@@ -212,3 +212,34 @@ screenshots. Still worth doing on real phones (iPhone Safari, Android
 Chrome) as Milestone 2 lands.
 
 `getrandom` is already in the tree. The local address comes from the standard library (the address of a UDP socket "connected" to a private test address; nothing is sent).
+
+## Milestone 2 as built (2026-11-29)
+
+`remote/panels.rs` is the panel registry: each panel's state is plain
+JSON, made at most once a frame and only while a device listens, and
+sent only when its fingerprint changes. Actions are checked there:
+
+- **Brushes** sends each preset's numbers (sizes, stencil, tips), and the
+  page draws the same sample stroke as Tool Properties on a canvas. So
+  there are no preview images to render, cache or send, and no worker.
+- **Colours** edits go through `Session::set_swatch`, which merges a
+  drag into one undo step per swatch. Picking a colour is the search
+  command `SelectSwatch`.
+- **Playback** buttons and presets come back to the app as the same
+  `search::Command`s the menu and search run (`Request::Command`), so a
+  phone can't do anything the desktop couldn't.
+- **Search** runs the desktop's ranking (phrases, then `search::rank`).
+  It leaves out what needs the computer itself (file dialogs, the
+  manual, the updater) and marks results that are hard to take back
+  (`panels::needs_confirm`). The desktop refuses those without
+  `confirmed`, whatever the page does.
+
+`scripts/remote-browser.sh` checks all of it in headless Chrome at iPhone
+size against the real app (16 checks, with screenshots). Doing that found
+a desktop bug: Tool Properties' sliders rounded untouched values to their
+step, so a preset read as "Changed from" as soon as it was shown.
+
+Not done from the Milestone 2 list: timings in `scripts/perf.sh` with two
+devices connected, and the scene key on messages (a phone's commands
+already act on whatever scene is open, and every panel resends when it
+changes).

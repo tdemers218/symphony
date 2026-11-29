@@ -2,14 +2,15 @@
 //! as extra panels, through their web browser on the local network. No
 //! app, no account, no cloud.
 //!
-//! Milestone 1: pairing by QR code, every message sealed with a key that
-//! only travels inside the QR code, and one panel, the tool size, kept in
-//! step both ways.
+//! Pairing is by QR code, and every message is sealed with a key that only
+//! travels inside the QR code. Panels (remote/panels.rs): the tool size,
+//! brushes, colours and playback, kept in step both ways, plus search.
 //!
 //! Nothing runs until the artist starts it (Preferences → Devices, or
 //! "Connect device" in search). The interface thread only reads a channel
 //! and, while a device listens, sends what changed.
 
+pub mod panels;
 pub mod seal;
 mod server;
 
@@ -22,7 +23,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::session::{Session, Tool};
+use crate::presets::Presets;
+use crate::search::Command;
+use crate::session::Session;
+pub use panels::Ctx;
 use seal::KEY_LEN;
 pub use server::CODE_LIFE;
 
@@ -45,8 +49,21 @@ impl TrustedDevice {
     }
 }
 
-/// Panels a device can show (Milestone 1: one).
-pub const PANEL_SIZE: &str = "tool-size";
+/// What the app does for devices, after `poll`: things only it can do.
+#[derive(Debug, PartialEq)]
+pub enum Request {
+    /// Run this, as if chosen in search (playback buttons, presets...).
+    Command(Command),
+    /// Search for this device; answer with `Remote::results`.
+    Search { id: String, query: String },
+    /// Run a search result, found again by query and key. The app checks
+    /// `panels::needs_confirm` against `confirmed`.
+    Run {
+        query: String,
+        key: String,
+        confirmed: bool,
+    },
+}
 
 #[derive(Default)]
 pub struct Remote {
@@ -162,11 +179,13 @@ impl Remote {
         }
     }
 
-    /// Apply what devices sent (at most 64 messages a frame). Returns true
-    /// when the trusted list changed and should be saved.
-    pub fn poll(&mut self, s: &mut Session) -> bool {
+    /// Apply what devices sent (at most 64 messages a frame): simple
+    /// edits happen here, the rest comes back as requests for the app.
+    /// New trusted devices are saved with the other settings.
+    pub fn poll(&mut self, s: &mut Session, presets: &Presets) -> Vec<Request> {
+        let mut out = Vec::new();
         let Some((_, rx)) = &self.server else {
-            return false;
+            return out;
         };
         let mut events = Vec::new();
         while events.len() < 64 {
@@ -175,7 +194,6 @@ impl Remote {
                 Err(_) => break,
             }
         }
-        let mut trusted_changed = false;
         for event in events {
             match event {
                 server::Event::Paired { id, name, key } => {
@@ -184,7 +202,6 @@ impl Remote {
                         name,
                         key: seal::to_url(&key),
                     });
-                    trusted_changed = true;
                 }
                 server::Event::Connected { id, to } => {
                     // A forgotten device that was mid-handshake: hang up.
@@ -197,86 +214,100 @@ impl Remote {
                     self.sent.retain(|(d, _), _| *d != id);
                 }
                 server::Event::Subscribe { id, panel } => {
-                    if let Some((_, panels)) = self.connected.get_mut(&id) {
-                        panels.insert(panel.clone());
+                    if let (Some((_, subscribed)), true) = (
+                        self.connected.get_mut(&id),
+                        panels::ALL.contains(&panel.as_str()),
+                    ) {
+                        subscribed.insert(panel.clone());
                         // Send it fresh.
                         self.sent.remove(&(id, panel));
                     }
                 }
-                server::Event::Set { prop, value } => apply(s, &prop, value),
+                server::Event::Set { prop, value } => {
+                    if prop == "tool.size" && panels::sized(s.tool) {
+                        s.scale_tool_size(|_| value as f32);
+                    }
+                }
+                server::Event::Act { panel, action } => {
+                    if let Some(cmd) = panels::act(&panel, &action, s, presets) {
+                        out.push(Request::Command(cmd));
+                    }
+                }
+                server::Event::Search { id, query } => out.push(Request::Search { id, query }),
+                server::Event::Run {
+                    query,
+                    key,
+                    confirmed,
+                } => out.push(Request::Run {
+                    query,
+                    key,
+                    confirmed,
+                }),
                 server::Event::Refused(why) => self.notice = Some((why, Instant::now())),
             }
         }
-        trusted_changed
+        out
     }
 
-    /// Send each listening device what changed in its panels.
-    pub fn publish(&mut self, s: &Session) {
+    /// Send each listening device what changed in its panels. Each panel's
+    /// state is made at most once a frame, and only if someone listens.
+    pub fn publish(&mut self, c: Ctx) {
         if self.connected.is_empty() {
             return;
         }
-        let (fingerprint, state) = tool_size(s);
-        for (id, (to, panels)) in &self.connected {
-            if !panels.contains(PANEL_SIZE) {
-                continue;
-            }
-            let key = (id.clone(), PANEL_SIZE.to_owned());
-            if self.sent.get(&key) == Some(&fingerprint) {
-                continue;
-            }
-            let message = serde_json::json!({
-                "kind": "snapshot",
-                "panel": PANEL_SIZE,
-                "state": state,
-            });
-            if to.send(message.to_string()).is_ok() {
-                self.sent.insert(key, fingerprint);
+        let mut made: HashMap<&str, Option<(u64, serde_json::Value)>> = HashMap::new();
+        for (id, (to, subscribed)) in &self.connected {
+            for panel in panels::ALL {
+                if !subscribed.contains(panel) {
+                    continue;
+                }
+                let Some((fingerprint, state)) =
+                    made.entry(panel).or_insert_with(|| panels::state(panel, c))
+                else {
+                    continue;
+                };
+                let key = (id.clone(), panel.to_owned());
+                if self.sent.get(&key) == Some(fingerprint) {
+                    continue;
+                }
+                let message = serde_json::json!({
+                    "kind": "snapshot",
+                    "panel": panel,
+                    "state": state,
+                });
+                if to.send(message.to_string()).is_ok() {
+                    self.sent.insert(key, *fingerprint);
+                }
             }
         }
     }
-}
 
-/// Tools whose size the panel sets.
-fn sized(tool: Tool) -> bool {
-    matches!(tool, Tool::Brush | Tool::Pencil | Tool::Eraser | Tool::Line)
-}
-
-/// The tool-size panel: the tool, its size, and the slider's range.
-fn tool_size(s: &Session) -> (u64, serde_json::Value) {
-    let tool = s.tool;
-    let size = match tool {
-        Tool::Pencil => s.pencil.max_width,
-        Tool::Eraser => s.eraser.max_width,
-        _ => s.brush.max_width,
-    };
-    let on = sized(tool);
-    let name = format!("{tool:?}");
-    let fingerprint = name
-        .bytes()
-        .fold(u64::from(size.to_bits()) ^ u64::from(on), |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        });
-    let state = serde_json::json!({
-        "tool": name,
-        "size": size,
-        "min": if tool == Tool::Eraser { 1.0 } else { 0.5 },
-        "max": crate::views::panels::MAX_TOOL_SIZE,
-        "enabled": on,
-    });
-    (fingerprint, state)
-}
-
-/// A device changed a value. Checked here, on the desktop: unknown
-/// properties do nothing and values are clamped by the session.
-fn apply(s: &mut Session, prop: &str, value: f64) {
-    if prop == "tool.size" && sized(s.tool) {
-        s.scale_tool_size(|_| value as f32);
+    /// Answer a device's search: `(title, kind, key, shortcut, confirm)`.
+    pub fn results(&self, id: &str, query: &str, hits: &[(String, &str, String, String, bool)]) {
+        let Some((to, _)) = self.connected.get(id) else {
+            return;
+        };
+        let hits: Vec<serde_json::Value> = hits
+            .iter()
+            .map(|(title, kind, key, shortcut, confirm)| {
+                serde_json::json!({
+                    "title": title,
+                    "kind": kind,
+                    "key": key,
+                    "shortcut": shortcut,
+                    "confirm": confirm,
+                })
+            })
+            .collect();
+        let message = serde_json::json!({ "kind": "results", "query": query, "hits": hits });
+        let _ = to.send(message.to_string());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Tool;
     use std::net::Ipv4Addr;
 
     fn local() -> Remote {
@@ -366,8 +397,12 @@ mod tests {
     fn pump(r: &mut Remote, s: &mut Session, mut done: impl FnMut(&Remote, &Session) -> bool) {
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(2) {
-            r.poll(s);
-            r.publish(s);
+            let presets = Presets::default();
+            r.poll(s, &presets);
+            r.publish(Ctx {
+                s,
+                presets: &presets,
+            });
             if done(r, s) {
                 return;
             }
@@ -387,10 +422,10 @@ mod tests {
             r.devices.len() == 1 && !r.connected.is_empty()
         });
         assert_eq!(r.devices[0].name, "Test phone");
-        phone.send(serde_json::json!({"kind":"subscribe","panel":PANEL_SIZE}));
+        phone.send(serde_json::json!({"kind":"subscribe","panel":panels::TOOL_SIZE}));
         pump(&mut r, &mut s, |r, _| !r.sent.is_empty());
         let snap = phone.read().unwrap();
-        assert_eq!(snap["panel"], PANEL_SIZE);
+        assert_eq!(snap["panel"], panels::TOOL_SIZE);
         assert_eq!(
             snap["state"]["size"].as_f64().unwrap() as f32,
             s.brush.max_width
@@ -507,7 +542,7 @@ mod tests {
         let mut b = Phone::pair(addr, &r.new_code().unwrap()).unwrap();
         pump(&mut r, &mut s, |r, _| r.connected.len() == 2);
         for p in [&mut a, &mut b] {
-            p.send(serde_json::json!({"kind":"subscribe","panel":PANEL_SIZE}));
+            p.send(serde_json::json!({"kind":"subscribe","panel":panels::TOOL_SIZE}));
         }
         pump(&mut r, &mut s, |r, _| r.sent.len() == 2);
         assert_eq!(a.read().unwrap()["state"]["tool"], "Pencil");

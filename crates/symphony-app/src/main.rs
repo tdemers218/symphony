@@ -2988,6 +2988,59 @@ impl SymphonyApp {
         }
     }
 
+    /// Do what a phone asked that only the app can: commands, and search.
+    fn remote_request(&mut self, ctx: &egui::Context, request: remote::Request) {
+        match request {
+            remote::Request::Command(cmd) => self.run_command(ctx, cmd),
+            remote::Request::Search { id, query } => {
+                let hits: Vec<_> = self
+                    .remote_search(&query)
+                    .into_iter()
+                    .map(|e| {
+                        let confirm = remote::panels::needs_confirm(&e.command);
+                        (e.title, e.kind.label(), e.key, e.shortcut, confirm)
+                    })
+                    .collect();
+                self.remote.results(&id, &query, &hits);
+            }
+            remote::Request::Run {
+                query,
+                key,
+                confirmed,
+            } => {
+                let found = self
+                    .remote_search(&query)
+                    .into_iter()
+                    .find(|e| e.key == key);
+                if let Some(e) = found {
+                    if confirmed || !remote::panels::needs_confirm(&e.command) {
+                        *self.search_uses.entry(e.key).or_insert(0) += 1;
+                        self.run_command(ctx, e.command);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Search as the search box does (phrases first, then ranked
+    /// results), keeping what a phone can run.
+    fn remote_search(&self, query: &str) -> Vec<search::Entry> {
+        let entries = self.search_entries();
+        let mut results = if query.trim().is_empty() {
+            Vec::new()
+        } else {
+            search::phrase(query)
+        };
+        let uses = &self.search_uses;
+        let hits = search::rank(&entries, query, None, &|k| {
+            uses.get(k).copied().unwrap_or(0)
+        });
+        results.extend(hits.iter().map(|hit| entries[hit.index].clone()));
+        results.retain(|e| remote::panels::phone_can_run(&e.command));
+        results.truncate(12);
+        results
+    }
+
     /// Start the remote server if needed and show a fresh pairing code.
     fn start_pairing(&mut self, ctx: &egui::Context) {
         let waker = ctx.clone();
@@ -5163,9 +5216,14 @@ impl eframe::App for SymphonyApp {
         }
         self.assisted_tools(ui.ctx());
         // Devices' messages wake the app (a repaint) when they arrive.
-        self.remote.poll(&mut self.s);
+        for request in self.remote.poll(&mut self.s, &self.presets) {
+            self.remote_request(ui.ctx(), request);
+        }
         self.frame_ui(ui, frame);
-        self.remote.publish(&self.s);
+        self.remote.publish(remote::Ctx {
+            s: &self.s,
+            presets: &self.presets,
+        });
         perf_log(start.elapsed());
         eframe::egui_wgpu::perf_ui_end();
         if let Some(run) = self.perf_run.as_mut() {

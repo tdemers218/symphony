@@ -8,28 +8,92 @@
 <link rel="icon" href="data:,">
 <style>
   :root {
-    --bg: #1b1d1f; --panel: #26292c; --raised: #303336; --text: #e8e9ea;
-    --muted: #9ea3a8; --accent: #4f7de0; --danger: #e86a62; --ok: #6fc2a8;
-    --r: 12px;
+    --bg: #1b1d1f; --panel: #26292c; --raised: #303336; --line: #3a3e42; --text: #e8e9ea;
+    --muted: #9ea3a8; --accent: #4f7de0; --accent-fill: #2f4c8c; --danger: #e86a62; --ok: #6fc2a8;
+    --r: 14px; --r-inner: 8px; --tabs: 64px;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
     font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  main { max-width: 520px; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px 24px; }
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent; }
+  main { max-width: 560px; margin: 0 auto;
+    padding: max(16px, env(safe-area-inset-top)) 16px calc(var(--tabs) + 24px + env(safe-area-inset-bottom)); }
   header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
   h1 { font-size: 20px; margin: 0; font-weight: 600; }
+  h2 { font-size: 14px; font-weight: 500; color: var(--muted); margin: 0 0 12px; }
   .status { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
   .dot { width: 8px; height: 8px; border-radius: 4px; background: var(--muted); }
   .dot.on { background: var(--ok); }
   .dot.off { background: var(--danger); }
-  section { background: var(--panel); border-radius: var(--r); padding: 16px; }
-  .row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+  section { background: var(--panel); border-radius: var(--r); padding: 16px; margin-bottom: 12px; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
   .label { color: var(--muted); font-size: 14px; }
   .value { font-size: 28px; font-variant-numeric: tabular-nums; }
-  input[type=range] { width: 100%; height: 44px; accent-color: var(--accent); touch-action: none; }
-  .note { color: var(--muted); font-size: 14px; margin-top: 12px; }
-  .hidden, .note:empty { display: none; }
+  input[type=range] { width: 100%; height: 44px; margin: 4px 0 0; accent-color: var(--accent); touch-action: none; }
+  .note { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
+  .hidden, .note:empty { display: none !important; }
+  button { font: inherit; color: var(--text); background: var(--raised); border: 0;
+    border-radius: var(--r-inner); min-height: 44px; padding: 0 14px; touch-action: manipulation; }
+  button:active { filter: brightness(1.25); }
+  button.on { background: var(--accent-fill); }
+  button:disabled { opacity: 0.4; }
+
+  /* Brushes */
+  .presets { display: flex; flex-direction: column; gap: 4px; }
+  .preset { display: flex; align-items: center; gap: 12px; padding: 4px; min-height: 52px;
+    background: transparent; text-align: left; width: 100%; }
+  .preset.on { background: var(--accent-fill); }
+  .preset canvas { width: 104px; height: 44px; border-radius: 6px; flex: none; }
+  .preset span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preset small { color: var(--muted); font-size: 12px; padding-right: 8px; }
+
+  /* Colours */
+  .current { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .current .chip { width: 56px; height: 56px; }
+  .current .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }
+  .edit { position: relative; overflow: hidden; display: inline-flex; align-items: center; }
+  .edit input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; border: 0; padding: 0; }
+  .chip { border-radius: var(--r-inner); position: relative; overflow: hidden;
+    background-image: linear-gradient(45deg, #777 25%, transparent 25%, transparent 75%, #777 75%),
+      linear-gradient(45deg, #777 25%, transparent 25%, transparent 75%, #777 75%);
+    background-color: #bbb; background-size: 12px 12px; background-position: 0 0, 6px 6px; }
+  .chip i { position: absolute; inset: 0; }
+  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 10px; }
+  .swatch { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 0;
+    background: transparent; min-height: 0; }
+  .swatch .chip { height: 52px; outline: 2px solid transparent; outline-offset: 2px; }
+  .swatch.on .chip { outline-color: var(--accent); }
+  .swatch span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .swatch.on span { color: var(--text); }
+  .lock { position: absolute; right: 0; top: 0; bottom: 0; width: 4px; background: var(--danger); }
+
+  /* Playback */
+  .transport { display: grid; grid-template-columns: 1fr 1fr 1.4fr 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .transport button { min-height: 52px; display: flex; align-items: center; justify-content: center; }
+  .transport svg { width: 22px; height: 22px; fill: currentColor; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .chips button { flex: 1 1 auto; }
+
+  /* Search */
+  input[type=search] { width: 100%; font: inherit; color: var(--text); background: var(--raised);
+    border: 0; border-radius: var(--r-inner); min-height: 48px; padding: 0 14px; -webkit-user-select: text; user-select: text; }
+  input[type=search]:focus { outline: 2px solid var(--accent); }
+  .results { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
+  .hit { display: flex; align-items: center; gap: 8px; background: transparent; text-align: left; width: 100%; min-height: 48px; }
+  .hit span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hit small { color: var(--muted); font-size: 12px; flex: none; }
+  .hit.ask { background: color-mix(in srgb, var(--danger) 30%, var(--panel)); }
+
+  /* Tabs */
+  nav { position: fixed; left: 0; right: 0; bottom: 0; background: color-mix(in srgb, var(--panel) 92%, transparent);
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-top: 1px solid var(--line);
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+  nav div { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  nav button { background: transparent; min-height: 52px; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 2px; font-size: 12px; color: var(--muted); padding: 0; }
+  nav button.on { color: var(--text); }
+  nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 </style>
 </head>
 <body>
@@ -46,8 +110,60 @@
     <input id="size-slider" type="range" min="0" max="1000" value="0" aria-label="Tool size">
     <p class="note" id="size-note"></p>
   </section>
+
+  <section id="tab-brushes" class="tab hidden">
+    <h2 id="brushes-title">Brush presets</h2>
+    <div class="presets" id="presets"></div>
+    <p class="note" id="brushes-note"></p>
+  </section>
+
+  <section id="tab-colours" class="tab hidden">
+    <div class="current">
+      <div class="chip"><i id="current-chip"></i></div>
+      <span class="name" id="current-name">–</span>
+      <button class="edit">Edit<input id="colour-input" type="color" aria-label="Edit colour"></button>
+    </div>
+    <div class="row"><span class="label">Opacity</span><span class="label" id="opacity-value"></span></div>
+    <input id="opacity-slider" type="range" min="0" max="255" value="255" aria-label="Opacity">
+    <h2 id="palette-name" style="margin-top:12px">Palette</h2>
+    <div class="swatches" id="swatches"></div>
+  </section>
+
+  <section id="tab-play" class="tab hidden">
+    <div class="row">
+      <span class="label" id="play-range">Whole scene</span>
+      <span class="value" id="frame-value">–</span>
+    </div>
+    <input id="frame-slider" type="range" min="1" max="1" value="1" aria-label="Frame">
+    <div class="transport">
+      <button data-do="first" aria-label="First frame"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM19 5v14l-9-7z"/></svg></button>
+      <button data-do="previous" aria-label="Previous frame"><svg viewBox="0 0 24 24"><path d="M17 5v14l-9-7z"/></svg></button>
+      <button data-do="play" id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path id="play-icon" d="M8 5v14l11-7z"/></svg></button>
+      <button data-do="next" aria-label="Next frame"><svg viewBox="0 0 24 24"><path d="M7 5v14l9-7z"/></svg></button>
+      <button data-do="last" aria-label="Last frame"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM5 5v14l9-7z"/></svg></button>
+    </div>
+    <div class="chips">
+      <button data-do="start">Start here</button>
+      <button data-do="end">End here</button>
+      <button data-do="whole">Whole scene</button>
+      <button data-do="loop" id="loop">Loop</button>
+    </div>
+  </section>
+
+  <section id="tab-search" class="tab hidden">
+    <input id="query" type="search" placeholder="Search tools, actions, colours…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="Search">
+    <div class="results" id="results"></div>
+    <p class="note" id="search-note"></p>
+  </section>
+
   <p class="note" id="help"></p>
 </main>
+<nav id="tabs" class="hidden"><div>
+  <button data-tab="brushes"><svg viewBox="0 0 24 24"><path d="M4 20c3 0 5-1.5 5-4a3 3 0 0 0-3-3c-2 0-2 3-2 7zM9 13l10-9 1 1-9 10"/></svg>Brushes</button>
+  <button data-tab="colours"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="9" cy="10" r="1.2"/><circle cx="14" cy="9" r="1.2"/><circle cx="15.5" cy="13.5" r="1.2"/></svg>Colours</button>
+  <button data-tab="play"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9v6l5-3z"/></svg>Playback</button>
+  <button data-tab="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>Search</button>
+</div></nav>
 <script src="/nacl.js"></script>
 <script src="/app.js"></script>
 </body>

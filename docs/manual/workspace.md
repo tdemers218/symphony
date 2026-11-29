@@ -127,12 +127,26 @@ browser: no app to install and no account.
 1. Open **Preferences → Devices** and click **Start**, or search
    **Connect device** (`Tab`).
 2. Scan the QR code with the phone's camera and open the link.
-3. The phone shows the **tool size** of the Brush, Pencil, Line or Eraser.
-   Drag it on the phone and the size changes in Symphony; change it in
-   Symphony and the phone follows.
+3. The phone shows the **tool size** of the Brush, Pencil, Line or Eraser
+   at the top, and four tabs along the bottom:
+   - **Brushes**: the presets of the Brush, or of the Pencil while it's
+     the tool, each with its sample stroke. Tap one to use it.
+   - **Colours**: the scene palette. Tap a colour to make it current;
+     **Edit** opens the phone's own colour picker, and **Opacity** sets
+     its opacity. Every line and fill using that colour changes, and the
+     whole edit undoes in one step in Symphony.
+   - **Playback**: play and pause, step a frame, jump to the first or last
+     frame, scrub with the slider, set where playback starts and ends
+     (**Start here**, **End here**, **Whole scene**) and turn **Loop** on
+     or off.
+   - **Search**: the same search as `Tab` in Symphony. Tap a result to run
+     it. Results that are hard to take back (Delete, Cut, resetting the
+     workspace, switching profiles) ask for a second tap. Things that need
+     the computer itself, like opening files, aren't offered.
 
-More panels (brushes, colours, search, playback) and drawing on a tablet
-come next: see [Planned](planned.md#remote-workspace).
+Everything stays in step both ways: change something in Symphony and the
+phone follows. Choosing which panels each device shows, and drawing on a
+tablet, come next: see [Planned](planned.md#remote-workspace).
 
 **Paired devices** stay paired: the next time Devices is started, the
 phone's page reconnects by itself. **Forget** disconnects a device and

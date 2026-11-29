@@ -89,6 +89,22 @@ pub enum Event {
         prop: String,
         value: f64,
     },
+    /// A tap or drag in a panel; checked by the panel (remote/panels.rs).
+    Act {
+        panel: String,
+        action: serde_json::Value,
+    },
+    /// Search from the device; answered to it alone.
+    Search {
+        id: String,
+        query: String,
+    },
+    /// Run a search result, found again by its query and key.
+    Run {
+        query: String,
+        key: String,
+        confirmed: bool,
+    },
     /// Something was refused; shown in the devices window.
     Refused(String),
 }
@@ -111,6 +127,22 @@ enum In {
         prop: String,
         value: f64,
     },
+    Act {
+        seq: u64,
+        panel: String,
+        action: serde_json::Value,
+    },
+    Search {
+        seq: u64,
+        query: String,
+    },
+    Run {
+        seq: u64,
+        query: String,
+        key: String,
+        #[serde(default)]
+        confirmed: bool,
+    },
     Ping {
         seq: u64,
     },
@@ -122,6 +154,9 @@ impl In {
             In::Hello { seq, .. }
             | In::Subscribe { seq, .. }
             | In::Set { seq, .. }
+            | In::Act { seq, .. }
+            | In::Search { seq, .. }
+            | In::Run { seq, .. }
             | In::Ping { seq } => *seq,
         }
     }
@@ -429,6 +464,22 @@ fn device(mut ws: WebSocket<TcpStream>, shared: &Shared, events: &Events) {
                         panel,
                     },
                     In::Set { prop, value, .. } if value.is_finite() => Event::Set { prop, value },
+                    In::Act { panel, action, .. } => Event::Act { panel, action },
+                    // Searches are short; a longer one is not typed.
+                    In::Search { query, .. } if query.len() <= 200 => Event::Search {
+                        id: id.clone(),
+                        query,
+                    },
+                    In::Run {
+                        query,
+                        key,
+                        confirmed,
+                        ..
+                    } if query.len() <= 200 => Event::Run {
+                        query,
+                        key,
+                        confirmed,
+                    },
                     _ => continue,
                 };
                 let _ = events.send(event);
