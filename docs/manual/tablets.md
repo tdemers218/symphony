@@ -8,7 +8,7 @@ Symphony reads the pen directly: pressure, tilt, and the eraser end.
 | --- | --- | --- |
 | macOS | Yes | Any tablet whose driver reports pressure to macOS. |
 | Windows | Not yet | The pen works as a mouse. Windows Ink and Wintab support is **Planned**. |
-| Linux | Not yet | The pen works as a mouse. Wayland and X11 tablet support is **Planned**. |
+| Linux | Yes, new | On Wayland (the `tablet-v2` protocol) and X11 (XInput2). New in 0.1.0 preview 4: please report any tablet that doesn't work. |
 
 **Tool Properties** shows the pen's state under **Tablet**: "Pen in
 range" while the pen is near the tablet, or "No pen support on this system

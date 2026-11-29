@@ -26,11 +26,6 @@ The long-term goal is everything Harmony does, plus the additions below.
 The full plan is in [the colour system plan](../plans/colour-system.md).
 Static colours stay the default; everything below is optional.
 
-- **A perceptual picker** (OKLCH), so changing a colour's lightness
-  doesn't change how saturated it looks. The current Square and Triangle
-  pickers stay.
-- **A preview of the result**: how the colour will look over what's
-  under it, with the layer's blend mode and opacity.
 - **Dynamic swatches**: a swatch that varies a little on its own
   (**Natural variation**), or changes with pressure, direction, tilt or
   speed, or blends several colours. The same stroke always gets the same
@@ -116,8 +111,8 @@ network, through a web browser: no app, no account, no cloud.
 
 ## Pens and platforms
 
-- Pressure and tilt on **Windows** (Windows Ink and Wintab, switchable)
-  and **Linux** (Wayland and X11).
+- Pressure and tilt on **Windows** (Windows Ink and Wintab, switchable).
+  Linux (Wayland and X11) and macOS already have them.
 - Code-signed downloads, so the first-launch warning goes away.
 
 ## AI
