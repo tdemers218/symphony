@@ -20,6 +20,41 @@ use tungstenite::{Message, WebSocket};
 use super::seal::{self, Frame, KEY_LEN};
 
 pub const PAGE: &str = include_str!("page.html");
+
+/// The page, with Symphony's own icons inlined where it says
+/// `<!--ICONS-->` (made once, from the same code the app draws them with).
+fn page() -> &'static str {
+    use symphony_ui::icons::{svg, Icon};
+    static MADE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| {
+        let icons = [
+            ("brush", Icon::Brush),
+            ("pen", Icon::Pen),
+            ("pencil", Icon::Pencil),
+            ("eraser", Icon::Eraser),
+            ("line", Icon::Line),
+            ("first", Icon::FirstFrame),
+            ("previous", Icon::PrevFrame),
+            ("play", Icon::Play),
+            ("pause", Icon::Pause),
+            ("next", Icon::NextFrame),
+            ("last", Icon::LastFrame),
+        ];
+        let mut sprite = String::from(r#"<svg class="sprite" aria-hidden="true">"#);
+        for (name, icon) in icons {
+            let full = svg(icon);
+            let inner = full
+                .split_once('>')
+                .and_then(|(_, rest)| rest.strip_suffix("</svg>"))
+                .unwrap_or("");
+            sprite.push_str(&format!(
+                r#"<symbol id="i-{name}" viewBox="0 0 16 16">{inner}</symbol>"#
+            ));
+        }
+        sprite.push_str("</svg>");
+        PAGE.replacen("<!--ICONS-->", &sprite, 1)
+    })
+}
 pub const SCRIPT: &str = include_str!("app.js");
 pub const NACL: &str = include_str!("nacl.min.js");
 
@@ -285,11 +320,35 @@ fn connection(mut stream: TcpStream, shared: Arc<Shared>, events: Events) {
     if stream.read_exact(&mut skip).is_err() {
         return;
     }
-    let (status, kind, body) = match path.as_str() {
-        "/" | "/index.html" => ("200 OK", "text/html; charset=utf-8", PAGE),
-        "/app.js" => ("200 OK", "text/javascript; charset=utf-8", SCRIPT),
-        "/nacl.js" => ("200 OK", "text/javascript; charset=utf-8", NACL),
-        _ => ("404 Not Found", "text/plain; charset=utf-8", "Not found"),
+    let (status, kind, body, cache): (_, _, &[u8], _) = match path.as_str() {
+        "/" | "/index.html" => (
+            "200 OK",
+            "text/html; charset=utf-8",
+            page().as_bytes(),
+            false,
+        ),
+        "/app.js" => (
+            "200 OK",
+            "text/javascript; charset=utf-8",
+            SCRIPT.as_bytes(),
+            false,
+        ),
+        "/nacl.js" => (
+            "200 OK",
+            "text/javascript; charset=utf-8",
+            NACL.as_bytes(),
+            false,
+        ),
+        // The interface fonts, so the page looks like the app. Not secret:
+        // the phone may keep them.
+        "/inter.ttf" => ("200 OK", "font/ttf", symphony_ui::theme::INTER_TTF, true),
+        "/mono.ttf" => ("200 OK", "font/ttf", symphony_ui::theme::MONO_TTF, true),
+        _ => (
+            "404 Not Found",
+            "text/plain; charset=utf-8",
+            b"Not found",
+            false,
+        ),
     };
     // Scripts only from this page; sockets only back to it.
     let policy = format!(
@@ -297,14 +356,20 @@ fn connection(mut stream: TcpStream, shared: Arc<Shared>, events: Events) {
          connect-src ws://{0}; img-src 'self' data:",
         shared.address
     );
-    let _ = write!(
-        stream,
+    let cache = if cache {
+        "public, max-age=604800"
+    } else {
+        "no-store"
+    };
+    let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
-         Cache-Control: no-store\r\nContent-Security-Policy: {policy}\r\n\
+         Cache-Control: {cache}\r\nContent-Security-Policy: {policy}\r\n\
          X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
-         Connection: close\r\n\r\n{body}",
+         Connection: close\r\n\r\n",
         body.len()
     );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
 }
 
 /// Send `plain` to the device, sealed.

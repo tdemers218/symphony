@@ -243,3 +243,14 @@ Not done from the Milestone 2 list: timings in `scripts/perf.sh` with two
 devices connected, and the scene key on messages (a phone's commands
 already act on whatever scene is open, and every panel resends when it
 changes).
+
+### The page looks like the app
+
+The page uses the app's tokens and metrics (theme.rs), in points, scaled
+up evenly with CSS `zoom` for a phone. It loads the app's own fonts (Inter
+and JetBrains Mono, served from `symphony-ui`). Its icons come from
+`symphony_ui::icons::svg`, which records the shapes `icons::paint` draws
+through a headless egui pass and writes them as SVG, inlined into the page
+once. The brush samples, the Timeline ruler and the amber frame tag are
+the app's drawing code ported line for line. The one difference is
+textured brushes: their samples are drawn solid.

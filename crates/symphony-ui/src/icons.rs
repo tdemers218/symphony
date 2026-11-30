@@ -645,3 +645,119 @@ fn sized_button(
         .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, tooltip));
     response.on_hover_text(tooltip)
 }
+
+/// `icon` as SVG on its 16×16 grid, in `currentColor`: the same shapes
+/// `paint` draws, recorded through a headless egui pass. For pages that
+/// show Symphony's controls outside the app (the remote workspace), so
+/// they use the very same icons.
+pub fn svg(icon: Icon) -> String {
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let grid = Rect::from_min_size(Pos2::ZERO, Vec2::splat(16.0));
+        paint(&painter, grid, icon, Color32::WHITE);
+    });
+    // Nothing is drawn on a screen, so the font atlas is never uploaded.
+    out.textures_delta.clear();
+    let mut body = String::new();
+    for clipped in &out.shapes {
+        svg_shape(&clipped.shape, &mut body);
+    }
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">{body}</svg>"#)
+}
+
+fn svg_shape(shape: &Shape, out: &mut String) {
+    use std::fmt::Write;
+    let n = |v: f32| (v * 1000.0).round() / 1000.0;
+    match shape {
+        Shape::Vec(shapes) => shapes.iter().for_each(|s| svg_shape(s, out)),
+        Shape::LineSegment {
+            points: [a, b],
+            stroke,
+        } => {
+            let _ = write!(
+                out,
+                r#"<line x1="{}" y1="{}" x2="{}" y2="{}" stroke="currentColor" stroke-width="{}"/>"#,
+                n(a.x),
+                n(a.y),
+                n(b.x),
+                n(b.y),
+                n(stroke.width)
+            );
+        }
+        Shape::Circle(c) => {
+            let (fill, stroke) = if c.fill != Color32::TRANSPARENT {
+                ("currentColor".to_owned(), String::new())
+            } else {
+                (
+                    "none".to_owned(),
+                    format!(
+                        r#" stroke="currentColor" stroke-width="{}""#,
+                        n(c.stroke.width)
+                    ),
+                )
+            };
+            let _ = write!(
+                out,
+                r#"<circle cx="{}" cy="{}" r="{}" fill="{fill}"{stroke}/>"#,
+                n(c.center.x),
+                n(c.center.y),
+                n(c.radius)
+            );
+        }
+        Shape::Path(p) => {
+            let points: Vec<String> = p
+                .points
+                .iter()
+                .map(|q| format!("{},{}", n(q.x), n(q.y)))
+                .collect();
+            let fill = if p.fill != Color32::TRANSPARENT {
+                "currentColor"
+            } else {
+                "none"
+            };
+            let stroke = match &p.stroke.color {
+                egui::epaint::ColorMode::Solid(c)
+                    if *c != Color32::TRANSPARENT && p.stroke.width > 0.0 =>
+                {
+                    format!(
+                        r#" stroke="currentColor" stroke-width="{}""#,
+                        n(p.stroke.width)
+                    )
+                }
+                _ => String::new(),
+            };
+            let tag = if p.closed { "polygon" } else { "polyline" };
+            let _ = write!(
+                out,
+                r#"<{tag} points="{}" fill="{fill}"{stroke}/>"#,
+                points.join(" ")
+            );
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod svg_tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_becomes_svg_with_its_shapes() {
+        for icon in Icon::ALL {
+            let svg = svg(icon);
+            assert!(svg.starts_with("<svg"), "{icon:?}");
+            assert!(
+                ["<line", "<circle", "<polygon", "<polyline"]
+                    .iter()
+                    .any(|t| svg.contains(t)),
+                "{icon:?} has no shapes: {svg}"
+            );
+        }
+        let play = svg(Icon::Play);
+        assert!(
+            play.contains(r#"<polygon points="4.5,2.8 4.5,13.2 13,8""#),
+            "{play}"
+        );
+    }
+}

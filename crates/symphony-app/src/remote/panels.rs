@@ -157,18 +157,21 @@ fn brushes(c: Ctx) -> Value {
             .iter()
             .any(|p| p.name == name && p.settings == settings)
     });
+    let sample = |b: &crate::session::BrushSettings| {
+        json!({
+            "min": b.min_width,
+            "max": b.max_width,
+            "stencil": if pencil { b.stencil.map(|st| st.to_vec()) } else { None },
+            "round": [!pencil || b.tips.start == Tip::Round, !pencil || b.tips.end == Tip::Round],
+            "textured": !pencil && b.texture.is_some(),
+        })
+    };
     let presets: Vec<Value> = list
         .iter()
         .map(|p| {
-            let b = &p.settings;
-            json!({
-                "name": p.name,
-                "min": b.min_width,
-                "max": b.max_width,
-                "stencil": if pencil { b.stencil.map(|st| st.to_vec()) } else { None },
-                "round": [!pencil || b.tips.start == Tip::Round, !pencil || b.tips.end == Tip::Round],
-                "textured": !pencil && b.texture.is_some(),
-            })
+            let mut v = sample(&p.settings);
+            v["name"] = json!(p.name);
+            v
         })
         .collect();
     json!({
@@ -176,6 +179,10 @@ fn brushes(c: Ctx) -> Value {
         "active": matches!(s.tool, Tool::Brush | Tool::Pencil),
         "current": current,
         "changed": changed,
+        // The big preview: the settings in use, with the pen pressure
+        // response (the list's samples use plain pressure, as the app's).
+        "now": sample(&settings),
+        "gamma": s.pressure_gamma,
         "ink": s.doc.swatch_rgba(s.swatch),
         "stage": s.colours.stage,
         "presets": presets,

@@ -54,26 +54,34 @@ await tap(".preset:nth-child(2)");
 check("picks a preset", await until(`document.querySelector(".preset.on span")?.textContent === ${JSON.stringify(second)}`), second);
 await shot("1-brushes");
 
-// Colours: pick the third swatch, then recolour it.
+// Colours: pick the third swatch, then recolour it with the chip's picker.
 await tap("[data-tab=colours]");
-const third = await text(".swatch:nth-child(3) span");
+const third = await text(".swatch:nth-child(3) span:last-of-type");
 await tap(".swatch:nth-child(3)");
-check("picks a colour", await until(`document.getElementById("current-name").textContent === ${JSON.stringify(third)}`), third);
-await js(`(() => { const c = document.getElementById("colour-input"); c.value = "#20b070"; c.dispatchEvent(new Event("input")); c.dispatchEvent(new Event("change")); })()`);
-check("recolours it", await until(`document.getElementById("current-chip").style.background.includes("32, 176, 112")`));
+check("picks a colour", await until(`document.querySelector(".swatch.on span:last-of-type")?.textContent === ${JSON.stringify(third)}`), third);
+await js(`(() => { document.querySelector(".swatch.on .chip i")._old = true; const c = document.querySelector(".swatch.on input[type=color]"); c.value = "#20b070"; c.dispatchEvent(new Event("input")); c.dispatchEvent(new Event("change")); })()`);
+// The row comes back from Symphony with the new colour.
+check("recolours it", await until(`(() => { const i = document.querySelector(".swatch.on .chip i"); return i && !i._old && getComputedStyle(i).backgroundColor === "rgb(32, 176, 112)"; })()`));
 await shot("2-colours");
 
-// Playback: two frames on, a range, loop.
+// Playback: two frames on, a range, a drag along the ruler, play.
 await tap("[data-tab=play]");
 const before = await text("#frame-value");
 await tap("[data-do=next]"); await sleep(150); await tap("[data-do=next]");
-check("steps frames", await until(`document.getElementById("frame-value").textContent.startsWith("3 /")`), before + " → " + await text("#frame-value"));
+check("steps frames", await until(`document.getElementById("frame-value").textContent === "Frame 3"`), before + " → " + await text("#frame-value"));
 await tap("[data-do=start]");
-check("sets the range start", await until(`document.getElementById("play-range").textContent.startsWith("Plays 3")`));
+check("sets the range start", await until(`document.getElementById("play-range").textContent.startsWith("Plays frames 3")`));
+await shot("3-range");
 await tap("[data-do=whole]");
-check("clears the range", await until(`document.getElementById("play-range").textContent === "Whole scene"`));
-await js(`(() => { const s = document.getElementById("frame-slider"); s.value = 10; s.dispatchEvent(new Event("input")); s.dispatchEvent(new Event("change")); })()`);
-check("scrubs", await until(`document.getElementById("frame-value").textContent.startsWith("10 /")`));
+check("clears the range", await until(`document.getElementById("play-range").textContent === "Plays the whole scene"`));
+// A real finger drag (through the browser's input), from a third of the
+// way along the ruler to the middle.
+const box = await js(`(() => { const r = document.getElementById("ruler").getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
+const at = (f) => ({ x: box[0] + box[2] * f, y: box[1] + box[3] / 2 });
+await call("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at(0.33)] });
+for (const f of [0.38, 0.43, 0.48, 0.5]) { await call("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [at(f)] }); await sleep(40); }
+await call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+check("scrubs the ruler", await until(`(() => { const n = Number(document.getElementById("frame-value").textContent.slice(6)); return n >= 20 && n <= 28; })()`), await text("#frame-value"));
 await tap("[data-do=play]");
 check("plays", await until(`document.getElementById("play").classList.contains("on")`));
 await sleep(600);
@@ -87,9 +95,11 @@ await js(`(() => { const q = document.getElementById("query"); q.value = "onion"
 check("searches", await until(`document.querySelectorAll(".hit").length > 0`));
 const first = await text(".hit span");
 await tap(".hit");
-check("runs a result", await until(`document.querySelector(".hit span").textContent.endsWith("✓")`), first);
+check("runs a result", await until(`document.querySelector(".hit small").textContent === "Done"`), first);
 await js(`(() => { const q = document.getElementById("query"); q.value = "delete"; q.dispatchEvent(new Event("input")); })()`);
 await until(`[...document.querySelectorAll(".hit span")].some((s) => s.textContent.startsWith("Delete"))`);
+await tap(".hit");
+check("asks before deleting", (await text(".hit small")) === "Tap again");
 await shot("4-search");
 
 // Brushes again: the preset still reads as unchanged.

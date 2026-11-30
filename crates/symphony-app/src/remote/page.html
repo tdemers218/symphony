@@ -4,166 +4,219 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
 <title>Symphony</title>
 <link rel="icon" href="data:,">
 <style>
+  /* Symphony's own design tokens (crates/symphony-ui/src/theme.rs) and
+     metrics, in the app's points. `zoom` scales the whole page up evenly
+     for a phone, so it looks like the app, just bigger. */
+  @font-face { font-family: Inter; src: url(/inter.ttf); font-display: block; }
+  @font-face { font-family: Mono; src: url(/mono.ttf); font-display: block; }
   :root {
-    --bg: #1b1d1f; --panel: #26292c; --raised: #303336; --line: #3a3e42; --text: #e8e9ea;
-    --muted: #9ea3a8; --accent: #4f7de0; --accent-fill: #2f4c8c; --danger: #e86a62; --ok: #6fc2a8;
-    --r: 14px; --r-inner: 8px; --tabs: 64px;
+    --bg-base: #17181a; --bg-panel: #242628; --bg-raised: #303336; --bg-hover: #3c4044; --bg-input: #1d1f21;
+    --line-subtle: #393c40; --line-strong: #595f66;
+    --text-primary: #e8eaec; --text-secondary: #b5bac0; --text-disabled: #747980; --on-accent: #ffffff;
+    --accent-select: #81b4f8; --accent-select-fill: #3d63b8; --accent-time: #f0a63a;
+    --danger: #e86a62; --ok: #62c484; --stage: #d4d5d7;
+    --glass: rgb(21, 22, 25); --chrome: rgb(14, 15, 17);
+    --radius-control: 4px; --glass-radius: 12px; --tab-radius: 6px; --card-pad: 12px; --gutter: 6px;
+    --zoom: 1.35;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
-    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  html { background: #000; }
+  body { margin: 0; background: #000; color: var(--text-primary); zoom: var(--zoom);
+    font: 13px/1.3 Inter, -apple-system, system-ui, sans-serif; font-feature-settings: "tnum" 0;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
-    -webkit-tap-highlight-color: transparent; }
-  main { max-width: 560px; margin: 0 auto;
-    padding: max(16px, env(safe-area-inset-top)) 16px calc(var(--tabs) + 24px + env(safe-area-inset-bottom)); }
-  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-  h1 { font-size: 20px; margin: 0; font-weight: 600; }
-  h2 { font-size: 14px; font-weight: 500; color: var(--muted); margin: 0 0 12px; }
-  .status { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
-  .dot { width: 8px; height: 8px; border-radius: 4px; background: var(--muted); }
+    -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
+  .sprite { display: none; }
+  .hidden, .hint:empty { display: none !important; }
+
+  /* The top bar, like the app's: chrome glass, 40 high. */
+  header { height: 40px; background: var(--chrome); display: flex; align-items: center;
+    justify-content: space-between; padding: 0 12px; padding-top: calc(env(safe-area-inset-top) / var(--zoom));
+    box-sizing: content-box; }
+  .title { font-size: 13px; color: var(--text-primary); }
+  .status { font-size: 11px; color: var(--text-secondary); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 6px; height: 6px; border-radius: 3px; background: var(--text-disabled); }
   .dot.on { background: var(--ok); }
   .dot.off { background: var(--danger); }
-  section { background: var(--panel); border-radius: var(--r); padding: 16px; margin-bottom: 12px; }
-  .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-  .label { color: var(--muted); font-size: 14px; }
-  .value { font-size: 28px; font-variant-numeric: tabular-nums; }
-  input[type=range] { width: 100%; height: 44px; margin: 4px 0 0; accent-color: var(--accent); touch-action: none; }
-  .note { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
-  .hidden, .note:empty { display: none !important; }
-  button { font: inherit; color: var(--text); background: var(--raised); border: 0;
-    border-radius: var(--r-inner); min-height: 44px; padding: 0 14px; touch-action: manipulation; }
-  button:active { filter: brightness(1.25); }
-  button.on { background: var(--accent-fill); }
-  button:disabled { opacity: 0.4; }
+  main { max-width: 420px; margin: 0 auto; padding: var(--gutter) var(--gutter)
+    calc(var(--gutter) + env(safe-area-inset-bottom) / var(--zoom)); display: flex; flex-direction: column; gap: var(--gutter); }
 
-  /* Brushes */
-  .presets { display: flex; flex-direction: column; gap: 4px; }
-  .preset { display: flex; align-items: center; gap: 12px; padding: 4px; min-height: 52px;
-    background: transparent; text-align: left; width: 100%; }
-  .preset.on { background: var(--accent-fill); }
-  .preset canvas { width: 104px; height: 44px; border-radius: 6px; flex: none; }
-  .preset span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .preset small { color: var(--muted); font-size: 12px; padding-right: 8px; }
+  /* A view's glass card, its tab row (32 high, tabs 5 in) and body. */
+  .card { background: var(--glass); border-radius: var(--glass-radius);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.085); overflow: hidden; }
+  .tabs { position: relative; display: flex; gap: 0; padding: 5px; height: 32px; }
+  .tab { position: relative; z-index: 1; font: inherit; color: var(--text-secondary); background: none; border: 0;
+    border-radius: var(--tab-radius); padding: 0 8px; height: 22px; line-height: 22px; }
+  .tab.on { color: var(--text-primary); }
+  .tab-slide { position: absolute; z-index: 0; top: 5px; height: 22px; border-radius: var(--tab-radius);
+    background: var(--bg-raised); transition: left 120ms ease-out, width 120ms ease-out; }
+  .single .tab { background: var(--bg-raised); color: var(--text-primary); }
+  .body { padding: 6px var(--card-pad) var(--card-pad); }
+  .body > * + * { margin-top: 8px; }
+  .hint { font-size: 11px; color: var(--text-secondary); }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .grow { flex: 1; min-width: 0; }
 
-  /* Colours */
-  .current { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-  .current .chip { width: 56px; height: 56px; }
-  .current .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }
-  .edit { position: relative; overflow: hidden; display: inline-flex; align-items: center; }
-  .edit input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; border: 0; padding: 0; }
-  .chip { border-radius: var(--r-inner); position: relative; overflow: hidden;
-    background-image: linear-gradient(45deg, #777 25%, transparent 25%, transparent 75%, #777 75%),
-      linear-gradient(45deg, #777 25%, transparent 25%, transparent 75%, #777 75%);
-    background-color: #bbb; background-size: 12px 12px; background-position: 0 0, 6px 6px; }
+  /* Buttons: raised, 4 radius; selected ones take the selection fill. */
+  button { font: inherit; color: var(--text-primary); }
+  .button { background: var(--bg-raised); border: 0; border-radius: var(--radius-control);
+    height: 24px; padding: 0 8px; white-space: nowrap; }
+  .button.on { background: var(--accent-select-fill); color: var(--on-accent); }
+  .button:active, .icon-button:active { background: var(--bg-hover); }
+  .button.on:active { background: var(--accent-select-fill); filter: brightness(1.15); }
+  .icon-button { background: none; border: 0; border-radius: var(--radius-control); width: 32px; height: 32px;
+    display: inline-flex; align-items: center; justify-content: center; color: var(--text-primary); padding: 0; }
+  .icon-button svg { width: 16px; height: 16px; }
+  .tool { width: 32px; height: 32px; border-radius: var(--radius-control); background: var(--accent-select-fill);
+    color: var(--on-accent); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .tool svg { width: 20px; height: 20px; }
+  svg { overflow: visible; }
+
+  /* The app's slider: an 8-high raised rail with the selection fill up
+     to a round 16 knob, and its value in a raised box beside it. */
+  input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; width: 100%;
+    height: 24px; margin: 0; touch-action: none; --p: 0%; }
+  input[type=range]::-webkit-slider-runnable-track { height: 8px; border-radius: var(--radius-control);
+    background: linear-gradient(to right, var(--accent-select-fill) var(--p), var(--bg-raised) var(--p)); }
+  input[type=range]::-moz-range-track { height: 8px; border-radius: var(--radius-control);
+    background: linear-gradient(to right, var(--accent-select-fill) var(--p), var(--bg-raised) var(--p)); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -4px;
+    border-radius: 50%; background: var(--bg-raised); border: 1px solid var(--text-primary); }
+  input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%;
+    background: var(--bg-raised); border: 1px solid var(--text-primary); box-sizing: border-box; }
+  input[type=range]:disabled { opacity: 0.5; }
+  .value { background: var(--bg-raised); border-radius: var(--radius-control); height: 24px; line-height: 24px;
+    padding: 0 6px; min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
+
+  /* Brushes, as Tool Properties shows them. */
+  .preview { display: block; width: 100%; height: 56px; border-radius: var(--radius-control); }
+  .presets, .swatches, .results { gap: 4px; }
+  .presets { display: flex; flex-direction: column; }
+  .preset { position: relative; display: flex; align-items: center; height: 30px; width: 100%; padding: 0;
+    background: none; border: 0; border-radius: var(--radius-control); text-align: left; }
+  .preset.on { background: var(--accent-select-fill); color: var(--on-accent); }
+  .preset canvas { width: 72px; height: 24px; margin: 3px 8px 3px 4px; border-radius: 3px; flex: none; }
+  .preset span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preset small { font-size: 11px; color: var(--text-secondary); padding-right: 6px; }
+  .preset.on small { color: var(--on-accent); }
+
+  /* Colours, as the Colour view's list. */
+  .swatches { display: flex; flex-direction: column; }
+  .swatch { position: relative; display: flex; align-items: center; height: 28px; width: 100%; padding: 0 4px;
+    background: none; border: 0; border-radius: 8px; text-align: left; }
+  .swatch.on { background: var(--accent-select-fill); color: var(--on-accent); }
+  .chip { position: relative; width: 20px; height: 20px; border-radius: var(--radius-control); overflow: hidden; flex: none;
+    background-color: #fff; background-image: linear-gradient(45deg, #bbb 25%, transparent 25%, transparent 75%, #bbb 75%),
+      linear-gradient(45deg, #bbb 25%, transparent 25%, transparent 75%, #bbb 75%);
+    background-size: 8px 8px; background-position: 0 0, 4px 4px; }
   .chip i { position: absolute; inset: 0; }
-  .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(68px, 1fr)); gap: 10px; }
-  .swatch { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 0;
-    background: transparent; min-height: 0; }
-  .swatch .chip { height: 52px; outline: 2px solid transparent; outline-offset: 2px; }
-  .swatch.on .chip { outline-color: var(--accent); }
-  .swatch span { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .swatch.on span { color: var(--text); }
-  .lock { position: absolute; right: 0; top: 0; bottom: 0; width: 4px; background: var(--danger); }
+  .chip input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; }
+  .swatch > span:not(.chip) { flex: 1; min-width: 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lock { width: 3px; height: 20px; border-radius: 1px; background: var(--danger); flex: none; margin-left: 4px; }
 
-  /* Playback */
-  .transport { display: grid; grid-template-columns: 1fr 1fr 1.4fr 1fr 1fr; gap: 8px; margin-top: 8px; }
-  .transport button { min-height: 52px; display: flex; align-items: center; justify-content: center; }
-  .transport svg { width: 22px; height: 22px; fill: currentColor; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-  .chips button { flex: 1 1 auto; }
+  /* Playback: the Timeline's buttons and its ruler with the amber tag. */
+  .ruler { display: block; width: 100%; height: 36px; touch-action: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
-  /* Search */
-  input[type=search] { width: 100%; font: inherit; color: var(--text); background: var(--raised);
-    border: 0; border-radius: var(--r-inner); min-height: 48px; padding: 0 14px; -webkit-user-select: text; user-select: text; }
-  input[type=search]:focus { outline: 2px solid var(--accent); }
-  .results { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
-  .hit { display: flex; align-items: center; gap: 8px; background: transparent; text-align: left; width: 100%; min-height: 48px; }
-  .hit span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hit small { color: var(--muted); font-size: 12px; flex: none; }
-  .hit.ask { background: color-mix(in srgb, var(--danger) 30%, var(--panel)); }
-
-  /* Tabs */
-  nav { position: fixed; left: 0; right: 0; bottom: 0; background: color-mix(in srgb, var(--panel) 92%, transparent);
-    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-top: 1px solid var(--line);
-    padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
-  nav div { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
-  nav button { background: transparent; min-height: 52px; display: flex; flex-direction: column;
-    align-items: center; justify-content: center; gap: 2px; font-size: 12px; color: var(--muted); padding: 0; }
-  nav button.on { color: var(--text); }
-  nav svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  /* Search, as the search box: a 30-high field and 34-high results. */
+  .field { width: 100%; height: 30px; font: inherit; color: var(--text-primary); background: var(--bg-input);
+    border: 0; border-radius: var(--radius-control); padding: 0 8px; -webkit-user-select: text; user-select: text; }
+  .field:focus { outline: 1px solid var(--accent-select); }
+  .field::placeholder { color: var(--text-disabled); }
+  .results { display: flex; flex-direction: column; }
+  .hit { display: flex; align-items: center; gap: 8px; height: 34px; width: 100%; padding: 0 10px; background: none;
+    border: 0; border-radius: var(--radius-control); text-align: left; }
+  .hit span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hit small { font-size: 11px; color: var(--text-secondary); flex: none; }
+  .hit.ask, .hit:active { background: var(--accent-select-fill); color: var(--on-accent); }
+  .hit.ask small { color: var(--on-accent); }
 </style>
 </head>
 <body>
+<!--ICONS-->
+<header>
+  <span class="title">Symphony</span>
+  <span class="status"><span id="dot" class="dot"></span><span id="status">Connecting…</span></span>
+</header>
 <main>
-  <header>
-    <h1>Symphony</h1>
-    <div class="status"><span id="dot" class="dot"></span><span id="status">Connecting…</span></div>
-  </header>
-  <section id="size" class="hidden">
-    <div class="row">
-      <span class="label" id="tool">Tool size</span>
-      <span class="value" id="size-value">–</span>
-    </div>
-    <input id="size-slider" type="range" min="0" max="1000" value="0" aria-label="Tool size">
-    <p class="note" id="size-note"></p>
-  </section>
-
-  <section id="tab-brushes" class="tab hidden">
-    <h2 id="brushes-title">Brush presets</h2>
-    <div class="presets" id="presets"></div>
-    <p class="note" id="brushes-note"></p>
-  </section>
-
-  <section id="tab-colours" class="tab hidden">
-    <div class="current">
-      <div class="chip"><i id="current-chip"></i></div>
-      <span class="name" id="current-name">–</span>
-      <button class="edit">Edit<input id="colour-input" type="color" aria-label="Edit colour"></button>
-    </div>
-    <div class="row"><span class="label">Opacity</span><span class="label" id="opacity-value"></span></div>
-    <input id="opacity-slider" type="range" min="0" max="255" value="255" aria-label="Opacity">
-    <h2 id="palette-name" style="margin-top:12px">Palette</h2>
-    <div class="swatches" id="swatches"></div>
-  </section>
-
-  <section id="tab-play" class="tab hidden">
-    <div class="row">
-      <span class="label" id="play-range">Whole scene</span>
-      <span class="value" id="frame-value">–</span>
-    </div>
-    <input id="frame-slider" type="range" min="1" max="1" value="1" aria-label="Frame">
-    <div class="transport">
-      <button data-do="first" aria-label="First frame"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM19 5v14l-9-7z"/></svg></button>
-      <button data-do="previous" aria-label="Previous frame"><svg viewBox="0 0 24 24"><path d="M17 5v14l-9-7z"/></svg></button>
-      <button data-do="play" id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path id="play-icon" d="M8 5v14l11-7z"/></svg></button>
-      <button data-do="next" aria-label="Next frame"><svg viewBox="0 0 24 24"><path d="M7 5v14l9-7z"/></svg></button>
-      <button data-do="last" aria-label="Last frame"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM5 5v14l9-7z"/></svg></button>
-    </div>
-    <div class="chips">
-      <button data-do="start">Start here</button>
-      <button data-do="end">End here</button>
-      <button data-do="whole">Whole scene</button>
-      <button data-do="loop" id="loop">Loop</button>
+  <section class="card hidden" id="size">
+    <div class="tabs single"><span class="tab">Tool Properties</span></div>
+    <div class="body">
+      <div class="row">
+        <span class="tool"><svg><use id="tool-icon" href="#i-brush"/></svg></span>
+        <span id="tool">Brush</span>
+      </div>
+      <div class="hint">Size</div>
+      <div class="row">
+        <input id="size-slider" class="grow" type="range" min="0" max="1000" value="0" aria-label="Tool size">
+        <span class="value" id="size-value">–</span>
+      </div>
+      <div class="hint" id="size-note"></div>
     </div>
   </section>
 
-  <section id="tab-search" class="tab hidden">
-    <input id="query" type="search" placeholder="Search tools, actions, colours…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="Search">
-    <div class="results" id="results"></div>
-    <p class="note" id="search-note"></p>
+  <section class="card hidden" id="views">
+    <div class="tabs" id="tabs">
+      <span class="tab-slide" id="tab-slide"></span>
+      <button class="tab" data-tab="brushes">Brushes</button>
+      <button class="tab" data-tab="colours">Colours</button>
+      <button class="tab" data-tab="play">Playback</button>
+      <button class="tab" data-tab="search">Search</button>
+    </div>
+
+    <div class="body view hidden" id="tab-brushes">
+      <div id="brushes-title">Brush</div>
+      <canvas class="preview" id="preview"></canvas>
+      <div class="hint">Presets</div>
+      <div class="presets" id="presets"></div>
+      <div class="hint" id="brushes-note"></div>
+    </div>
+
+    <div class="body view hidden" id="tab-colours">
+      <div class="hint" id="palette-name">Scene palette</div>
+      <div class="swatches" id="swatches"></div>
+      <div class="hint">Opacity</div>
+      <div class="row">
+        <input id="opacity-slider" class="grow" type="range" min="0" max="255" value="255" aria-label="Opacity">
+        <span class="value" id="opacity-value">–</span>
+      </div>
+      <div class="hint">Tap the current colour's chip to change it.</div>
+    </div>
+
+    <div class="body view hidden" id="tab-play">
+      <div class="row">
+        <button class="icon-button" data-do="first" aria-label="First frame"><svg><use href="#i-first"/></svg></button>
+        <button class="icon-button" data-do="previous" aria-label="Previous frame"><svg><use href="#i-previous"/></svg></button>
+        <button class="icon-button" data-do="play" id="play" aria-label="Play"><svg><use id="play-icon" href="#i-play"/></svg></button>
+        <button class="icon-button" data-do="next" aria-label="Next frame"><svg><use href="#i-next"/></svg></button>
+        <button class="icon-button" data-do="last" aria-label="Last frame"><svg><use href="#i-last"/></svg></button>
+        <span class="grow"></span>
+        <span class="value" id="frame-value">–</span>
+      </div>
+      <canvas class="ruler" id="ruler" aria-label="Frame"></canvas>
+      <div class="hint" id="play-range">Whole scene</div>
+      <div class="chips">
+        <button class="button" data-do="start">Start here</button>
+        <button class="button" data-do="end">End here</button>
+        <button class="button" data-do="whole">Whole scene</button>
+        <button class="button" data-do="loop" id="loop">Loop</button>
+      </div>
+    </div>
+
+    <div class="body view hidden" id="tab-search">
+      <input id="query" class="field" type="search" placeholder="Search tools, actions, colours…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="Search">
+      <div class="results" id="results"></div>
+      <div class="hint" id="search-note"></div>
+    </div>
   </section>
 
-  <p class="note" id="help"></p>
+  <section class="card hidden" id="help-card">
+    <div class="body" style="padding-top: var(--card-pad)"><div class="hint" id="help"></div></div>
+  </section>
 </main>
-<nav id="tabs" class="hidden"><div>
-  <button data-tab="brushes"><svg viewBox="0 0 24 24"><path d="M4 20c3 0 5-1.5 5-4a3 3 0 0 0-3-3c-2 0-2 3-2 7zM9 13l10-9 1 1-9 10"/></svg>Brushes</button>
-  <button data-tab="colours"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="9" cy="10" r="1.2"/><circle cx="14" cy="9" r="1.2"/><circle cx="15.5" cy="13.5" r="1.2"/></svg>Colours</button>
-  <button data-tab="play"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9v6l5-3z"/></svg>Playback</button>
-  <button data-tab="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>Search</button>
-</div></nav>
 <script src="/nacl.js"></script>
 <script src="/app.js"></script>
 </body>

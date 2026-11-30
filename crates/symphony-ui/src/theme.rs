@@ -135,6 +135,11 @@ pub fn numbers() -> FontId {
     FontId::monospace(SIZE_DENSE)
 }
 
+/// The interface fonts, also served to pages that show Symphony's
+/// controls outside the app (the remote workspace).
+pub const INTER_TTF: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");
+pub const MONO_TTF: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono.ttf");
+
 pub const WORDMARK_LICENSE: &str = include_str!("../assets/bricolage/OFL.txt");
 
 pub fn wordmark() -> FontId {
@@ -151,17 +156,11 @@ fn fonts() -> FontDefinitions {
     );
     f.families
         .insert(wordmark().family, vec!["Bricolage".into()]);
-    f.font_data.insert(
-        "Inter".into(),
-        Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/Inter.ttf"
-        ))),
-    );
+    f.font_data
+        .insert("Inter".into(), Arc::new(FontData::from_static(INTER_TTF)));
     f.font_data.insert(
         "JetBrainsMono".into(),
-        Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/JetBrainsMono.ttf"
-        ))),
+        Arc::new(FontData::from_static(MONO_TTF)),
     );
     f.families
         .entry(FontFamily::Proportional)
