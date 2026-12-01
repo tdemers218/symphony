@@ -1368,7 +1368,7 @@ fn swatch_row(
     }
     let chip_rect =
         egui::Rect::from_min_size(rect.min + egui::vec2(inset, inset), egui::vec2(CHIP, CHIP));
-    picker::paint_chip(ui, chip_rect, sw.rgba(), CHIP_RADIUS);
+    picker::paint_swatch_chip(ui, chip_rect, sw, CHIP_RADIUS);
     let mut chip = ui
         .interact(chip_rect, ui.scope_id().with("chip"), egui::Sense::click())
         .on_hover_text(format!("Edit colour · {}", picker::opacity_tip(sw.opacity)));
@@ -1466,7 +1466,7 @@ fn swatch_tiles(
                         &sw.name,
                     )
                 });
-                picker::paint_chip(ui, rect, sw.rgba(), RADIUS);
+                picker::paint_swatch_chip(ui, rect, sw, RADIUS);
                 if s.swatch == sw.id {
                     picker::paint_ring(ui, rect, RADIUS, RING_GAP);
                 } else if tile.hovered() {

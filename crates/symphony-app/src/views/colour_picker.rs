@@ -1,6 +1,7 @@
 //! Swatch editor with a hue slider and two saturation/value layouts.
 use eframe::egui::{self, Color32, Pos2, Sense, Stroke};
 use egui::ecolor::Hsva;
+use symphony_core::id::Id;
 use symphony_ui::theme;
 
 /// A swatch chip: a rounded square. Whatever frames it (a row highlight,
@@ -61,6 +62,46 @@ pub fn paint_chip(ui: &egui::Ui, rect: egui::Rect, rgba: [u8; 4], radius: u8) {
         Stroke::new(1.0, Color32::from_white_alpha(46)),
         egui::StrokeKind::Inside,
     );
+}
+
+/// A swatch's chip. A dynamic colour shows it: the chip's lower right half
+/// holds three of the colours its dynamics make, blended, so it reads as
+/// "changes" at a glance without a label.
+pub fn paint_swatch_chip(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    sw: &symphony_core::palette::Swatch,
+    radius: u8,
+) {
+    use symphony_core::dynamics::{colour_at, seed, Sample};
+    paint_chip(ui, rect, sw.rgba(), radius);
+    let Some(d) = sw.dynamics.as_deref().filter(|d| d.is_active()) else {
+        return;
+    };
+    let base = sw.rgba();
+    let variant = |k: u64| {
+        let sample = Sample {
+            pressure: [0.2, 1.0, 0.6][k as usize],
+            distance: 180.0 * k as f32,
+            along: [0.0, 1.0, 0.5][k as usize],
+            position: [[-300.0, -300.0], [300.0, 300.0], [300.0, -300.0]][k as usize],
+            direction: 60.0 * k as f32,
+            tilt: 0.5 * k as f32,
+            frame: 3 * k as u32,
+            rotation: 120.0 * k as f32,
+            dab: 0,
+        };
+        let [r, g, b, a] = colour_at(base, d, &sample, seed(Id(k + 1), sw.id, d.seed_offset));
+        Color32::from_rgba_unmultiplied(r, g, b, a)
+    };
+    // Kept inside the rounded corner.
+    let inset = f32::from(radius) * 0.3;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.right_top() + egui::vec2(-inset, inset), variant(0));
+    mesh.colored_vertex(rect.right_bottom() - egui::vec2(inset, inset), variant(1));
+    mesh.colored_vertex(rect.left_bottom() + egui::vec2(inset, -inset), variant(2));
+    mesh.add_triangle(0, 1, 2);
+    ui.painter().add(egui::Shape::mesh(mesh));
 }
 
 /// The ring around the selected swatch, `gap` outside its edge.

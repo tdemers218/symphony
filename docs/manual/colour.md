@@ -154,7 +154,8 @@ will look like. Add several and they combine.
 - **Shimmer**: a new variation every few frames, so the paint seems
   alive, like boiling lines.
 
-**Reroll** picks a different set of random colours. The same line always
+A dynamic colour's chip shows it: its lower right half holds a few of the
+colours it makes. **Reroll** picks a different set of random colours. The same line always
 gets the same colours, so reopening a scene, undoing or rendering never
 changes them; a colour change in the palette still changes every line
 that uses it. Paint fills take one colour per zone.
