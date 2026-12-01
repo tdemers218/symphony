@@ -482,6 +482,62 @@ fn paint_sv(painter: &egui::Painter, rect: egui::Rect, hue: f32) {
     painter.add(egui::Shape::mesh(mesh));
 }
 
+/// Smooth a custom mesh's edge: egui smooths the edges of its own shapes
+/// but not of meshes, which left the Wheel's ring and the Value and
+/// Perceptual shapes with stair-stepped edges. This adds a band one
+/// physical pixel (`aa`) wide just outside the edge through `points`,
+/// fading from each point's colour to clear. `away` points out of the
+/// shape near a point, so the band goes on the outside.
+fn feather(
+    mesh: &mut egui::Mesh,
+    points: &[(Pos2, Color32)],
+    away: impl Fn(Pos2) -> egui::Vec2,
+    closed: bool,
+    aa: f32,
+) {
+    let n = points.len();
+    if n < 2 {
+        return;
+    }
+    let first = mesh.vertices.len() as u32;
+    for i in 0..n {
+        let (p, colour) = points[i];
+        let prev = if i > 0 {
+            points[i - 1].0
+        } else if closed {
+            points[n - 1].0
+        } else {
+            p
+        };
+        let next = if i + 1 < n {
+            points[i + 1].0
+        } else if closed {
+            points[0].0
+        } else {
+            p
+        };
+        let along = (next - prev).normalized();
+        let mut normal = egui::vec2(along.y, -along.x);
+        if normal.dot(away(p)) < 0.0 {
+            normal = -normal;
+        }
+        mesh.colored_vertex(p, colour);
+        mesh.colored_vertex(p + normal * aa, Color32::TRANSPARENT);
+    }
+    let segments = if closed { n } else { n - 1 };
+    for i in 0..segments as u32 {
+        let j = (i + 1) % n as u32;
+        let (a, a_out, b, b_out) = (
+            first + 2 * i,
+            first + 2 * i + 1,
+            first + 2 * j,
+            first + 2 * j + 1,
+        );
+        mesh.add_triangle(a, a_out, b);
+        mesh.add_triangle(b, a_out, b_out);
+    }
+}
+
 fn marker(painter: &egui::Painter, at: Pos2, radius: f32) {
     painter.circle_stroke(at, radius, Stroke::new(3.0, Color32::BLACK));
     painter.circle_stroke(at, radius, Stroke::new(1.4, Color32::WHITE));
@@ -506,6 +562,7 @@ fn wheel(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva, size: f32) -> bool {
     // Ring, red at the top going clockwise.
     let mut mesh = egui::Mesh::default();
     const SEGMENTS: u32 = 96;
+    let (mut inside, mut outside) = (Vec::new(), Vec::new());
     for i in 0..=SEGMENTS {
         let hue = i as f32 / SEGMENTS as f32;
         let (sin, cos) = (hue * std::f32::consts::TAU).sin_cos();
@@ -518,7 +575,14 @@ fn wheel(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva, size: f32) -> bool {
             mesh.add_triangle(k - 2, k - 1, k);
             mesh.add_triangle(k, k - 1, k + 1);
         }
+        if i < SEGMENTS {
+            inside.push((centre + dir * inner, colour));
+            outside.push((centre + dir * outer, colour));
+        }
     }
+    let aa = 1.0 / ui.ctx().pixels_per_point();
+    feather(&mut mesh, &outside, |p| p - centre, true, aa);
+    feather(&mut mesh, &inside, |p| centre - p, true, aa);
     painter.add(egui::Shape::mesh(mesh));
     paint_sv(&painter, square, hsv.h);
 
@@ -705,6 +769,7 @@ fn value_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) 
     const RINGS: u32 = 8;
     let mut mesh = egui::Mesh::default();
     let hues = shape.edges.len() as u32;
+    let mut rim = Vec::with_capacity(shape.edges.len());
     for (i, &edge) in shape.edges.iter().enumerate() {
         let h = shape.hue(i);
         let (sin, cos) = h.to_radians().sin_cos();
@@ -717,10 +782,11 @@ fn value_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) 
                 h,
             }
             .to_srgb();
-            mesh.colored_vertex(
-                Pos2::new(centre.x + cos * reach * t, centre.y - sin * reach * t),
-                Color32::from_rgb(r, g, b),
-            );
+            let at = Pos2::new(centre.x + cos * reach * t, centre.y - sin * reach * t);
+            mesh.colored_vertex(at, Color32::from_rgb(r, g, b));
+            if ring == RINGS {
+                rim.push((at, Color32::from_rgb(r, g, b)));
+            }
         }
         let next = (i as u32 + 1) % hues;
         let (here, there) = (i as u32 * (RINGS + 1), next * (RINGS + 1));
@@ -729,6 +795,8 @@ fn value_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) 
             mesh.add_triangle(here + ring + 1, there + ring, there + ring + 1);
         }
     }
+    let aa = 1.0 / ui.ctx().pixels_per_point();
+    feather(&mut mesh, &rim, |p| p - centre, true, aa);
     painter.add(egui::Shape::mesh(mesh));
     // The lightness bar, at this hue and chroma (each step brought into
     // the gamut), from black to white.
@@ -1422,6 +1490,7 @@ fn perceptual(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) {
     };
     const COLUMNS: u32 = 12;
     let mut mesh = egui::Mesh::default();
+    let mut rim = Vec::with_capacity(shape.edges.len());
     for (row, &edge) in shape.edges.iter().enumerate() {
         let l = 1.0 - row as f32 / rows as f32;
         for column in 0..=COLUMNS {
@@ -1433,6 +1502,9 @@ fn perceptual(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) {
             }
             .to_srgb();
             mesh.colored_vertex(at(l, t), Color32::from_rgb(r, g, b));
+            if column == COLUMNS {
+                rim.push((at(l, t), Color32::from_rgb(r, g, b)));
+            }
         }
         if row > 0 {
             let w = COLUMNS + 1;
@@ -1444,6 +1516,9 @@ fn perceptual(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) {
             }
         }
     }
+    // The curved edge, from white down to black, faces right.
+    let aa = 1.0 / ui.ctx().pixels_per_point();
+    feather(&mut mesh, &rim, |_| egui::vec2(1.0, 0.0), false, aa);
     painter.add(egui::Shape::mesh(mesh));
     // The hue bar, at a lightness and chroma every hue can show.
     paint_grid(&painter, bar, 36, 1, |x, _| {
