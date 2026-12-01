@@ -88,13 +88,15 @@ fn picker(ui: &mut egui::Ui, rgba: &mut [u8; 4], edit_opacity: bool) -> egui::Re
 
 /// The editor's layouts. Wheel (a hue ring around a saturation/brightness
 /// square, as in Clip Studio, Krita and SAI) is the default; Square is the
-/// Photoshop layout (a big square with a hue bar); Perceptual picks in
-/// OKLCH.
+/// Photoshop layout (a big square with a hue bar); Value shows every colour
+/// of one brightness (hue across, saturation down) with a brightness bar
+/// under it; Perceptual picks in OKLCH. The numbers are what's remembered.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layout {
-    Wheel,
-    Square,
-    Perceptual,
+    Wheel = 0,
+    Square = 1,
+    Perceptual = 2,
+    Value = 3,
 }
 
 impl Layout {
@@ -102,6 +104,7 @@ impl Layout {
         match v {
             1 => Layout::Square,
             2 => Layout::Perceptual,
+            3 => Layout::Value,
             _ => Layout::Wheel,
         }
     }
@@ -162,6 +165,11 @@ pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: b
                 "A large saturation and brightness square with a hue bar",
             ),
             (
+                Layout::Value,
+                "Value",
+                "Every colour of one brightness, with a brightness bar under it",
+            ),
+            (
                 Layout::Perceptual,
                 "Perceptual",
                 "Lightness and chroma in OKLCH: equal steps look equal, and making a colour \
@@ -193,6 +201,12 @@ pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: b
         Layout::Square => {
             let mut hsv = hsv_of(ui, id, next);
             if square_and_bar(ui, id, &mut hsv) {
+                set_hsv(ui, id, &mut next, hsv);
+            }
+        }
+        Layout::Value => {
+            let mut hsv = hsv_of(ui, id, next);
+            if value_field(ui, id, &mut hsv) {
                 set_hsv(ui, id, &mut next, hsv);
             }
         }
@@ -492,6 +506,101 @@ fn square_and_bar(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva) -> bool {
     let at = Pos2::new(
         square.left() + hsv.s * square.width(),
         square.top() + (1.0 - hsv.v) * square.height(),
+    );
+    marker(&painter, at, 5.0);
+    report_marker(ui, id, at);
+    changed
+}
+
+/// A mesh filling `rect` with `colour(x, y)` (both 0..=1), sampled on a
+/// `cols` by `rows` grid.
+fn paint_grid(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    cols: u32,
+    rows: u32,
+    colour: impl Fn(f32, f32) -> Color32,
+) {
+    let mut mesh = egui::Mesh::default();
+    for row in 0..=rows {
+        let y = row as f32 / rows as f32;
+        for col in 0..=cols {
+            let x = col as f32 / cols as f32;
+            mesh.colored_vertex(
+                Pos2::new(
+                    rect.left() + x * rect.width(),
+                    rect.top() + y * rect.height(),
+                ),
+                colour(x, y),
+            );
+        }
+    }
+    let stride = cols + 1;
+    for row in 0..rows {
+        for col in 0..cols {
+            let i = row * stride + col;
+            mesh.add_triangle(i, i + 1, i + stride);
+            mesh.add_triangle(i + 1, i + stride + 1, i + stride);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Value layout: every colour of the current brightness, hue across and
+/// saturation down (full at the top, grey at the bottom), and a
+/// brightness bar under it, from black to the colour at full brightness.
+fn value_field(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva) -> bool {
+    let bar_height = 18.0;
+    let gap = 8.0;
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(PICKER, 170.0), Sense::click_and_drag());
+    let field = egui::Rect::from_min_max(
+        rect.min,
+        Pos2::new(rect.right(), rect.bottom() - bar_height - gap),
+    );
+    let bar =
+        egui::Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - bar_height), rect.max);
+    let painter = ui.painter_at(rect);
+    let v = hsv.v;
+    paint_grid(&painter, field, 36, 12, |x, y| {
+        Color32::from(Hsva::new(x, 1.0 - y, v, 1.0))
+    });
+    let (h, s) = (hsv.h, hsv.s);
+    paint_grid(&painter, bar, 24, 1, |x, _| {
+        Color32::from(Hsva::new(h, s, x, 1.0))
+    });
+    let target = id.with("value-target");
+    let mut changed = false;
+    if let Some(pos) = response.interact_pointer_pos() {
+        if response.clicked() || response.is_pointer_button_down_on() {
+            let on_bar = ui.data_mut(|d| {
+                *d.get_temp_mut_or_insert_with(target, || pos.y > field.bottom() + gap / 2.0)
+            });
+            if on_bar {
+                hsv.v = ((pos.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
+            } else {
+                hsv.h = ((pos.x - field.left()) / field.width()).clamp(0.0, 0.9999);
+                hsv.s = 1.0 - ((pos.y - field.top()) / field.height()).clamp(0.0, 1.0);
+            }
+            changed = true;
+        }
+    }
+    if !response.is_pointer_button_down_on() {
+        ui.data_mut(|d| d.remove::<bool>(target));
+    }
+    let x = bar.left() + hsv.v * bar.width();
+    painter.rect_stroke(
+        egui::Rect::from_center_size(
+            Pos2::new(x, bar.center().y),
+            egui::vec2(5.0, bar_height + 4.0),
+        ),
+        2.0,
+        Stroke::new(1.4, Color32::WHITE),
+        egui::StrokeKind::Middle,
+    );
+    let at = Pos2::new(
+        field.left() + hsv.h * field.width(),
+        field.top() + (1.0 - hsv.s) * field.height(),
     );
     marker(&painter, at, 5.0);
     report_marker(ui, id, at);

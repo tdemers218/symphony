@@ -132,10 +132,11 @@ browser: no app to install and no account.
    - **Brushes**: the presets of the Brush, or of the Pencil while it's
      the tool, each with its sample stroke. Tap one to use it.
    - **Colours**: the scene palette. Tap a colour to make it current, and
-     tap the current colour's chip to change it with the phone's own
-     colour picker; **Opacity** sets its opacity. Every line and fill using
-     that colour changes, and the whole edit undoes in one step in
-     Symphony.
+     tap the current colour's chip to edit it, with the same **Wheel**,
+     **Square** and **Value** layouts as in Symphony (see
+     [The colour editor](colour.md#the-colour-editor)); **Opacity** sets
+     its opacity. Every line and fill using that colour changes, and the
+     whole edit undoes in one step in Symphony.
    - **Playback**: play and pause, step a frame, jump to the first or last
      frame, drag along the Timeline's ruler to scrub, set where playback
      starts and ends (**Start here**, **End here**, **Whole scene**) and

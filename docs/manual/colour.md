@@ -33,6 +33,11 @@ Changes apply as you make them, to everything painted with the swatch.
   inside it for saturation (left to right) and brightness (bottom to
   top).
 - **Square**: a larger square with the hue bar beside it.
+- **Value**: every colour of one brightness at once, hue from left to
+  right and saturation from full at the top to grey at the bottom, with a
+  **brightness bar** underneath (black on the left). Good for picking a
+  new colour that's as light or dark as one you already have: keep the
+  bar where it is and move across the field.
 - **Perceptual**: **Lightness** (up) and **Chroma** (right) for a hue,
   in the OKLCH colour model. Equal steps look like equal changes, and
   making a colour lighter or darker keeps its hue. The shape's right edge

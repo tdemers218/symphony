@@ -5984,7 +5984,7 @@ impl SymphonyApp {
                     d.insert_persisted(egui::Id::unique("colour-view-swatch-mode"), true)
                 });
             }
-            // SYMPHONY_SHOT_PICKER=<0 Square|1 Triangle|2 Perceptual>: the
+            // SYMPHONY_SHOT_PICKER=<0 Wheel|1 Square|2 Perceptual|3 Value>: the
             // current colour's editor open in that layout.
             if let Some(layout) = std::env::var("SYMPHONY_SHOT_PICKER")
                 .ok()

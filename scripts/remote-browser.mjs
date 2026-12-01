@@ -59,9 +59,28 @@ await tap("[data-tab=colours]");
 const third = await text(".swatch:nth-child(3) span:last-of-type");
 await tap(".swatch:nth-child(3)");
 check("picks a colour", await until(`document.querySelector(".swatch.on span:last-of-type")?.textContent === ${JSON.stringify(third)}`), third);
-await js(`(() => { document.querySelector(".swatch.on .chip i")._old = true; const c = document.querySelector(".swatch.on input[type=color]"); c.value = "#20b070"; c.dispatchEvent(new Event("input")); c.dispatchEvent(new Event("change")); })()`);
+// Open the current colour's editor from its chip, in the Value layout:
+// full brightness on the bar, then the top-left of the field is red.
+await tap(".swatch.on .chip");
+check("opens the colour editor", await until(`!document.getElementById("editor").classList.contains("hidden")`));
+await tap("[data-layout=value]");
+// Scroll it into view, as a thumb would.
+await js(`document.getElementById("picker").scrollIntoView({ block: "center" })`);
+await sleep(200);
+const pick = await js(`(() => { const r = document.getElementById("picker").getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
+const touch = async (fx, fy) => {
+  const p = { x: pick[0] + pick[2] * fx, y: pick[1] + pick[3] * fy };
+  await call("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [p] });
+  await call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await sleep(300);
+};
+await touch(0.995, 0.95);
+await touch(0.005, 0.04);
 // The row comes back from Symphony with the new colour.
-check("recolours it", await until(`(() => { const i = document.querySelector(".swatch.on .chip i"); return i && !i._old && getComputedStyle(i).backgroundColor === "rgb(32, 176, 112)"; })()`));
+check("picks red in the Value layout", await until(`(() => { const m = getComputedStyle(document.querySelector(".swatch.on .chip i")).backgroundColor.match(/\\d+/g).map(Number); return m[0] > 230 && m[1] < 110 && m[2] < 110; })()`), await js(`getComputedStyle(document.querySelector(".swatch.on .chip i")).backgroundColor`));
+// Halfway along the bar: the same hue, darker.
+await touch(0.5, 0.95);
+check("the value bar darkens it", await until(`(() => { const m = getComputedStyle(document.querySelector(".swatch.on .chip i")).backgroundColor.match(/\\d+/g).map(Number); return m[0] > 120 && m[0] < 230 && m[1] < 90; })()`), await js(`getComputedStyle(document.querySelector(".swatch.on .chip i")).backgroundColor`));
 await shot("2-colours");
 
 // Playback: two frames on, a range, a drag along the ruler, play.

@@ -252,5 +252,7 @@ and JetBrains Mono, served from `symphony-ui`). Its icons come from
 `symphony_ui::icons::svg`, which records the shapes `icons::paint` draws
 through a headless egui pass and writes them as SVG, inlined into the page
 once. The brush samples, the Timeline ruler and the amber frame tag are
-the app's drawing code ported line for line. The one difference is
-textured brushes: their samples are drawn solid.
+the app's drawing code ported line for line, and so is the colour editor
+(Wheel, Square and Value, with egui's linear-light HSV so both pick the
+same colours). The differences: textured brushes' samples are drawn
+solid, and the phone has no Perceptual layout yet.

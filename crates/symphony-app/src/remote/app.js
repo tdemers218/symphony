@@ -219,17 +219,56 @@
 
   // ---- Colours ---------------------------------------------------------
 
+  // The app's colour maths (egui's ecolor): HSV in linear light, shown in
+  // sRGB, so the phone and the app agree on every colour.
+  const toLinear = (u) => (u <= 10 ? u / 3294.6 : Math.pow((u + 14.025) / 269.025, 2.4));
+  const toGamma = (l) => (l <= 0 ? 0 : l <= 0.0031308 ? Math.round(3294.6 * l)
+    : l <= 1 ? Math.round(269.025 * Math.pow(l, 1 / 2.4) - 14.025) : 255);
+  function hsvToRgb(h, s, v) {
+    h = ((h % 1) + 1) % 1;
+    s = Math.min(Math.max(s, 0), 1);
+    const f = h * 6 - Math.floor(h * 6);
+    const p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+    switch (Math.floor(h * 6) % 6) {
+      case 0: return [v, t, p];
+      case 1: return [q, v, p];
+      case 2: return [p, v, t];
+      case 3: return [p, q, v];
+      case 4: return [t, p, v];
+      default: return [v, p, q];
+    }
+  }
+  function rgbToHsv(r, g, b) {
+    const min = Math.min(r, g, b), max = Math.max(r, g, b), range = max - min;
+    let h = 0;
+    if (max !== min) {
+      if (max === r) h = (g - b) / (6 * range);
+      else if (max === g) h = (b - r) / (6 * range) + 1 / 3;
+      else h = (r - g) / (6 * range) + 2 / 3;
+    }
+    h = (h + 1) % 1;
+    return [h, max === 0 ? 0 : 1 - min / max, max];
+  }
+  const srgbOf = (hsv) => hsvToRgb(hsv[0], hsv[1], hsv[2]).map(toGamma);
+  const hsvOf = (c) => rgbToHsv(toLinear(c[0]), toLinear(c[1]), toLinear(c[2]));
+
   let colours = null;
-  let editing = false;
   let opacityDrag = false;
+  // The editor: open or not, its layout (kept on this phone), the colour
+  // as HSV (so a grey keeps the hue it was given), and the colour it had
+  // when opened.
+  const editor = { open: false, layout: "wheel", hsv: [0, 0, 0], before: null, target: null, swatch: null, sentAt: 0 };
+  try { editor.layout = localStorage.getItem("symphony.picker") || "wheel"; } catch (e) { /* default */ }
+  if (!["wheel", "square", "value"].includes(editor.layout)) editor.layout = "wheel";
+
   function current() {
     return colours && colours.swatches.find((w) => w.id === colours.current);
   }
   function showColours(s) {
     colours = s;
     $("palette-name").textContent = s.palette;
-    // While the phone's colour picker is open, keep its input in place.
-    if (!editing) {
+    // While a finger is on the picker, keep the rows still.
+    if (!editor.target) {
       const list = $("swatches");
       list.replaceChildren();
       for (const w of s.swatches) {
@@ -241,42 +280,52 @@
         const paint = el("i");
         paint.style.background = rgba(w.rgba);
         chip.append(paint);
-        // The current colour's chip opens the phone's colour picker, as
-        // the app's chip opens its editor.
-        if (on) {
-          const input = el("input");
-          input.type = "color";
-          input.value = hex(w.rgba);
-          input.setAttribute("aria-label", "Edit " + w.name);
-          input.addEventListener("input", () => {
-            editing = true;
-            paint.style.background = input.value;
-            sendColour(input.value);
-          });
-          input.addEventListener("change", () => { editing = false; sendColour(input.value); });
-          input.addEventListener("blur", () => (editing = false));
-          chip.append(input);
-        }
         row.append(chip, el("span", "", w.name));
         if (w.protected) row.append(el("b", "lock"));
+        // The whole row picks the colour; the current colour's chip opens
+        // its editor, as in the app.
         row.addEventListener("click", (e) => {
-          if (e.target.tagName !== "INPUT") send({ kind: "act", panel: "colours", action: { swatch: w.id } });
+          if (on && chip.contains(e.target)) toggleEditor();
+          else send({ kind: "act", panel: "colours", action: { swatch: w.id } });
         });
         list.append(row);
       }
     }
     const c = current();
-    if (c) {
-      if (!opacityDrag) $("opacity-slider").value = c.rgba[3];
-      fill($("opacity-slider"));
-      $("opacity-value").textContent = Math.round(Number($("opacity-slider").value) / 2.55) + "%";
+    if (!c) return;
+    if (!opacityDrag) $("opacity-slider").value = c.rgba[3];
+    fill($("opacity-slider"));
+    $("opacity-value").textContent = Math.round(Number($("opacity-slider").value) / 2.55) + "%";
+    if (editor.swatch !== c.id) {
+      // Another colour is current: the editor starts over from it.
+      editor.swatch = c.id;
+      editor.before = c.rgba.slice();
     }
+    // Not mid-drag, and not just after sending: Symphony may not have
+    // answered yet, and the editor shouldn't jump back for a moment.
+    if (!editor.target && Date.now() - editor.sentAt > 400) {
+      const shown = srgbOf(editor.hsv);
+      if (shown.some((v, i) => v !== c.rgba[i])) editor.hsv = hsvOf(c.rgba);
+    }
+    if (editor.open && tab === "colours") drawEditor();
   }
-  function sendColour(h) {
+  function toggleEditor() {
+    editor.open = !editor.open;
+    const c = current();
+    if (editor.open && c) {
+      editor.before = c.rgba.slice();
+      editor.hsv = hsvOf(c.rgba);
+    }
+    $("editor").classList.toggle("hidden", !editor.open);
+    $("colour-tip").textContent = editor.open ? "" : "Tap the current colour's chip to edit it.";
+    if (editor.open) drawEditor();
+  }
+  function sendColour(rgb) {
     const c = current();
     if (!c) return;
-    const value = h ? [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) : c.rgba.slice(0, 3);
+    const value = rgb.slice(0, 3);
     value.push(Number($("opacity-slider").value));
+    editor.sentAt = Date.now();
     throttled("colour", { kind: "act", panel: "colours", action: { swatch: c.id, rgba: value } });
   }
   const opacity = $("opacity-slider");
@@ -284,10 +333,168 @@
     opacityDrag = true;
     fill(opacity);
     $("opacity-value").textContent = Math.round(Number(opacity.value) / 2.55) + "%";
-    sendColour(null);
+    const c = current();
+    if (c) sendColour(c.rgba);
   });
   opacity.addEventListener("change", () => (opacityDrag = false));
   window.addEventListener("pointerup", () => (opacityDrag = false));
+
+  // The layouts' geometry, in points, as in views/colour_picker.rs.
+  function geometry(w, h) {
+    if (editor.layout === "wheel") {
+      const size = Math.min(w, h);
+      const centre = [w / 2, h / 2];
+      const outer = size / 2 - 2, inner = outer - 18;
+      const half = (inner - 6) / Math.SQRT2;
+      return { centre, outer, inner, field: [centre[0] - half, centre[1] - half, 2 * half, 2 * half] };
+    }
+    if (editor.layout === "square") {
+      return { field: [0, 0, w - 26, h], bar: [w - 18, 0, 18, h] };
+    }
+    return { field: [0, 0, w, h - 26], bar: [0, h - 18, w, 18] };
+  }
+  // The picker, a pixel at a time, then the app's markers.
+  function drawEditor() {
+    const canvas = $("picker");
+    const { g, w, h } = surface(canvas);
+    const geo = geometry(w, h);
+    const [hue, sat, val] = editor.hsv;
+    const res = 2;
+    const iw = Math.ceil(w * res), ih = Math.ceil(h * res);
+    const img = new ImageData(iw, ih);
+    const inside = (r, x, y) => x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3];
+    for (let py = 0; py < ih; py++) {
+      for (let px = 0; px < iw; px++) {
+        const x = (px + 0.5) / res, y = (py + 0.5) / res;
+        let hsv = null, alpha = 1;
+        if (editor.layout === "wheel") {
+          const dx = x - geo.centre[0], dy = y - geo.centre[1];
+          const d = Math.hypot(dx, dy);
+          if (d >= geo.inner - 0.5 && d <= geo.outer + 0.5) {
+            const ang = Math.atan2(dx, -dy) / (2 * Math.PI);
+            hsv = [(ang + 1) % 1, 1, 1];
+            alpha = Math.min(1, d - geo.inner + 0.5, geo.outer + 0.5 - d);
+          } else if (inside(geo.field, x, y)) {
+            hsv = [hue, (x - geo.field[0]) / geo.field[2], 1 - (y - geo.field[1]) / geo.field[3]];
+          }
+        } else if (editor.layout === "square") {
+          if (inside(geo.field, x, y)) hsv = [hue, x / geo.field[2], 1 - y / geo.field[3]];
+          else if (inside(geo.bar, x, y)) hsv = [y / geo.bar[3], 1, 1];
+        } else if (inside(geo.field, x, y)) {
+          hsv = [x / geo.field[2], 1 - y / geo.field[3], val];
+        } else if (inside(geo.bar, x, y)) {
+          hsv = [hue, sat, x / geo.bar[2]];
+        }
+        if (!hsv) continue;
+        const [r, gg, b] = srgbOf(hsv);
+        const i = 4 * (py * iw + px);
+        img.data[i] = r; img.data[i + 1] = gg; img.data[i + 2] = b;
+        img.data[i + 3] = Math.round(255 * Math.max(0, alpha));
+      }
+    }
+    const off = document.createElement("canvas");
+    off.width = iw; off.height = ih;
+    off.getContext("2d").putImageData(img, 0, 0);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(off, 0, 0, w, h);
+    const marker = (x, y, r) => {
+      g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI);
+      g.lineWidth = 3; g.strokeStyle = "#000"; g.stroke();
+      g.lineWidth = 1.4; g.strokeStyle = "#fff"; g.stroke();
+    };
+    const tick = (x, y, tw, th) => {
+      g.beginPath(); g.roundRect(x - tw / 2, y - th / 2, tw, th, 2);
+      g.lineWidth = 1.4; g.strokeStyle = "#fff"; g.stroke();
+    };
+    const f = geo.field;
+    if (editor.layout === "wheel") {
+      const mid = (geo.inner + geo.outer) / 2;
+      marker(geo.centre[0] + Math.sin(hue * 2 * Math.PI) * mid, geo.centre[1] - Math.cos(hue * 2 * Math.PI) * mid, 6);
+      marker(f[0] + sat * f[2], f[1] + (1 - val) * f[3], 5);
+    } else if (editor.layout === "square") {
+      tick(geo.bar[0] + 9, hue * geo.bar[3], 22, 5);
+      marker(sat * f[2], (1 - val) * f[3], 5);
+    } else {
+      tick(val * geo.bar[2], geo.bar[1] + 9, 5, 22);
+      marker(hue * f[2], (1 - sat) * f[3], 5);
+    }
+    // New and current, and the hex code.
+    const now = srgbOf(editor.hsv);
+    const c = current();
+    const a = c ? c.rgba[3] : 255;
+    $("new-chip").style.background = rgba(now.concat(a));
+    if (editor.before) $("old-chip").style.background = rgba(editor.before);
+    if (document.activeElement !== $("hex")) $("hex").value = hex(now);
+    for (const b of document.querySelectorAll("[data-layout]")) b.classList.toggle("on", b.dataset.layout === editor.layout);
+  }
+  // A drag picks what the press began on, as in the app.
+  function pickAt(e, start) {
+    const canvas = $("picker");
+    const r = canvas.getBoundingClientRect();
+    const w = canvas.offsetWidth, h = canvas.offsetHeight;
+    const x = ((e.clientX - r.left) / r.width) * w, y = ((e.clientY - r.top) / r.height) * h;
+    const geo = geometry(w, h);
+    const clamp = (v) => Math.min(Math.max(v, 0), 1);
+    const f = geo.field;
+    if (start) {
+      if (editor.layout === "wheel") editor.target = Math.hypot(x - geo.centre[0], y - geo.centre[1]) > geo.inner - 2 ? "ring" : "field";
+      else if (editor.layout === "square") editor.target = x > f[0] + f[2] + 4 ? "bar" : "field";
+      else editor.target = y > f[1] + f[3] + 4 ? "bar" : "field";
+    }
+    const hsv = editor.hsv;
+    if (editor.target === "ring") {
+      hsv[0] = ((Math.atan2(x - geo.centre[0], -(y - geo.centre[1])) / (2 * Math.PI)) + 1) % 1;
+    } else if (editor.layout === "value") {
+      if (editor.target === "bar") hsv[2] = clamp(x / geo.bar[2]);
+      else { hsv[0] = Math.min(clamp(x / f[2]), 0.9999); hsv[1] = 1 - clamp(y / f[3]); }
+    } else if (editor.target === "bar") {
+      hsv[0] = Math.min(clamp(y / geo.bar[3]), 0.9999);
+    } else {
+      hsv[1] = clamp((x - f[0]) / f[2]);
+      hsv[2] = 1 - clamp((y - f[1]) / f[3]);
+    }
+    drawEditor();
+    sendColour(srgbOf(hsv));
+  }
+  const picker = $("picker");
+  // A click handler makes touch adjustment treat the picker (and the
+  // ruler) as a target, so a touch near its edge isn't moved onto the
+  // nearest row or button.
+  picker.addEventListener("click", () => {});
+  picker.addEventListener("pointerdown", (e) => {
+    try { picker.setPointerCapture(e.pointerId); } catch (err) { /* a synthetic pointer */ }
+    pickAt(e, true);
+  });
+  picker.addEventListener("pointermove", (e) => { if (editor.target) pickAt(e, false); });
+  const lift = () => {
+    if (!editor.target) return;
+    editor.target = null;
+    if (colours) showColours(colours);
+  };
+  picker.addEventListener("pointerup", lift);
+  picker.addEventListener("pointercancel", lift);
+  for (const b of document.querySelectorAll("[data-layout]")) {
+    b.addEventListener("click", () => {
+      editor.layout = b.dataset.layout;
+      try { localStorage.setItem("symphony.picker", editor.layout); } catch (e) { /* not kept */ }
+      drawEditor();
+    });
+  }
+  // The right half of the chip goes back to the colour it had.
+  $("old-chip").addEventListener("click", () => {
+    if (!editor.before) return;
+    editor.hsv = hsvOf(editor.before);
+    drawEditor();
+    sendColour(editor.before);
+  });
+  $("hex").addEventListener("change", () => {
+    const m = /^#?([0-9a-f]{6})$/i.exec($("hex").value.trim());
+    if (!m) return;
+    const c = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+    editor.hsv = hsvOf(c);
+    drawEditor();
+    sendColour(c);
+  });
 
   // ---- Playback --------------------------------------------------------
 
@@ -371,6 +578,7 @@
     if (tab === "play") drawRuler(shownFrame);
   }
   const ruler = $("ruler");
+  ruler.addEventListener("click", () => {});
   function scrub(e) {
     if (!play) return;
     shownFrame = frameAt(e.clientX);
@@ -449,6 +657,7 @@
     for (const b of document.querySelectorAll("[data-tab]")) b.classList.toggle("on", b.dataset.tab === name);
     placeSlide(animate);
     if (name === "brushes") drawBrushes();
+    if (name === "colours" && editor.open) drawEditor();
     if (name === "play") drawRuler(shownFrame);
     if (name === "search") send({ kind: "search", query: $("query").value });
   }
