@@ -92,6 +92,11 @@ pub struct Lab {
     pub highlight: f32,
     /// Highlight tightness, 0 (broad, matte) ..= 1 (small, glossy).
     pub gloss: f32,
+    /// How much the surface mirrors what's around it: 0 is matte (only
+    /// the highlight shines), 1 is chrome (a polished metal that reflects
+    /// the sky, the floor and the lights, tinted by its own colour).
+    #[serde(default)]
+    pub reflection: f32,
     /// 0 is smooth shading; 2 or more is that many cel tones.
     pub bands: u8,
 }
@@ -122,6 +127,7 @@ impl Default for Lab {
             shadows: true,
             highlight: 0.5,
             gloss: 0.5,
+            reflection: 0.0,
             bands: 0,
         }
     }
@@ -421,35 +427,69 @@ pub fn render(lab: &Lab, size: u32) -> Image {
     let bounce = scale(mul(floor, add(floor_light, ambient)), lab.bounce);
     let shininess = 6.0 + lab.gloss.clamp(0.0, 1.0).powi(2) * 300.0;
 
+    let reflection = lab.reflection.clamp(0.0, 1.0);
+    let lit = |p: V3, n: V3| -> Vec<f32> {
+        lights
+            .iter()
+            .map(|(l, _)| {
+                if lab.shadows && scene.hit(add(p, scale(n, 1e-3)), *l).is_some() {
+                    0.0
+                } else {
+                    1.0
+                }
+            })
+            .collect()
+    };
+    // The floor at a point, lit and shadowed.
+    let floor_at = |p: V3| -> V3 {
+        let n = [0.0, 1.0, 0.0];
+        let visible = lit(p, n);
+        // Contact shadow: the floor right next to the object sees less sky.
+        let near = (1.0 - scene.distance(p) / 0.7).clamp(0.0, 1.0);
+        let occlusion = 1.0 - 0.6 * near * near;
+        let mut light = scale(ambient, occlusion);
+        for ((l, col), vis) in lights.iter().zip(&visible) {
+            light = add(light, scale(*col, band(l[1], lab.bands) * vis));
+        }
+        mul(floor, light)
+    };
+    // What a mirror sees along `dir` from `p`: the floor below the
+    // horizon, the sky (its colour, brighter overhead) above it, and the
+    // object itself darkly where it folds back on itself. The lights show
+    // through the highlight, which a mirror sharpens.
+    // The sky a mirror sees is brighter than the light it sheds: chrome
+    // reads as chrome by a bright sky over a darker ground.
+    let sky = scale(linear(lab.ambient), 1.0 + 2.0 * lab.ambient_strength);
+    let surroundings = |p: V3, dir: V3| -> V3 {
+        if scene.hit(p, dir).is_some() {
+            return mul(object, ambient);
+        }
+        if dir[1] < -1e-4 {
+            let t = (FLOOR - p[1]) / dir[1];
+            return floor_at(add(p, scale(dir, t)));
+        }
+        scale(sky, 0.45 + 0.75 * dir[1].clamp(0.0, 1.0))
+    };
+
     let shade = |origin: V3, dir: V3| -> (V3, Surface) {
         let view = scale(dir, -1.0);
-        let lit = |p: V3, n: V3| -> Vec<f32> {
-            lights
-                .iter()
-                .map(|(l, _)| {
-                    if lab.shadows && scene.hit(add(p, scale(n, 1e-3)), *l).is_some() {
-                        0.0
-                    } else {
-                        1.0
-                    }
-                })
-                .collect()
-        };
         if let Some((t, n)) = scene.hit(origin, dir) {
             let p = add(origin, scale(dir, t));
             let visible = lit(p, n);
             // Sky light from above; flat in cel bands.
-            let sky = if lab.bands >= 2 {
+            let sky_light = if lab.bands >= 2 {
                 0.8
             } else {
                 0.6 + 0.4 * n[1]
             };
-            let mut light = scale(ambient, sky);
+            let mut light = scale(ambient, sky_light);
             let mut shine = [0.0; 3];
+            // A mirror's highlight is the light itself: small and bright.
+            let shininess = shininess + reflection * reflection * 2000.0;
             for ((l, col), vis) in lights.iter().zip(&visible) {
                 let ndl = dot(n, *l);
                 light = add(light, scale(*col, band(ndl, lab.bands) * vis));
-                if ndl > 0.0 && lab.highlight > 0.0 {
+                if ndl > 0.0 && (lab.highlight > 0.0 || reflection > 0.0) {
                     let h = normalise(add(*l, view));
                     let s = dot(n, h).max(0.0).powf(shininess);
                     let s = if lab.bands >= 2 {
@@ -461,11 +501,29 @@ pub fn render(lab: &Lab, size: u32) -> Image {
                     } else {
                         s
                     };
-                    shine = add(shine, scale(*col, s * lab.highlight * vis));
+                    let strength = lab.highlight + reflection * (3.0 - lab.highlight);
+                    shine = add(shine, scale(*col, s * strength * vis));
                 }
             }
             light = add(light, scale(bounce, band(-n[1], lab.bands)));
-            return (add(mul(object, light), shine), Surface::Object);
+            let diffuse = mul(object, light);
+            if reflection <= 0.0 {
+                return (add(diffuse, shine), Surface::Object);
+            }
+            // Metal reflects in its own colour, and every surface mirrors
+            // more at a glancing angle (Schlick's Fresnel), which is what
+            // gives chrome its bright rim.
+            let cos = dot(n, view).clamp(0.0, 1.0);
+            let edge = (1.0 - cos).powi(5);
+            let fresnel = object.map(|c| c + (1.0 - c) * edge);
+            let r = sub(dir, scale(n, 2.0 * dot(dir, n)));
+            let seen = surroundings(add(p, scale(n, 1e-3)), r);
+            let mirrored = mul(fresnel, seen);
+            let mixed = add(
+                scale(diffuse, 1.0 - reflection),
+                scale(mirrored, reflection),
+            );
+            return (add(mixed, shine), Surface::Object);
         }
         // Everything else is floor (the camera looks down at it).
         let t = if dir[1] < 0.0 {
@@ -473,17 +531,7 @@ pub fn render(lab: &Lab, size: u32) -> Image {
         } else {
             1e6
         };
-        let p = add(origin, scale(dir, t));
-        let n = [0.0, 1.0, 0.0];
-        let visible = lit(p, n);
-        // Contact shadow: the floor right next to the object sees less sky.
-        let near = (1.0 - scene.distance(p) / 0.7).clamp(0.0, 1.0);
-        let occlusion = 1.0 - 0.6 * near * near;
-        let mut light = scale(ambient, occlusion);
-        for ((l, col), vis) in lights.iter().zip(&visible) {
-            light = add(light, scale(*col, band(l[1], lab.bands) * vis));
-        }
-        (mul(floor, light), Surface::Floor)
+        (floor_at(add(origin, scale(dir, t))), Surface::Floor)
     };
 
     let mut pixels = Vec::with_capacity((size * size) as usize);
@@ -731,6 +779,50 @@ mod tests {
                 "{shape:?}"
             );
         }
+    }
+
+    #[test]
+    fn chrome_mirrors_the_sky_where_matte_only_takes_its_light() {
+        // A green sky, a grey ball: the mirror's upper half shows the sky.
+        let matte = Lab {
+            object: [180, 180, 180],
+            ambient: [40, 200, 60],
+            ..Lab::default()
+        };
+        let chrome = Lab {
+            reflection: 1.0,
+            ..matte.clone()
+        };
+        let green = |l: &Lab| {
+            let img = render(l, 96);
+            let mut sum = 0.0;
+            for (i, (p, s)) in img.pixels.iter().zip(&img.surfaces).enumerate() {
+                // The upper third of the picture, on the ball.
+                if *s == Surface::Object && i < img.pixels.len() / 3 {
+                    sum += f32::from(p[1]) - f32::from(p[0]);
+                }
+            }
+            sum
+        };
+        assert!(green(&chrome) > green(&matte) + 1000.0);
+    }
+
+    #[test]
+    fn metal_reflects_in_its_own_colour() {
+        let gold = Lab {
+            object: [230, 170, 60],
+            reflection: 1.0,
+            ..Lab::default()
+        };
+        let img = render(&gold, 96);
+        let (mut r, mut b) = (0.0, 0.0);
+        for (p, s) in img.pixels.iter().zip(&img.surfaces) {
+            if *s == Surface::Object {
+                r += f32::from(p[0]);
+                b += f32::from(p[2]);
+            }
+        }
+        assert!(r > b * 1.4, "gold should stay warm: {r} vs {b}");
     }
 
     #[test]

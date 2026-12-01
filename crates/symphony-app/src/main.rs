@@ -6026,6 +6026,14 @@ impl SymphonyApp {
                     }
                 });
             }
+            // SYMPHONY_SHOT_LAB_REFLECTION=<0..=100>: the Colour Lab's object
+            // that reflective (0 matte, 100 chrome).
+            if let Some(r) = std::env::var("SYMPHONY_SHOT_LAB_REFLECTION")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+            {
+                self.colour_lab.lab.reflection = (r / 100.0).clamp(0.0, 1.0);
+            }
             // SYMPHONY_SHOT_LAB=<x>,<y>: the Colour Lab with that pixel picked.
             if let Some((x, y)) = std::env::var("SYMPHONY_SHOT_LAB")
                 .ok()

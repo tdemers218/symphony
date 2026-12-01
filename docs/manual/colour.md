@@ -210,6 +210,15 @@ shape menu), lit by:
 - **Cast shadows** on the floor, and **Highlight** and **Gloss** for the
   shine.
 
+**Reflection** sets the object's finish, from **Matte** (paint that only
+catches the light) to **Chrome** (a polished metal). The more reflective
+it is, the more it mirrors what's around it: the sky above the horizon,
+the floor below, and the lights as small sharp highlights. It mirrors in
+its own colour, so a grey object gives chrome, a yellow one gold and a red
+one red metal, and every finish reflects more at its edges. Curved shapes
+show it best; a cube's flat faces each mirror one plain part of the
+scene. **Reset lights** leaves the object's finish as it is.
+
 **Smooth** shades gradually; **Cel** gives flat tones the way cel
 animation paints them (**Tones** sets how many).
 

@@ -494,6 +494,37 @@ fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState, open: bool
                     ui,
                     egui::Slider::new(&mut lab.gloss, 0.0..=1.0).text("Gloss"),
                 );
+                // Named at its ends, since 0 and 100 are the finishes people
+                // know: matte paint and chrome.
+                let mut percent = lab.reflection * 100.0;
+                if widgets::precise_slider(
+                    ui,
+                    egui::Slider::new(&mut percent, 0.0..=100.0)
+                        .step_by(1.0)
+                        .text("Reflection")
+                        .custom_formatter(|v, _| match v.round() as i32 {
+                            0 => "Matte".to_owned(),
+                            100 => "Chrome".to_owned(),
+                            n => format!("{n}%"),
+                        })
+                        .custom_parser(|text| {
+                            let t = text.trim().to_lowercase();
+                            match t.as_str() {
+                                "matte" => Some(0.0),
+                                "chrome" => Some(100.0),
+                                _ => t.trim_end_matches('%').trim().parse().ok(),
+                            }
+                        }),
+                )
+                .on_hover_text(
+                    "How much the object mirrors what's around it: matte paint only \
+                     catches the light; chrome reflects the sky, the floor and the \
+                     lights, in its own colour (grey for chrome, yellow for gold)",
+                )
+                .changed()
+                {
+                    lab.reflection = (percent / 100.0).clamp(0.0, 1.0);
+                }
             });
 
             section(ui, "lab-lights", "Lights", open, |ui| {
@@ -531,10 +562,13 @@ fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState, open: bool
             });
             ui.add_space(8.0);
             if ui.button("Reset lights").clicked() {
-                let object = lab.object;
+                // The object stays as it is: only the lighting resets.
                 *lab = Lab {
-                    object,
+                    object: lab.object,
                     shape: lab.shape,
+                    highlight: lab.highlight,
+                    gloss: lab.gloss,
+                    reflection: lab.reflection,
                     ..Lab::default()
                 };
             }
