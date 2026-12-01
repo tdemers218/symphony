@@ -1,7 +1,7 @@
 //! The Colour Lab view: a lit shape (sphere, cube, cylinder, cone, torus or
-//! cloth) to find shading colours on,
-//! and for any colour picked off it, how to paint it over the flat base
-//! with a blend mode and opacity. The maths is `symphony_core::lab`; this
+//! cloth) to find shading colours on, colours that go with the object's
+//! colour, and for any colour picked off it, how to paint it over the flat
+//! base with a blend mode and opacity. The maths is `symphony_core::lab`; this
 //! file is its controls. Rendering runs on a background thread, and the UI
 //! keeps showing the last image until the new one is ready.
 
@@ -114,6 +114,7 @@ impl LabState {
 }
 
 pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
+    use symphony_ui::adaptive::Fit;
     if !state.seeded {
         let [r, g, b, _] = s.doc.swatch_rgba(s.swatch);
         state.lab.object = [r, g, b];
@@ -123,10 +124,14 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
     egui::Frame::new()
         .inner_margin(egui::Margin::same(INSET))
         .show(ui, |ui| {
-            let wide = ui.available_width() >= 620.0;
-            if wide {
+            let fit = Fit::of(ui);
+            if fit == Fit::Wide {
+                // The picture beside everything else; very wide, the
+                // settings get a column of their own.
+                let three = ui.available_width() >= 1000.0;
+                let side_width = if three { 640.0 } else { 340.0 };
                 ui.horizontal_top(|ui| {
-                    let side = (ui.available_width() - 340.0)
+                    let side = (ui.available_width() - side_width)
                         .min(ui.available_height())
                         .max(160.0);
                     picture(ui, state, side);
@@ -135,10 +140,25 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
                         egui::ScrollArea::vertical()
                             .id_salt("lab-side")
                             .show(ui, |ui| {
-                                picked(ui, s, state);
-                                ui.separator();
-                                controls(ui, s, state);
-                            });
+                                if three {
+                                    ui.horizontal_top(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.set_width(300.0);
+                                            picked(ui, s, state);
+                                            goes_with(ui, s, state, 300.0);
+                                        });
+                                        ui.vertical(|ui| {
+                                            ui.set_width(300.0);
+                                            controls(ui, s, state, true);
+                                        });
+                                    });
+                                } else {
+                                    picked(ui, s, state);
+                                    goes_with(ui, s, state, 320.0);
+                                    ui.separator();
+                                    controls(ui, s, state, true);
+                                }
+                            })
                     });
                 });
             } else {
@@ -146,8 +166,34 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
                     let side = ui.available_width().min(420.0);
                     picture(ui, state, side);
                     picked(ui, s, state);
-                    controls(ui, s, state);
+                    let width = ui.available_width().min(420.0);
+                    goes_with(ui, s, state, width);
+                    // Narrow, the lights fold away: picking is what's
+                    // used most.
+                    controls(ui, s, state, fit != Fit::Compact);
                 });
+            }
+        });
+}
+
+/// Colours that go with the object's colour: click one to light it
+/// instead, or add a set to the palette.
+fn goes_with(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState, width: f32) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::same(theme::CARD_PAD - INSET))
+        .show(ui, |ui| {
+            heading(ui, "Goes with");
+            let base = state.lab.object;
+            match picker::suggestion_rows(ui, base, width - 16.0, None, "Light this colour") {
+                Some(picker::Suggested::Use(c)) => state.use_colour(c),
+                Some(picker::Suggested::Add(name, colours)) => s.add_colours(
+                    &format!("Add {name} colours"),
+                    colours
+                        .into_iter()
+                        .map(|c| (hex(c), [c[0], c[1], c[2], 255]))
+                        .collect(),
+                ),
+                None => {}
             }
         });
 }
@@ -403,7 +449,8 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     );
 }
 
-fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
+fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState, open: bool) {
+    use symphony_ui::adaptive::section;
     egui::Frame::new()
         .inner_margin(egui::Margin::same(theme::CARD_PAD - INSET))
         .show(ui, |ui| {
@@ -427,59 +474,61 @@ fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
                 lab.bands = tones;
             }
 
-            heading(ui, "Object");
-            ui.horizontal(|ui| {
-                picker::rgb(ui, &mut lab.object).on_hover_text("The flat base colour");
-                if ui
-                    .button("Use current colour")
-                    .on_hover_text("The colour selected in the Colour view")
-                    .clicked()
-                {
-                    let [r, g, b, _] = s.doc.swatch_rgba(s.swatch);
-                    lab.object = [r, g, b];
+            section(ui, "lab-object", "Object", open, |ui| {
+                ui.horizontal(|ui| {
+                    picker::rgb(ui, &mut lab.object).on_hover_text("The flat base colour");
+                    if ui
+                        .button("Use current colour")
+                        .on_hover_text("The colour selected in the Colour view")
+                        .clicked()
+                    {
+                        let [r, g, b, _] = s.doc.swatch_rgba(s.swatch);
+                        lab.object = [r, g, b];
+                    }
+                });
+                widgets::precise_slider(
+                    ui,
+                    egui::Slider::new(&mut lab.highlight, 0.0..=1.0).text("Highlight"),
+                );
+                widgets::precise_slider(
+                    ui,
+                    egui::Slider::new(&mut lab.gloss, 0.0..=1.0).text("Gloss"),
+                );
+            });
+
+            section(ui, "lab-lights", "Lights", open, |ui| {
+                light_controls(ui, &mut lab.key);
+                ui.add_space(8.0);
+                ui.checkbox(&mut lab.second.on, "Second light")
+                    .on_hover_text(
+                        "A rim or fill light, often a cool colour against a warm main light",
+                    );
+                if lab.second.on {
+                    light_controls(ui, &mut lab.second);
                 }
             });
-            widgets::precise_slider(
-                ui,
-                egui::Slider::new(&mut lab.highlight, 0.0..=1.0).text("Highlight"),
-            );
-            widgets::precise_slider(
-                ui,
-                egui::Slider::new(&mut lab.gloss, 0.0..=1.0).text("Gloss"),
-            );
 
-            heading(ui, "Main light");
-            light_controls(ui, &mut lab.key);
-
-            ui.add_space(8.0);
-            ui.checkbox(&mut lab.second.on, "Second light")
-                .on_hover_text(
-                    "A rim or fill light, often a cool colour against a warm main light",
-                );
-            if lab.second.on {
-                light_controls(ui, &mut lab.second);
-            }
-
-            heading(ui, "Surroundings");
-            ui.horizontal(|ui| {
-                picker::rgb(ui, &mut lab.ambient)
-                    .on_hover_text("Sky colour: light from all around");
-                ui.spacing_mut().slider_width = 110.0;
-                widgets::precise_slider(
-                    ui,
-                    egui::Slider::new(&mut lab.ambient_strength, 0.0..=1.0).text("Sky light"),
-                );
+            section(ui, "lab-surroundings", "Surroundings", open, |ui| {
+                ui.horizontal(|ui| {
+                    picker::rgb(ui, &mut lab.ambient)
+                        .on_hover_text("Sky colour: light from all around");
+                    ui.spacing_mut().slider_width = 110.0;
+                    widgets::precise_slider(
+                        ui,
+                        egui::Slider::new(&mut lab.ambient_strength, 0.0..=1.0).text("Sky light"),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    picker::rgb(ui, &mut lab.floor).on_hover_text("Floor colour");
+                    ui.spacing_mut().slider_width = 110.0;
+                    widgets::precise_slider(
+                        ui,
+                        egui::Slider::new(&mut lab.bounce, 0.0..=1.0).text("Bounce"),
+                    )
+                    .on_hover_text("Light the floor throws back up onto the object");
+                });
+                ui.checkbox(&mut lab.shadows, "Cast shadows");
             });
-            ui.horizontal(|ui| {
-                picker::rgb(ui, &mut lab.floor).on_hover_text("Floor colour");
-                ui.spacing_mut().slider_width = 110.0;
-                widgets::precise_slider(
-                    ui,
-                    egui::Slider::new(&mut lab.bounce, 0.0..=1.0).text("Bounce"),
-                )
-                .on_hover_text("Light the floor throws back up onto the object");
-            });
-            ui.checkbox(&mut lab.shadows, "Cast shadows");
             ui.add_space(8.0);
             if ui.button("Reset lights").clicked() {
                 let object = lab.object;

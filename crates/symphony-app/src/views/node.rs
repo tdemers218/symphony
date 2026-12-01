@@ -1774,7 +1774,7 @@ fn hint(ui: &mut egui::Ui, text: &str) {
 
 fn property_row<R>(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let text = egui::RichText::new(label).color(theme::TEXT_SECONDARY);
-    if ui.available_width() >= 240.0 {
+    if ui.available_width() >= symphony_ui::adaptive::COMPACT_BELOW {
         ui.horizontal(|ui| {
             ui.add_sized([116.0, 24.0], egui::Label::new(text).truncate())
                 .on_hover_text(label);

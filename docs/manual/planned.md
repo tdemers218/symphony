@@ -30,7 +30,7 @@ Static colours stay the default; everything below is optional.
 - **More [dynamic colour](colour.md#dynamic-colour)**: speed, textured
   brushes coloured dab by dab in the canvas, pixel brushes, and on the
   phone.
-- **Shadow and highlight suggestions** right in the colour editor.
+- **Goes with on the phone**, and the Perceptual layout there.
 - **More in the [Colour Lab](colour.md#colour-lab)**: your own artwork as
   the surface, saving a whole ramp to the
   palette, and different blend modes for the light and the shadow.

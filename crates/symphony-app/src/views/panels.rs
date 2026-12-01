@@ -30,12 +30,10 @@ fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(2.0);
 }
 
+/// A hint: in full where there's room, one line (whole on hover) in a
+/// compact view (`symphony_ui::adaptive::hint`).
 fn hint(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .font(theme::dense())
-            .color(theme::TEXT_SECONDARY),
-    );
+    symphony_ui::adaptive::hint(ui, text);
 }
 
 /// The largest tool size that can be typed. The size sliders stop at a
@@ -128,7 +126,8 @@ fn text_controls(ui: &mut egui::Ui, s: &mut Session) {
 
 fn size_slider(ui: &mut egui::Ui, label: &str, v: &mut f32, recommended: f32) {
     hint(ui, label);
-    ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(80.0);
+    // Past a point a longer track only adds travel: wide panels stop it.
+    ui.spacing_mut().slider_width = (ui.available_width() - 72.0).clamp(80.0, 420.0);
     widgets::precise_slider(ui,
         egui::Slider::new(v, 0.0..=recommended)
             .step_by(0.1).clamping(egui::SliderClamping::Never),
@@ -141,7 +140,8 @@ fn size_slider(ui: &mut egui::Ui, label: &str, v: &mut f32, recommended: f32) {
 
 fn slider(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>) {
     hint(ui, label);
-    ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(80.0);
+    // Past a point a longer track only adds travel: wide panels stop it.
+    ui.spacing_mut().slider_width = (ui.available_width() - 72.0).clamp(80.0, 420.0);
     let step = f64::from((range.end() - range.start()) / 200.0);
     // Clamp (and round to the step) only what the artist edits. Always
     // clamping rounds a value just by drawing it: a preset's smoothing of
@@ -629,7 +629,10 @@ fn brush_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, pen
         let kind = brush_kind(s);
         let mut want = kind;
         let options = BrushKind::ALL.map(|k| (k, k.title()));
-        widgets::segmented(ui, "brush-kind", &mut want, &options, false);
+        // In a narrow panel the three kinds stack, rather than pushing the
+        // panel wider than it is (which cut off every slider's number).
+        let stacked = symphony_ui::adaptive::Fit::of(ui) == symphony_ui::adaptive::Fit::Compact;
+        widgets::segmented(ui, "brush-kind", &mut want, &options, stacked);
         if want != kind {
             select_kind(s, presets, want);
         }
@@ -642,9 +645,26 @@ fn brush_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, pen
         ui.add_space(6.0);
     }
     // The preview is pinned above (tool_properties); then the presets,
-    // then the settings, as in Harmony.
-    preset_list(ui, s, presets, tool);
-    ui.add_space(8.0);
+    // then the settings, as in Harmony. With room, side by side.
+    let wide = symphony_ui::adaptive::Fit::of(ui) == symphony_ui::adaptive::Fit::Wide;
+    let list_width = (ui.available_width() * 0.45).clamp(220.0, 360.0);
+    symphony_ui::adaptive::columns(
+        ui,
+        wide,
+        list_width,
+        &mut (s, presets),
+        |ui, (s, presets)| {
+            preset_list(ui, s, presets, tool);
+            if !wide {
+                ui.add_space(8.0);
+            }
+        },
+        |ui, (s, _)| brush_settings(ui, s, pencil),
+    );
+}
+
+/// The Brush or Pencil's own settings, under (or beside) its presets.
+fn brush_settings(ui: &mut egui::Ui, s: &mut Session, pencil: bool) {
     let mut b = if pencil { s.pencil } else { s.brush };
     size_slider(ui, "Maximum size", &mut b.max_width, 60.0);
     b.max_width = b.max_width.max(0.5);
@@ -1108,7 +1128,7 @@ fn tool_properties_body(
             Tool::LineEditor => {
                 section(ui, "Line Editor");
                 use crate::session::LineSculpt;
-                let vertical = ui.available_width() < 244.0;
+                let vertical = ui.available_width() < symphony_ui::adaptive::COMPACT_BELOW;
                 let mut mode = if s.line_sculpt == LineSculpt::SmoothPressure {
                     LineSculpt::Smooth
                 } else {
@@ -1234,17 +1254,60 @@ pub fn colour(ui: &mut egui::Ui, s: &mut Session) {
         });
         ui.data_mut(|d| d.insert_persisted(mode, tiles));
         let swatches = s.doc.palette.swatches.clone();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            if tiles {
-                swatch_tiles(ui, s, &swatches, rename);
+        // With room, the current colour's editor sits in the view: beside
+        // the colours when wide, above them when tall. Narrow and short,
+        // the chips open it as a popup.
+        let (width, height) = (ui.available_width(), ui.available_height());
+        let fit = symphony_ui::adaptive::Fit::of_width(width);
+        let wide = fit == symphony_ui::adaptive::Fit::Wide;
+        // Beside the colours it needs the height of its picker and a few
+        // rows; above them, room for the list too.
+        let wide = wide && height >= 400.0;
+        let tall = height >= 620.0 && fit == symphony_ui::adaptive::Fit::Regular;
+        let inline = wide || tall;
+        let list = |ui: &mut egui::Ui, s: &mut Session| {
+            egui::ScrollArea::vertical()
+                .id_salt("colour-list")
+                .show(ui, |ui| {
+                    if tiles {
+                        swatch_tiles(ui, s, &swatches, rename);
+                    } else {
+                        for (index, sw) in swatches.iter().enumerate() {
+                            ui.push_id(sw.id.0, |ui| {
+                                swatch_row(ui, s, sw, index, swatches.len(), rename, inline)
+                            });
+                        }
+                    }
+                });
+        };
+        if wide {
+            let editor = if width >= 900.0 {
+                540.0
             } else {
-                for (index, sw) in swatches.iter().enumerate() {
-                    ui.push_id(sw.id.0, |ui| {
-                        swatch_row(ui, s, sw, index, swatches.len(), rename)
-                    });
-                }
-            }
-        });
+                (width * 0.55).clamp(250.0, 320.0)
+            };
+            symphony_ui::adaptive::columns(
+                ui,
+                true,
+                editor,
+                s,
+                |ui, s| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("colour-editor")
+                        .show(ui, |ui| inline_editor(ui, s, editor - 8.0));
+                },
+                |ui, s| list(ui, s),
+            );
+        } else if tall {
+            egui::ScrollArea::vertical()
+                .id_salt("colour-editor")
+                .max_height(height * 0.6)
+                .show(ui, |ui| inline_editor(ui, s, width - 8.0));
+            ui.separator();
+            list(ui, s);
+        } else {
+            list(ui, s);
+        }
         let pending = ui.data(|d| d.get_temp::<(Id, Id)>(removal));
         if let Some((id, mut next)) = pending {
             if let Some(sw_name) = s.doc.palette.get(id).map(|sw| sw.name.clone()) {
@@ -1274,6 +1337,41 @@ pub fn colour(ui: &mut egui::Ui, s: &mut Session) {
             }
         }
     });
+}
+
+/// The current colour's editor, in the Colour view when it has room.
+fn inline_editor(ui: &mut egui::Ui, s: &mut Session, width: f32) {
+    use super::colour_picker as picker;
+    let Some(sw) = s.doc.palette.get(s.swatch).cloned() else {
+        return;
+    };
+    let id = egui::Id::unique(("colour-view-editor", sw.id.0));
+    // Moving to another colour ends the last one's edit, which puts the
+    // colour it was and the colour it became among the recent ones.
+    let last_id = egui::Id::unique("colour-view-editor-last");
+    let last = ui.data(|d| d.get_temp::<Id>(last_id));
+    if let Some(last) = last.filter(|l| *l != sw.id) {
+        let rgba = s.doc.swatch_rgba(last);
+        picker::closed(
+            ui.ctx(),
+            egui::Id::unique(("colour-view-editor", last.0)),
+            rgba,
+        );
+    }
+    ui.data_mut(|d| d.insert_temp(last_id, sw.id));
+    ui.horizontal(|ui| {
+        hint(ui, "Editing");
+        ui.add(egui::Label::new(&sw.name).truncate());
+    });
+    let mut rgba = sw.rgba();
+    let mut dynamics = sw.dynamics.clone();
+    let edited = picker::body(ui, id, &mut rgba, true, Some(&mut dynamics), width);
+    if edited.colour {
+        s.set_swatch(sw.id, rgba);
+    }
+    if edited.dynamics {
+        s.set_swatch_dynamics(sw.id, dynamics);
+    }
 }
 
 /// Space between a swatch and the row or tile around it.
@@ -1349,6 +1447,7 @@ fn swatch_row(
     index: usize,
     count: usize,
     rename: egui::Id,
+    inline: bool,
 ) {
     use super::colour_picker::{self as picker, CHIP, CHIP_RADIUS};
     let inset = f32::from(SWATCH_INSET);
@@ -1371,11 +1470,17 @@ fn swatch_row(
     picker::paint_swatch_chip(ui, chip_rect, sw, CHIP_RADIUS);
     let mut chip = ui
         .interact(chip_rect, ui.scope_id().with("chip"), egui::Sense::click())
-        .on_hover_text(format!("Edit colour · {}", picker::opacity_tip(sw.opacity)));
+        .on_hover_text(if inline {
+            picker::opacity_tip(sw.opacity)
+        } else {
+            format!("Edit colour · {}", picker::opacity_tip(sw.opacity))
+        });
     let mut rgba = sw.rgba();
-    let mut toggle = chip.clicked().then_some(egui::SetOpenCommand::Toggle);
+    // With the editor already in the view, the chip just picks the colour.
+    let mut toggle = (chip.clicked() && !inline).then_some(egui::SetOpenCommand::Toggle);
     // Screenshot mode (SYMPHONY_SHOT_PICKER) opens the current colour's editor.
     if selected
+        && !inline
         && ui
             .ctx()
             .data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("shot-open-colour-editor")))
@@ -1524,7 +1629,8 @@ fn swatch_tiles(
 pub fn prefs_drawing(ui: &mut egui::Ui, s: &mut Session) {
     section(ui, "Lines");
     hint(ui, "Stroke detail");
-    ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(80.0);
+    // Past a point a longer track only adds travel: wide panels stop it.
+    ui.spacing_mut().slider_width = (ui.available_width() - 72.0).clamp(80.0, 420.0);
     widgets::precise_slider(
         ui,
         egui::Slider::new(&mut s.stroke_detail, 0.1..=1.0)

@@ -28,6 +28,11 @@ your choice.
 ## The colour editor
 
 Changes apply as you make them, to everything painted with the swatch.
+The editor opens from a colour's chip. When the **Colour** view has room
+(wide, or tall), the editor sits in the view itself, for the current
+colour, and the chips just pick colours.
+
+Four layouts, from the switch at the top:
 
 - **Wheel** (the default): drag the ring to choose the hue, and the square
   inside it for saturation (left to right) and brightness (bottom to
@@ -36,20 +41,17 @@ Changes apply as you make them, to everything painted with the swatch.
 - **Value**: every colour your screen can show at one lightness, with a
   **lightness bar** underneath (black on the left). Grey is in the
   middle, hue goes round it and colour gets stronger outwards. The shape
-  isn't a square or a triangle: it's whatever those colours really make,
-  so it changes as you move the bar. Light lightness reaches far towards
-  yellow and green, dark towards blue and violet. Keep the bar where it is
-  and move across the shape to find another colour just as light or dark.
-- **Lab**: the colour lit on a shape, as in the [Colour Lab](#colour-lab).
-  Click or drag on the shape to take that shade: its shadow, its lit
-  side, a highlight. The shape stays lit with the colour you started
-  from, so you can try shade after shade. Pick the shape from the menu
-  under it.
-- **Perceptual**: **Lightness** (up) and **Chroma** (right) for a hue,
-  in the OKLCH colour model. Equal steps look like equal changes, and
-  making a colour lighter or darker keeps its hue. The shape's right edge
-  is the most colourful your screen can show at that hue; clicking past
-  it picks the edge.
+  follows what those colours really make, so it changes as you move the
+  bar: light lightness reaches far towards yellow and green, dark towards
+  blue and violet. Its corners are rounded off, but nothing is lost: each
+  hue's colours are spread out to the soft edge, which is still that
+  hue's most vivid colour. Keep the bar where it is and move across the
+  shape to find another colour just as light or dark.
+- **Perceptual**: **Lightness** (up) and **Chroma** (across) for one hue,
+  in the OKLCH colour model, with a hue bar underneath. Making a colour
+  lighter or darker keeps its hue. The plane is fitted to its hue, so the
+  hue's most vivid colour always reaches the right edge, and its edge is
+  softened the same way as Value's. Clicking past the edge picks the edge.
 
 Under the picker:
 
@@ -59,13 +61,36 @@ Under the picker:
   `#rgb` works too.
 - The dropper button picks a colour from anywhere in the window: click
   it, then click a pixel. `Escape` cancels.
-- **HSB** or **RGB** sliders, with exact values to type.
 - **Opacity** is the paint's own transparency.
 - The row of small chips is your recent colours. Click one to use it.
-- **Colour Lab…** opens the [Colour Lab](#colour-lab) on this colour.
+
+Then the sections, which fold. In a narrow popup they start folded, so
+the editor stays short; where there's room they start open, beside the
+picker when the editor is wide. Symphony remembers which ones you open.
+
+- **Numbers**: **HSB**, **RGB** or **LCH** (OKLCH) sliders, with exact
+  values to type.
+- **Goes with**: colours that work with this one, a set per row:
+  **Shadow and highlight** (darker and a little cooler, lighter and a
+  little warmer, the usual way to shade a character colour), **Values**
+  of the same hue, **Complementary**, **Analogous**, **Split
+  complementary**, **Triadic**, **Square**, and **Muted** versions for
+  backgrounds. Turning the hue keeps the lightness, so each set's colours
+  are as light as yours. Click a chip to use it, or **+** to add the
+  whole set to the palette in one step. The sets stay those of the colour
+  you came with while you try them. A grey has no hue, so it only gets
+  its shading and values.
+- **Colour Lab**: the colour lit on a shape, as in the
+  [Colour Lab](#colour-lab). Click or drag on the shape to take that
+  shade: its shadow, its lit side, a highlight. The shape stays lit with
+  the colour you started from, so you can try shade after shade. Pick the
+  shape from the menu under it; **Open Colour Lab…** opens the full Lab
+  on this colour.
 - **Preview with a blend mode** shows the paint over white, mid grey or
   near black, with a layer **Blend** mode, at the colour's opacity. It
   uses the same maths as the render.
+- **Dynamic colour** (palette colours only): see
+  [Dynamic colour](#dynamic-colour).
 
 Symphony remembers the layout and the slider type you used last.
 
@@ -166,7 +191,7 @@ render colours them fully), and pixel brushes paint the plain colour.
 ## Colour Lab
 
 The Colour Lab finds shading colours for a base colour by lighting it. Open
-it with **Colour Lab…** in a colour editor, from **Windows**, or by
+it with **Open Colour Lab…** in a colour editor's Colour Lab section, from **Windows**, or by
 searching (`Tab`) for "Colour Lab". It opens as a floating window; dock it
 like any view.
 
@@ -199,6 +224,15 @@ Click the picture to pick a colour. Then:
 
 The recipes use the same blending as the render, so a Multiply layer
 painted with the listed colour at that opacity gives the picked colour.
+
+**Goes with** lists colours that work with the object's colour, as in
+the colour editor. Click a chip to light that colour instead, or **+** to
+add the set to the palette.
+
+The Lab lays itself out for its space: the picture beside everything else
+when wide (with the lights in a column of their own when very wide), one
+column when not, and in a narrow panel the **Object**, **Lights** and
+**Surroundings** settings start folded so picking stays in sight.
 
 ## Paint
 

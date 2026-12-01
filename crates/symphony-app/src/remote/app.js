@@ -298,20 +298,35 @@
     if (!fits(labToLinear(...labOf(l, c, h)))) c = Math.min(c, maxChroma(l, h));
     return labToLinear(...labOf(l, c, h)).map(srgbByte);
   }
-  // The Value layout's outline at a lightness (views/colour_picker.rs
-  // value_shape): each hue's most chroma, and its bounds in a and b.
+  // The Value layout's shape at a lightness (views/colour_picker.rs
+  // value_shape): each hue's most chroma, the softened outline drawn for
+  // it, and the outline's bounds in a and b.
+  function softRing(v, passes) {
+    let a = v.slice();
+    const n = a.length;
+    for (let p = 0; p < passes; p++) {
+      const b = a.map((_, i) => (a[(i + n - 1) % n] + 2 * a[i] + a[(i + 1) % n]) / 4);
+      a = b;
+    }
+    return a;
+  }
   function valueShape(l) {
     const edges = [];
+    for (let i = 0; i < 90; i++) edges.push(maxChroma(l, i * 4));
+    const soft = softRing(edges, 24);
     const lo = [0, 0], hi = [0, 0];
-    for (let i = 0; i < 90; i++) {
-      const h = i * 4;
-      const c = maxChroma(l, h);
-      edges.push(c);
-      const p = [c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)];
+    soft.forEach((c, i) => {
+      const p = [c * Math.cos((i * 4 * Math.PI) / 180), c * Math.sin((i * 4 * Math.PI) / 180)];
       for (let k = 0; k < 2; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
-    }
+    });
     const size = [Math.max(hi[0] - lo[0], 0.04), Math.max(hi[1] - lo[1], 0.04)];
-    return { edges, size, middle: [(hi[0] + lo[0]) / 2, (hi[1] + lo[1]) / 2] };
+    const outline = soft.map((c) => Math.max(c, 0.02));
+    // Either list at any hue, between the 4° steps.
+    const at = (list, h) => {
+      const f = (((h % 360) + 360) % 360) / 4, i = Math.floor(f) % 90, k = f - Math.floor(f);
+      return list[i] * (1 - k) + list[(i + 1) % 90] * k;
+    };
+    return { edges, outline, size, middle: [(hi[0] + lo[0]) / 2, (hi[1] + lo[1]) / 2], at };
   }
 
   let colours = null;
@@ -451,10 +466,16 @@
           if (inside(geo.field, x, y)) hsv = [hue, x / geo.field[2], 1 - y / geo.field[3]];
           else if (inside(geo.bar, x, y)) hsv = [y / geo.bar[3], 1, 1];
         } else if (inside(geo.field, x, y)) {
-          // A point of the OKLab slice: shown only where sRGB has it.
-          const A = (x - geo.centre[0]) / geo.scale, B = -(y - geo.centre[1]) / geo.scale;
-          const lin = labToLinear(editor.lch[0], A, B);
-          if (fits(lin)) rgbOut = lin.map(srgbByte);
+          // Each hue's colours spread from grey out to the soft outline.
+          const dx = x - geo.centre[0], dy = -(y - geo.centre[1]);
+          const hh = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+          const reach = geo.shape.at(geo.shape.outline, hh) * geo.scale;
+          const d = Math.hypot(dx, dy);
+          if (d <= reach + 0.5) {
+            const t = Math.min(d / reach, 1);
+            rgbOut = lchToSrgb(editor.lch[0], t * geo.shape.at(geo.shape.edges, hh), hh);
+            alpha = Math.min(1, reach + 0.5 - d);
+          }
         } else if (inside(geo.bar, x, y)) {
           rgbOut = lchToSrgb(x / geo.bar[2], editor.lch[1], editor.lch[2]);
         }
@@ -489,10 +510,12 @@
       marker(sat * f[2], (1 - val) * f[3], 5);
     } else {
       const [l, c, hh] = editor.lch;
-      const cc = Math.min(c, maxChroma(l, hh));
+      const most = maxChroma(l, hh);
+      const t = most > 1e-4 ? Math.min(c / most, 1) : 0;
+      const reach = t * geo.shape.at(geo.shape.outline, hh) * geo.scale;
       tick(l * geo.bar[2], geo.bar[1] + 9, 5, 22);
-      marker(geo.centre[0] + Math.cos((hh * Math.PI) / 180) * cc * geo.scale,
-        geo.centre[1] - Math.sin((hh * Math.PI) / 180) * cc * geo.scale, 5);
+      marker(geo.centre[0] + Math.cos((hh * Math.PI) / 180) * reach,
+        geo.centre[1] - Math.sin((hh * Math.PI) / 180) * reach, 5);
     }
     // New and current, and the hex code.
     const now = editor.layout === "value" ? lchToSrgb(...editor.lch) : srgbOf(editor.hsv);
@@ -527,7 +550,8 @@
         const dx = x - geo.centre[0], dy = y - geo.centre[1];
         lch[2] = ((Math.atan2(-dy, dx) * 180) / Math.PI + 360) % 360;
         // Past the edge picks the edge.
-        lch[1] = Math.min(Math.hypot(dx, dy) / geo.scale, maxChroma(lch[0], lch[2]));
+        const reach = geo.shape.at(geo.shape.outline, lch[2]) * geo.scale;
+        lch[1] = Math.min(Math.hypot(dx, dy) / Math.max(reach, 1e-3), 1) * maxChroma(lch[0], lch[2]);
       }
       drawEditor();
       sendColour(lchToSrgb(...lch));

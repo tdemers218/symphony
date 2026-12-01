@@ -5965,7 +5965,17 @@ impl SymphonyApp {
         self.file_drops(&ctx);
         self.quick_colour.ui(&ctx, &mut self.s);
         views::colour_picker::dropper::update(&ctx);
-        // "Colour Lab…" in a colour editor.
+        // A suggested set added from a colour editor's Goes with.
+        for (name, colours) in views::colour_picker::take_add_requests(&ctx) {
+            self.s.add_colours(
+                &format!("Add {name} colours"),
+                colours
+                    .into_iter()
+                    .map(|[r, g, b]| (format!("#{r:02X}{g:02X}{b:02X}"), [r, g, b, 255]))
+                    .collect(),
+            );
+        }
+        // "Open Colour Lab…" in a colour editor.
         if let Some(rgb) =
             ctx.data_mut(|d| d.remove_temp::<[u8; 3]>(views::colour_lab::open_request()))
         {
@@ -5984,14 +5994,23 @@ impl SymphonyApp {
                     d.insert_persisted(egui::Id::unique("colour-view-swatch-mode"), true)
                 });
             }
-            // SYMPHONY_SHOT_PICKER=<0 Wheel|1 Square|2 Perceptual|3 Value|4 Lab>: the
+            // SYMPHONY_SHOT_PICKER=<0 Wheel|1 Square|2 Perceptual|3 Value>: the
             // current colour's editor open in that layout.
+            // SYMPHONY_SHOT_SECTIONS=<keys,...>: those editor sections open
+            // (colour-numbers, colour-goes-with, colour-lab, colour-blend).
+            if let Ok(keys) = std::env::var("SYMPHONY_SHOT_SECTIONS") {
+                for key in keys.split(',') {
+                    for roomy in [false, true] {
+                        symphony_ui::adaptive::set_open(&ctx, key, roomy, true);
+                    }
+                }
+            }
             if let Some(layout) = std::env::var("SYMPHONY_SHOT_PICKER")
                 .ok()
                 .and_then(|v| v.parse::<u8>().ok())
             {
                 let quick = std::env::var_os("SYMPHONY_SHOT_QUICK").is_some();
-                // SYMPHONY_SHOT_LAB_SHAPE=<index>: the Lab layout's shape.
+                // SYMPHONY_SHOT_LAB_SHAPE=<index>: the Colour Lab section's shape.
                 if let Some(shape) = std::env::var("SYMPHONY_SHOT_LAB_SHAPE")
                     .ok()
                     .and_then(|v| v.parse::<u8>().ok())

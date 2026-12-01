@@ -70,6 +70,21 @@ Harmony. **Reset this workspace** puts it back to its preset.
 - **Maximise view** (`Ctrl+F`, or **Windows → Maximise view**) fills the
   window with the focused view. Press it again to go back.
 
+## Views fit their space
+
+Views arrange themselves for the room they have, all changing at the same
+widths:
+
+- **Narrow** (a thin side panel): one column. Extra options fold away
+  under headers, long hints shorten to one line (rest the pointer on one
+  to read it all), and choices that wouldn't fit side by side stack.
+- **Regular**: one comfortable column.
+- **Wide**: two columns where it helps. Tool Properties puts the Brush
+  and Pencil presets beside their settings; the Colour view puts the
+  current colour's editor beside the palette (it also shows it above the
+  palette when the view is tall); the colour editor puts its sections
+  beside the picker; the Colour Lab puts its picture beside its settings.
+
 ## The Tools toolbar
 
 - Drag the toolbar's grip to any edge of the window. At the top or bottom

@@ -4086,6 +4086,28 @@ impl Session {
         id
     }
 
+    /// Add several colours as one step (a suggested set from a colour
+    /// editor), making the first one current.
+    pub fn add_colours(&mut self, undo_name: &str, colours: Vec<(String, [u8; 4])>) {
+        let mut palette = self.doc.palette.clone();
+        let mut first = None;
+        for (name, [r, g, b, opacity]) in colours {
+            let id = self.doc.ids.fresh();
+            first.get_or_insert(id);
+            palette.swatches.push(symphony_core::palette::Swatch {
+                id,
+                name,
+                rgb: [r, g, b],
+                opacity,
+                protected: false,
+                dynamics: None,
+            });
+        }
+        let Some(first) = first else { return };
+        self.apply_palette(undo_name, palette, Vec::new());
+        self.swatch = first;
+    }
+
     #[cfg(target_os = "macos")]
     pub fn use_screen_colour(&mut self, rgb: [u8; 3]) {
         if let Some(swatch) = self

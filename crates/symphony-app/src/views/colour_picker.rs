@@ -1,4 +1,7 @@
-//! Swatch editor with a hue slider and two saturation/value layouts.
+//! The colour editor: four picker layouts (Wheel, Square, Value,
+//! Perceptual), then sections for exact numbers, colours that go with it,
+//! its shades in the Colour Lab, a blend preview and (for swatches) its
+//! dynamic colour. It lays itself out for the room it has.
 use eframe::egui::{self, Color32, Pos2, Sense, Stroke};
 use egui::ecolor::Hsva;
 use symphony_core::id::Id;
@@ -131,15 +134,15 @@ fn picker(ui: &mut egui::Ui, rgba: &mut [u8; 4], edit_opacity: bool) -> egui::Re
 /// square, as in Clip Studio, Krita and SAI) is the default; Square is the
 /// Photoshop layout (a big square with a hue bar); Value shows every colour
 /// of one lightness, in whatever shape they make, with a lightness bar
-/// under it; Perceptual picks in OKLCH. The numbers are what's remembered.
+/// under it; Perceptual picks lightness and chroma at one OKLCH hue. The
+/// numbers are what's remembered (4 was the Lab layout, which is now a
+/// section under every layout, and reads as Wheel).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layout {
     Wheel = 0,
     Square = 1,
     Perceptual = 2,
     Value = 3,
-    /// The Colour Lab as a picker: the colour lit on a shape.
-    Lab = 4,
 }
 
 impl Layout {
@@ -148,7 +151,6 @@ impl Layout {
             1 => Layout::Square,
             2 => Layout::Perceptual,
             3 => Layout::Value,
-            4 => Layout::Lab,
             _ => Layout::Wheel,
         }
     }
@@ -171,14 +173,14 @@ pub fn editor(
     editor_with(chip, rgba, edit_opacity, open, None);
 }
 
-/// `editor`, for a swatch: with its dynamic colour under the picker.
+/// `editor`, for a swatch: with its dynamic colour among the sections.
 /// Returns true when the dynamics changed.
 pub fn editor_with(
     chip: &mut egui::Response,
     rgba: &mut [u8; 4],
     edit_opacity: bool,
     open: Option<egui::SetOpenCommand>,
-    mut dynamics: Option<&mut Option<Box<symphony_core::dynamics::Dynamics>>>,
+    dynamics: Option<&mut Option<Box<symphony_core::dynamics::Dynamics>>>,
 ) -> bool {
     let mut dynamics_changed = false;
     let id = chip.id;
@@ -192,13 +194,11 @@ pub fn editor_with(
         .open_memory(open)
         .close_behavior(close)
         .show(|ui| {
-            if body(ui, id, rgba, edit_opacity) {
+            let edited = body(ui, id, rgba, edit_opacity, dynamics, PICKER);
+            if edited.colour {
                 chip.mark_changed();
             }
-            if let Some(d) = &mut dynamics {
-                ui.separator();
-                dynamics_changed |= super::dynamics_editor::section(ui, id, *rgba, d);
-            }
+            dynamics_changed = edited.dynamics;
         });
     if shown.is_none() {
         closed(&chip.ctx, id, *rgba);
@@ -206,10 +206,93 @@ pub fn editor_with(
     dynamics_changed
 }
 
-/// The editor's contents, shared by swatch popups and the quick picker
-/// (Q). Returns true when the colour changed.
-pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: bool) -> bool {
-    ui.set_width(PICKER);
+/// What an editor changed.
+#[derive(Clone, Copy, Default)]
+pub struct Edited {
+    pub colour: bool,
+    pub dynamics: bool,
+}
+
+/// The editor's contents, shared by swatch popups, the quick picker (Q)
+/// and the Colour view, laid out for `width`: one column with its extras
+/// folded when narrow, or the picker beside its extras when there's room
+/// (`symphony_ui::adaptive`).
+pub fn body(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    rgba: &mut [u8; 4],
+    edit_opacity: bool,
+    dynamics: Option<&mut Option<Box<symphony_core::dynamics::Dynamics>>>,
+    width: f32,
+) -> Edited {
+    use symphony_ui::adaptive::{self, Fit};
+    let fit = Fit::of_width(width);
+    let wide = fit == Fit::Wide;
+    // The picker grows with the room, up to where it stops helping.
+    let picker = if wide {
+        (width * 0.5).clamp(PICKER, 320.0)
+    } else {
+        width.clamp(PICKER, 320.0)
+    };
+    ui.set_width(width);
+    // The colour when the editor opened, to compare and go back to.
+    let before = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(id.with("before"), || *rgba));
+    let mut next = *rgba;
+    if let Some([r, g, b]) = dropper::take(ui.ctx(), id) {
+        next = [r, g, b, next[3]];
+    }
+    let mut dynamics_changed = false;
+    adaptive::columns(
+        ui,
+        wide,
+        picker,
+        &mut next,
+        |ui, next| essentials(ui, id, next, before, edit_opacity, picker),
+        |ui, next| {
+            // Extras start open only where there's room for them.
+            let open = fit != Fit::Compact;
+            let w = ui.available_width().min(width);
+            adaptive::section(ui, "colour-numbers", "Numbers", open, |ui| {
+                channel_sliders(ui, id, next, w);
+            });
+            adaptive::section(ui, "colour-goes-with", "Goes with", open, |ui| {
+                goes_with(ui, id, next, w);
+            });
+            adaptive::section(ui, "colour-lab", "Colour Lab", open, |ui| {
+                lab_shade(ui, id, next, w.min(320.0));
+            });
+            adaptive::section(
+                ui,
+                "colour-blend",
+                "Preview with a blend mode",
+                false,
+                |ui| {
+                    composite_preview(ui, *next);
+                },
+            );
+            if let Some(d) = dynamics {
+                dynamics_changed = super::dynamics_editor::section(ui, id, *next, d);
+            }
+        },
+    );
+    let colour = next != *rgba;
+    *rgba = next;
+    Edited {
+        colour,
+        dynamics: dynamics_changed,
+    }
+}
+
+/// What every editor shows: the layout switch, the picker, the new and old
+/// colour with its hex, opacity, and the recent colours.
+fn essentials(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    next: &mut [u8; 4],
+    before: [u8; 4],
+    edit_opacity: bool,
+    width: f32,
+) {
     let layout_id = layout_id();
     let mut layout =
         Layout::from_u8(ui.data_mut(|d| *d.get_persisted_mut_or_default::<u8>(layout_id)));
@@ -229,19 +312,13 @@ pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: b
             (
                 Layout::Value,
                 "Value",
-                "Every colour of one lightness, in the shape they really make, with a \
-                 lightness bar under it",
-            ),
-            (
-                Layout::Lab,
-                "Lab",
-                "The colour lit on a shape: pick its shadows and highlights straight off it",
+                "Every colour of one lightness, with a lightness bar under it",
             ),
             (
                 Layout::Perceptual,
                 "Perceptual",
-                "Lightness and chroma in OKLCH: equal steps look equal, and making a colour \
-                 darker keeps its hue",
+                "Lightness and chroma at one hue, in OKLCH: making a colour darker keeps \
+                 its hue",
             ),
         ] {
             ui.selectable_value(
@@ -253,39 +330,32 @@ pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: b
         }
     });
     ui.data_mut(|d| d.insert_persisted(layout_id, layout as u8));
-    // The colour when the editor opened, to compare and go back to.
-    let before = ui.data_mut(|d| *d.get_temp_mut_or_insert_with(id.with("before"), || *rgba));
-    let mut next = *rgba;
-    if let Some([r, g, b]) = dropper::take(ui.ctx(), id) {
-        next = [r, g, b, next[3]];
-    }
     match layout {
         Layout::Wheel => {
-            let mut hsv = hsv_of(ui, id, next);
-            if wheel(ui, id, &mut hsv) {
-                set_hsv(ui, id, &mut next, hsv);
+            let mut hsv = hsv_of(ui, id, *next);
+            if wheel(ui, id, &mut hsv, width) {
+                set_hsv(ui, id, next, hsv);
             }
         }
         Layout::Square => {
-            let mut hsv = hsv_of(ui, id, next);
-            if square_and_bar(ui, id, &mut hsv) {
-                set_hsv(ui, id, &mut next, hsv);
+            let mut hsv = hsv_of(ui, id, *next);
+            if square_and_bar(ui, id, &mut hsv, width) {
+                set_hsv(ui, id, next, hsv);
             }
         }
         Layout::Value => {
-            value_field(ui, id, &mut next);
+            value_field(ui, id, next, width);
         }
-        Layout::Lab => {
-            lab_layout(ui, id, &mut next);
+        Layout::Perceptual => {
+            perceptual(ui, id, next, width);
         }
-        Layout::Perceptual => perceptual(ui, id, &mut next),
     }
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        if new_and_current(ui, next, before) {
-            next = before;
+        if new_and_current(ui, *next, before) {
+            *next = before;
         }
-        hex_field(ui, id, &mut next);
+        hex_field(ui, id, next);
         if symphony_ui::icons::button(
             ui,
             symphony_ui::icons::Icon::Dropper,
@@ -298,10 +368,8 @@ pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: b
             dropper::start(ui.ctx(), id);
         }
     });
-    if !matches!(layout, Layout::Perceptual | Layout::Lab) {
-        channel_sliders(ui, id, &mut next);
-    }
     if edit_opacity {
+        ui.spacing_mut().slider_width = width - 92.0;
         let shown = f32::from(next[3]) / 255.0 * 100.0;
         let mut opacity = shown;
         if symphony_ui::widgets::precise_slider(
@@ -319,38 +387,13 @@ pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: b
         }
     }
     if let Some([r, g, b]) = recent(ui) {
-        next = [r, g, b, next[3]];
-    }
-    ui.separator();
-    ui.horizontal(|ui| {
-        if ui
-            .button("Colour Lab…")
-            .on_hover_text(
-                "Light this colour on a sphere or cube to find its shadows and highlights",
-            )
-            .clicked()
-        {
-            let [r, g, b, _] = next;
-            ui.ctx()
-                .data_mut(|d| d.insert_temp(super::colour_lab::open_request(), [r, g, b]));
-            ui.close();
-        }
-    });
-    egui::CollapsingHeader::new("Preview with a blend mode")
-        .id_salt(id.with("blend-preview"))
-        .default_open(false)
-        .show(ui, |ui| composite_preview(ui, next));
-    if next != *rgba {
-        *rgba = next;
-        true
-    } else {
-        false
+        *next = [r, g, b, next[3]];
     }
 }
 
 /// The editor closed: forget where it started, and remember the colour
 /// among the recent ones if it changed.
-fn closed(ctx: &egui::Context, id: egui::Id, now: [u8; 4]) {
+pub fn closed(ctx: &egui::Context, id: egui::Id, now: [u8; 4]) {
     let before = ctx.data_mut(|d| d.remove_temp::<[u8; 4]>(id.with("before")));
     if let Some(before) = before.filter(|b| b[..3] != now[..3]) {
         // Both, so the colour you left is one click away; the new one first.
@@ -452,8 +495,7 @@ fn pick_sv(rect: egui::Rect, pos: Pos2, hsv: &mut Hsva) {
 
 /// A hue ring around a saturation/brightness square. A drag that starts on
 /// the ring turns the hue; one that starts in the square picks inside it.
-fn wheel(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva) -> bool {
-    let size = PICKER;
+fn wheel(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva, size: f32) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), Sense::click_and_drag());
     let centre = rect.center();
     let outer = size / 2.0 - 2.0;
@@ -516,11 +558,14 @@ fn wheel(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva) -> bool {
 }
 
 /// The Photoshop layout: a large square and a vertical hue bar.
-fn square_and_bar(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva) -> bool {
+fn square_and_bar(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva, width: f32) -> bool {
     let bar_width = 18.0;
     let gap = 8.0;
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(PICKER, 170.0), Sense::click_and_drag());
+    // The square stays square: as tall as it is wide.
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, width - bar_width - gap),
+        Sense::click_and_drag(),
+    );
     let square = egui::Rect::from_min_max(
         rect.min,
         Pos2::new(rect.right() - bar_width - gap, rect.bottom()),
@@ -616,11 +661,14 @@ fn paint_grid(
 
 /// Value layout: every colour sRGB can show at one lightness, as a slice
 /// through OKLab. Grey sits in the middle, hue goes round and chroma
-/// outwards, so the shape is whatever the colours make it: wide where a hue
-/// can be vivid at this lightness (yellows when light, blues when dark),
-/// narrow where it can't. It's scaled so its widest hue reaches the edge.
-/// Under it, the lightness bar, from black to white through the colour.
-fn value_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
+/// outwards: wide where a hue can be vivid at this lightness (yellows when
+/// light, blues when dark), narrow where it can't. The outline is that
+/// shape with its corners softened (`soft_ring`), and each hue's colours
+/// are spread from grey out to it, so its edge is still each hue's most
+/// vivid colour: softening changes where colours sit, never which are
+/// there. It's scaled so its widest hue reaches the edge. Under it, the
+/// lightness bar, from black to white through the colour.
+fn value_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) -> bool {
     use symphony_core::colour::Oklch;
     let [r, g, b, _] = *rgba;
     let lch_id = id.with("oklch");
@@ -630,9 +678,9 @@ fn value_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
         .unwrap_or_else(|| Oklch::from_srgb([r, g, b]));
     let bar_height = 18.0;
     let gap = 8.0;
-    let side = 170.0;
+    let side = width - 46.0;
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(PICKER, side + gap + bar_height),
+        egui::vec2(width, side + gap + bar_height),
         Sense::click_and_drag(),
     );
     let field = egui::Rect::from_center_size(
@@ -647,19 +695,32 @@ fn value_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
     // centred, so grey sits wherever the colours put it.
     let scale = (side - 4.0) / shape.size[0].max(shape.size[1]);
     let centre = field.center() - egui::vec2(shape.middle[0], -shape.middle[1]) * scale;
-    let point = |h: f32, c: f32| {
+    // `t` is how far out (0 grey, 1 the edge), in the hue's direction.
+    let point = |h: f32, t: f32| {
         let (sin, cos) = h.to_radians().sin_cos();
-        Pos2::new(centre.x + cos * c * scale, centre.y - sin * c * scale)
+        let reach = t * shape.outline_at(h) * scale;
+        Pos2::new(centre.x + cos * reach, centre.y - sin * reach)
     };
     // A fan per hue step, in rings from grey out to that hue's edge.
     const RINGS: u32 = 8;
     let mut mesh = egui::Mesh::default();
     let hues = shape.edges.len() as u32;
-    for (i, &(h, edge)) in shape.edges.iter().enumerate() {
+    for (i, &edge) in shape.edges.iter().enumerate() {
+        let h = shape.hue(i);
+        let (sin, cos) = h.to_radians().sin_cos();
+        let reach = shape.outline[i] * scale;
         for ring in 0..=RINGS {
-            let c = edge * ring as f32 / RINGS as f32;
-            let [r, g, b] = Oklch { l: lch.l, c, h }.to_srgb();
-            mesh.colored_vertex(point(h, c), Color32::from_rgb(r, g, b));
+            let t = ring as f32 / RINGS as f32;
+            let [r, g, b] = Oklch {
+                l: lch.l,
+                c: edge * t,
+                h,
+            }
+            .to_srgb();
+            mesh.colored_vertex(
+                Pos2::new(centre.x + cos * reach * t, centre.y - sin * reach * t),
+                Color32::from_rgb(r, g, b),
+            );
         }
         let next = (i as u32 + 1) % hues;
         let (here, there) = (i as u32 * (RINGS + 1), next * (RINGS + 1));
@@ -689,8 +750,9 @@ fn value_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
                 let v = pos - centre;
                 lch.h = (-v.y).atan2(v.x).to_degrees().rem_euclid(360.0);
                 // Past the edge picks the edge.
-                let c = v.length() / scale;
-                lch.c = c.min(Oklch::max_chroma(lch.l, lch.h));
+                let reach = shape.outline_at(lch.h) * scale;
+                let t = (v.length() / reach.max(1e-3)).min(1.0);
+                lch.c = t * Oklch::max_chroma(lch.l, lch.h);
             }
             changed = true;
         }
@@ -708,7 +770,13 @@ fn value_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
         Stroke::new(1.4, Color32::WHITE),
         egui::StrokeKind::Middle,
     );
-    let at = point(lch.h, lch.c.min(Oklch::max_chroma(lch.l, lch.h)));
+    let most = Oklch::max_chroma(lch.l, lch.h);
+    let t = if most > 1e-4 {
+        (lch.c / most).min(1.0)
+    } else {
+        0.0
+    };
+    let at = point(lch.h, t);
     marker(&painter, at, 5.0);
     report_marker(ui, id, at);
     if changed {
@@ -719,27 +787,85 @@ fn value_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
     changed
 }
 
-/// The Value layout's outline at a lightness: each hue's most chroma, and
-/// the outline's bounds in OKLab a and b (their size and middle), which the
+/// The Value layout's shape at a lightness: each hue's most chroma
+/// (`edges`), the softened outline drawn for it (`outline`), and the
+/// outline's bounds in OKLab a and b (their size and middle), which the
 /// field is fitted to.
 struct ValueShape {
-    edges: Vec<(f32, f32)>,
+    edges: Vec<f32>,
+    outline: Vec<f32>,
     size: [f32; 2],
     middle: [f32; 2],
 }
 
+/// Hue steps around the Value layout.
+const VALUE_HUES: usize = 90;
+
+impl ValueShape {
+    fn hue(&self, i: usize) -> f32 {
+        i as f32 * 360.0 / self.edges.len() as f32
+    }
+
+    /// The outline's distance from grey at any hue, between the steps.
+    fn outline_at(&self, h: f32) -> f32 {
+        let n = self.outline.len();
+        let f = h.rem_euclid(360.0) / 360.0 * n as f32;
+        let i = f.floor() as usize % n;
+        let k = f - f.floor();
+        self.outline[i] * (1.0 - k) + self.outline[(i + 1) % n] * k
+    }
+}
+
+/// Soften a closed outline given as a distance per step around it: each
+/// pass averages every step with its neighbours (1, 2, 1), so corners
+/// round off and long straight runs stay as they were. About a sixth of a
+/// turn is blurred in all, enough to round the gamut's corners without
+/// losing its shape.
+fn soft_ring(v: &[f32], passes: usize) -> Vec<f32> {
+    let n = v.len();
+    let mut a = v.to_vec();
+    let mut b = vec![0.0; n];
+    for _ in 0..passes {
+        for i in 0..n {
+            b[i] = (a[(i + n - 1) % n] + 2.0 * a[i] + a[(i + 1) % n]) / 4.0;
+        }
+        std::mem::swap(&mut a, &mut b);
+    }
+    a
+}
+
+/// `soft_ring` for an open run whose ends stay put (the Perceptual plane's
+/// edge, which meets grey at black and at white).
+fn soft_line(v: &[f32], passes: usize) -> Vec<f32> {
+    let n = v.len();
+    let mut a = v.to_vec();
+    if n < 3 {
+        return a;
+    }
+    let mut b = a.clone();
+    for _ in 0..passes {
+        for i in 1..n - 1 {
+            b[i] = (a[i - 1] + 2.0 * a[i] + a[i + 1]) / 4.0;
+        }
+        std::mem::swap(&mut a, &mut b);
+    }
+    a
+}
+
+/// Passes of softening, for 90 steps around: a blur about 14° wide.
+const SOFT_PASSES: usize = 24;
+
 fn value_shape(l: f32) -> ValueShape {
     use symphony_core::colour::Oklch;
-    const HUES: u32 = 90;
-    let edges: Vec<(f32, f32)> = (0..HUES)
-        .map(|i| {
-            let h = i as f32 * 360.0 / HUES as f32;
-            (h, Oklch::max_chroma(l, h))
-        })
+    let edges: Vec<f32> = (0..VALUE_HUES)
+        .map(|i| Oklch::max_chroma(l, i as f32 * 360.0 / VALUE_HUES as f32))
         .collect();
+    let outline = soft_ring(&edges, SOFT_PASSES);
     let (mut lo, mut hi) = ([0.0_f32; 2], [0.0_f32; 2]);
-    for &(h, c) in &edges {
-        let (sin, cos) = h.to_radians().sin_cos();
+    for (i, &c) in outline.iter().enumerate() {
+        let (sin, cos) = (i as f32 * 360.0 / VALUE_HUES as f32)
+            .to_radians()
+            .sin_cos();
         let p = [cos * c, sin * c];
         for k in 0..2 {
             lo[k] = lo[k].min(p[k]);
@@ -749,20 +875,26 @@ fn value_shape(l: f32) -> ValueShape {
     // Black and white are a single point: keep a little room around grey.
     let size = [(hi[0] - lo[0]).max(0.04), (hi[1] - lo[1]).max(0.04)];
     let middle = [(hi[0] + lo[0]) / 2.0, (hi[1] + lo[1]) / 2.0];
+    // Black and white have no outline at all: give them a small disc, so
+    // there's something to drag back out of.
+    let outline = outline.into_iter().map(|c| c.max(0.02)).collect();
     ValueShape {
         edges,
+        outline,
         size,
         middle,
     }
 }
 
-/// The Lab layout's shape (remembered, as an index into `Shape::ALL`).
+/// The shape lit in the editors' Colour Lab section (remembered, as an
+/// index into `Shape::ALL`).
 pub fn lab_shape_id() -> egui::Id {
     egui::Id::unique("colour-editor-lab-shape")
 }
 
-/// The Lab layout's render, shared by every editor: what's shown, and the
-/// render in progress on its own thread (the interface only paints).
+/// The Colour Lab section's render, shared by every editor: what's shown,
+/// and the render in progress on its own thread (the interface only
+/// paints).
 #[derive(Default)]
 struct LabRender {
     shown: Option<(
@@ -776,24 +908,33 @@ struct LabRender {
     )>,
 }
 
-/// Pixels across the Lab layout's render.
+/// Pixels across the Colour Lab section's render.
 const LAB_RENDER: u32 = 288;
 
-/// Lab layout: the colour lit on a shape, as in the Colour Lab; click or
+/// A base colour a section works from, and the colour it last set: while
+/// the editor's colour is still that one, the base stays, so picking from
+/// the section doesn't move what it shows.
+fn pinned_base(ui: &egui::Ui, key: egui::Id, rgb: [u8; 3]) -> ([u8; 3], Option<[u8; 3]>) {
+    let (base, picked) = ui
+        .data(|d| d.get_temp::<([u8; 3], Option<[u8; 3]>)>(key))
+        .unwrap_or((rgb, None));
+    if picked == Some(rgb) {
+        (base, picked)
+    } else {
+        (rgb, None)
+    }
+}
+
+/// The Colour Lab, in every editor: the colour lit on a shape; click or
 /// drag on the object to take any shade of it. The shape is lit with the
-/// colour the artist came with, so picking doesn't relight it.
-fn lab_layout(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
+/// colour the artist came with, so picking doesn't relight it. The full
+/// Colour Lab (lights, blend recipes) is a click away.
+fn lab_shade(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) -> bool {
     use std::sync::{Arc, Mutex};
     use symphony_core::lab::{self, Lab, Shape, Surface};
     let [r, g, b, _] = *rgba;
-    // The base: the current colour, unless it's a shade this layout picked.
     let base_id = id.with("lab-base");
-    let (mut base, picked) = ui
-        .data(|d| d.get_temp::<([u8; 3], Option<[u8; 3]>)>(base_id))
-        .unwrap_or(([r, g, b], None));
-    if picked != Some([r, g, b]) {
-        base = [r, g, b];
-    }
+    let (base, picked) = pinned_base(ui, base_id, [r, g, b]);
     let shape_id = lab_shape_id();
     let mut shape =
         Shape::ALL[usize::from(ui.data_mut(|d| *d.get_persisted_mut_or_default::<u8>(shape_id)))
@@ -842,13 +983,17 @@ fn lab_layout(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
         });
         job.running = Some((wanted.clone(), rx));
     }
+    // A little shorter than wide: the floor below the shape is mostly
+    // empty, so its bottom is cropped.
+    let crop = 0.86;
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(PICKER, PICKER), Sense::click_and_drag());
+        ui.allocate_exact_size(egui::vec2(width, width * crop), Sense::click_and_drag());
     let radius = theme::RADIUS_CONTROL;
     let mut changed = false;
     match &job.shown {
         Some((_, image, texture)) => {
             egui::Image::new((texture.id(), rect.size()))
+                .uv(egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, crop)))
                 .corner_radius(radius)
                 .paint_at(ui, rect);
             let to_pixel = |pos: Pos2| {
@@ -869,9 +1014,8 @@ fn lab_layout(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
                 }
             }
             if let Some(at) = ui.data(|d| d.get_temp::<egui::Vec2>(id.with("lab-at"))) {
-                if changed || picked == Some([r, g, b]) {
+                if changed || picked.is_some() {
                     marker(ui.painter(), rect.min + at, 5.0);
-                    report_marker(ui, id, rect.min + at);
                 }
             }
         }
@@ -890,17 +1034,145 @@ fn lab_layout(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
             let index = Shape::ALL.iter().position(|s| *s == shape).unwrap_or(0) as u8;
             ui.data_mut(|d| d.insert_persisted(shape_id, index));
         }
+        if ui
+            .button("Open Colour Lab…")
+            .on_hover_text(
+                "The full Colour Lab: move the lights, add a second one, and see how to paint \
+                 a shade over the base with a blend mode",
+            )
+            .clicked()
+        {
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(super::colour_lab::open_request(), base));
+            ui.close();
+        }
     });
-    // Remember the base, and the shade this layout last set, so the next
+    // Remember the base, and the shade this section last set, so the next
     // frame knows the current colour is one of its shades.
     let [nr, ng, nb, _] = *rgba;
-    let mine = if changed {
-        Some([nr, ng, nb])
-    } else {
-        picked.filter(|p| *p == [r, g, b])
-    };
+    let mine = if changed { Some([nr, ng, nb]) } else { picked };
     ui.data_mut(|d| d.insert_temp(base_id, (base, mine)));
     changed
+}
+
+/// Where a section asks for colours to be added to the palette; the app
+/// takes them each frame (`take_add_requests`).
+fn add_request_id() -> egui::Id {
+    egui::Id::unique("colour-editor-add-request")
+}
+
+/// Ask for a set of colours to be added to the palette.
+pub fn request_add(ctx: &egui::Context, name: &str, colours: &[[u8; 3]]) {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<(String, Vec<[u8; 3]>)>>(add_request_id())
+            .push((name.to_owned(), colours.to_vec()));
+    });
+}
+
+/// The sets asked for since last time, to add to the palette.
+pub fn take_add_requests(ctx: &egui::Context) -> Vec<(String, Vec<[u8; 3]>)> {
+    ctx.data_mut(|d| d.remove_temp::<Vec<(String, Vec<[u8; 3]>)>>(add_request_id()))
+        .unwrap_or_default()
+}
+
+/// Colours that go with this one (`symphony_core::harmony`): click one to
+/// use it, or add a whole set to the palette. Like the Colour Lab section,
+/// the suggestions stay those of the colour you came with while you try
+/// them.
+fn goes_with(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) -> bool {
+    let [r, g, b, a] = *rgba;
+    let base_id = id.with("goes-with-base");
+    let (base, picked) = pinned_base(ui, base_id, [r, g, b]);
+    let chosen = picked.is_some().then_some([r, g, b]);
+    let mut changed = false;
+    match suggestion_rows(ui, base, width, chosen, "Use this colour") {
+        Some(Suggested::Use(c)) => {
+            *rgba = [c[0], c[1], c[2], a];
+            changed = true;
+        }
+        Some(Suggested::Add(name, colours)) => request_add(ui.ctx(), name, &colours),
+        None => {}
+    }
+    let [nr, ng, nb, _] = *rgba;
+    let mine = if changed { Some([nr, ng, nb]) } else { picked };
+    ui.data_mut(|d| d.insert_temp(base_id, (base, mine)));
+    changed
+}
+
+/// What was clicked in the suggestions.
+pub enum Suggested {
+    /// One colour.
+    Use([u8; 3]),
+    /// A set's add button.
+    Add(&'static str, Vec<[u8; 3]>),
+}
+
+/// The colours that go with `base`, one set a row: its chips, its name
+/// (the whole idea on hover) and a button that adds the set to the
+/// palette. `chosen` is ringed; `use_tip` says what clicking a chip does.
+pub fn suggestion_rows(
+    ui: &mut egui::Ui,
+    base: [u8; 3],
+    width: f32,
+    chosen: Option<[u8; 3]>,
+    use_tip: &str,
+) -> Option<Suggested> {
+    const SIZE: f32 = 18.0;
+    const GAP: f32 = 3.0;
+    // Room for five chips, then the name in what's left before the button.
+    let chips = 5.0 * (SIZE + GAP);
+    let add = theme::TOOLBAR_BUTTON;
+    let mut out = None;
+    for set in symphony_core::harmony::suggestions(base) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for &c in &set.colours {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(SIZE, SIZE), Sense::click());
+                paint_chip(ui, rect, [c[0], c[1], c[2], 255], CHIP_RADIUS / 2);
+                if chosen == Some(c) {
+                    paint_ring(ui, rect, CHIP_RADIUS / 2, 1);
+                }
+                let [cr, cg, cb] = c;
+                if response
+                    .on_hover_text(format!("{use_tip} · #{cr:02X}{cg:02X}{cb:02X}"))
+                    .clicked()
+                {
+                    out = Some(Suggested::Use(c));
+                }
+            }
+            ui.add_space(chips - set.colours.len() as f32 * (SIZE + GAP) + 4.0);
+            let name_width = (width - chips - add - 12.0).max(0.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(name_width, SIZE),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_width(name_width);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(set.name)
+                                .font(theme::dense())
+                                .color(theme::TEXT_SECONDARY),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(set.tip);
+                },
+            );
+            if symphony_ui::icons::button(
+                ui,
+                symphony_ui::icons::Icon::Plus,
+                false,
+                true,
+                &format!("Add these {} colours to the palette", set.colours.len()),
+            )
+            .clicked()
+            {
+                out = Some(Suggested::Add(set.name, set.colours.clone()));
+            }
+        });
+    }
+    out
 }
 
 /// Where the picked colour's marker is, so the quick picker can open with
@@ -968,19 +1240,32 @@ fn hex_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) {
     edit.on_hover_text("Hex colour: type or paste, like #4C3A31 or 4c3");
 }
 
-/// HSB or RGB sliders, with exact values.
-fn channel_sliders(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) {
-    let mode_id = egui::Id::unique("colour-editor-rgb");
-    let mut rgb_mode = ui.data_mut(|d| *d.get_persisted_mut_or_default::<bool>(mode_id));
+/// How the Numbers section shows a colour.
+#[derive(Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+enum Channels {
+    #[default]
+    Hsb,
+    Rgb,
+    Lch,
+}
+
+/// HSB, RGB or OKLCH sliders, with exact values.
+fn channel_sliders(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) {
+    let mode_id = egui::Id::unique("colour-editor-channels");
+    let mut mode = ui.data_mut(|d| *d.get_persisted_mut_or_default::<Channels>(mode_id));
     symphony_ui::widgets::segmented(
         ui,
         "colour-channels",
-        &mut rgb_mode,
-        &[(false, "HSB"), (true, "RGB")],
+        &mut mode,
+        &[
+            (Channels::Hsb, "HSB"),
+            (Channels::Rgb, "RGB"),
+            (Channels::Lch, "LCH"),
+        ],
         false,
     );
-    ui.data_mut(|d| d.insert_persisted(mode_id, rgb_mode));
-    ui.spacing_mut().slider_width = PICKER - 92.0;
+    ui.data_mut(|d| d.insert_persisted(mode_id, mode));
+    ui.spacing_mut().slider_width = (width - 92.0).max(80.0);
     // Clamping only on edits: with the default, egui re-rounds the value
     // to the shown decimals every frame and reports it as a change, which
     // nudged the colour just by opening the editor. Only a real move counts.
@@ -997,138 +1282,64 @@ fn channel_sliders(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) {
         .changed()
             && (*value - before).abs() > 1e-3
     };
-    if rgb_mode {
-        let mut c = rgba.map(f32::from);
-        let mut changed = false;
-        for (i, name) in ["R", "G", "B"].into_iter().enumerate() {
-            changed |= slider(ui, &mut c[i], 255.0, name, "");
+    match mode {
+        Channels::Rgb => {
+            let mut c = rgba.map(f32::from);
+            let mut changed = false;
+            for (i, name) in ["R", "G", "B"].into_iter().enumerate() {
+                changed |= slider(ui, &mut c[i], 255.0, name, "");
+            }
+            if changed {
+                *rgba = [
+                    c[0].round() as u8,
+                    c[1].round() as u8,
+                    c[2].round() as u8,
+                    rgba[3],
+                ];
+            }
         }
-        if changed {
-            *rgba = [
-                c[0].round() as u8,
-                c[1].round() as u8,
-                c[2].round() as u8,
-                rgba[3],
-            ];
+        Channels::Hsb => {
+            let hsv = hsv_of(ui, id, *rgba);
+            let (mut h, mut sat, mut v) = (hsv.h * 360.0, hsv.s * 100.0, hsv.v * 100.0);
+            let changed = slider(ui, &mut h, 360.0, "H", "°")
+                | slider(ui, &mut sat, 100.0, "S", "%")
+                | slider(ui, &mut v, 100.0, "B", "%");
+            if changed {
+                let hsv = Hsva::new((h / 360.0).rem_euclid(1.0), sat / 100.0, v / 100.0, 1.0);
+                set_hsv(ui, id, rgba, hsv);
+            }
         }
-    } else {
-        let hsv = hsv_of(ui, id, *rgba);
-        let (mut h, mut sat, mut v) = (hsv.h * 360.0, hsv.s * 100.0, hsv.v * 100.0);
-        let changed = slider(ui, &mut h, 360.0, "H", "°")
-            | slider(ui, &mut sat, 100.0, "S", "%")
-            | slider(ui, &mut v, 100.0, "B", "%");
-        if changed {
-            let hsv = Hsva::new((h / 360.0).rem_euclid(1.0), sat / 100.0, v / 100.0, 1.0);
-            set_hsv(ui, id, rgba, hsv);
-        }
+        Channels::Lch => lch_sliders(ui, id, rgba),
     }
 }
 
-/// The chroma axis of the Perceptual plane. sRGB's most chromatic colour
+/// The colour in OKLCH: kept as the artist set it while it still makes the
+/// colour shown (greys have no hue, and 8-bit rounding loses a little).
+fn lch_of(ui: &egui::Ui, id: egui::Id, rgba: [u8; 4]) -> symphony_core::colour::Oklch {
+    use symphony_core::colour::Oklch;
+    let [r, g, b, _] = rgba;
+    ui.data(|d| d.get_temp::<Oklch>(id.with("oklch")))
+        .filter(|kept| kept.to_srgb() == [r, g, b])
+        .unwrap_or_else(|| Oklch::from_srgb([r, g, b]))
+}
+
+fn set_lch(ui: &egui::Ui, id: egui::Id, rgba: &mut [u8; 4], lch: symphony_core::colour::Oklch) {
+    // Kept as set (a chroma past the edge comes back when the hue or
+    // lightness allows it).
+    ui.data_mut(|d| d.insert_temp(id.with("oklch"), lch));
+    let [r, g, b] = lch.to_srgb();
+    *rgba = [r, g, b, rgba[3]];
+}
+
+/// The most chroma the LCH sliders offer. sRGB's most chromatic colour
 /// (blue-magenta) sits just under 0.33.
 const MAX_CHROMA: f32 = 0.33;
 
-/// Lightness (up) by chroma (right) at one OKLCH hue, then a hue strip and
-/// exact values. Only colours sRGB can show are drawn, so the plane's
-/// right edge is the gamut edge at that hue.
-fn perceptual(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) {
+/// Lightness, chroma and hue in OKLCH, with a note when the colour set is
+/// past what screens can show.
+fn lch_sliders(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) {
     use symphony_core::colour::Oklch;
-    let [r, g, b, a] = *rgba;
-    // Greys have no hue and 8-bit rounding loses a little: keep what the
-    // artist set while the colour they see is still the one it makes.
-    let lch_id = id.with("oklch");
-    let mut lch = ui
-        .data(|d| d.get_temp::<Oklch>(lch_id))
-        .filter(|kept| kept.to_srgb() == [r, g, b])
-        .unwrap_or_else(|| Oklch::from_srgb([r, g, b]));
-    let mut changed = false;
-
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(PICKER, 150.0), Sense::click_and_drag());
-    let at = |l: f32, c: f32| {
-        Pos2::new(
-            rect.left() + c / MAX_CHROMA * rect.width(),
-            rect.top() + (1.0 - l) * rect.height(),
-        )
-    };
-    // Each row runs from grey to the gamut edge at its lightness, so the
-    // mesh is exactly the in-gamut shape.
-    const ROWS: u32 = 32;
-    const COLUMNS: u32 = 12;
-    let mut mesh = egui::Mesh::default();
-    for row in 0..=ROWS {
-        let l = 1.0 - row as f32 / ROWS as f32;
-        let edge = Oklch::max_chroma(l, lch.h);
-        for column in 0..=COLUMNS {
-            let c = edge * column as f32 / COLUMNS as f32;
-            let [r, g, b] = Oklch { l, c, h: lch.h }.to_srgb();
-            mesh.colored_vertex(at(l, c), Color32::from_rgb(r, g, b));
-        }
-        if row > 0 {
-            let width = COLUMNS + 1;
-            for column in 0..COLUMNS {
-                let (top, bottom) = ((row - 1) * width + column, row * width + column);
-                mesh.add_triangle(top, top + 1, bottom);
-                mesh.add_triangle(bottom, top + 1, bottom + 1);
-            }
-        }
-    }
-    ui.painter().add(egui::Shape::mesh(mesh));
-    if response.clicked() || response.dragged() {
-        if let Some(pos) = response.interact_pointer_pos() {
-            let l = 1.0 - ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
-            let c = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0) * MAX_CHROMA;
-            lch.l = l;
-            // Past the edge picks the edge.
-            lch.c = c.min(Oklch::max_chroma(l, lch.h));
-            changed = true;
-        }
-    }
-    let marker = at(lch.l, lch.c.min(MAX_CHROMA));
-    report_marker(ui, id, marker);
-    ui.painter()
-        .circle_stroke(marker, 5.0, Stroke::new(3.0, Color32::BLACK));
-    ui.painter()
-        .circle_stroke(marker, 5.0, Stroke::new(1.4, Color32::WHITE));
-
-    // Hue strip, at a lightness and chroma every hue can show.
-    let (strip, response) =
-        ui.allocate_exact_size(egui::vec2(200.0, 14.0), Sense::click_and_drag());
-    let mut mesh = egui::Mesh::default();
-    const STEPS: u32 = 36;
-    for step in 0..=STEPS {
-        let h = step as f32 * 360.0 / STEPS as f32;
-        let [r, g, b] = Oklch {
-            l: 0.72,
-            c: 0.12,
-            h,
-        }
-        .to_srgb();
-        let x = strip.left() + strip.width() * step as f32 / STEPS as f32;
-        let colour = Color32::from_rgb(r, g, b);
-        mesh.colored_vertex(Pos2::new(x, strip.top()), colour);
-        mesh.colored_vertex(Pos2::new(x, strip.bottom()), colour);
-        if step > 0 {
-            let i = 2 * step;
-            mesh.add_triangle(i - 2, i - 1, i);
-            mesh.add_triangle(i, i - 1, i + 1);
-        }
-    }
-    ui.painter().add(egui::Shape::mesh(mesh));
-    if response.clicked() || response.dragged() {
-        if let Some(pos) = response.interact_pointer_pos() {
-            lch.h = ((pos.x - strip.left()) / strip.width()).clamp(0.0, 1.0) * 360.0;
-            changed = true;
-        }
-    }
-    let x = strip.left() + strip.width() * lch.h / 360.0;
-    ui.painter().rect_stroke(
-        egui::Rect::from_center_size(Pos2::new(x, strip.center().y), egui::vec2(5.0, 18.0)),
-        2.0,
-        Stroke::new(1.4, Color32::WHITE),
-        egui::StrokeKind::Middle,
-    );
-
+    let lch = lch_of(ui, id, *rgba);
     let mut lightness = lch.l * 100.0;
     let mut chroma = lch.c;
     let mut hue = lch.h;
@@ -1138,7 +1349,7 @@ fn perceptual(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) {
             egui::Slider::new(&mut lightness, 0.0..=100.0)
                 .clamping(egui::SliderClamping::Edits)
                 .fixed_decimals(0)
-                .text("Lightness")
+                .text("L")
                 .suffix("%"),
         ),
         symphony_ui::widgets::precise_slider(
@@ -1146,14 +1357,14 @@ fn perceptual(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) {
             egui::Slider::new(&mut chroma, 0.0..=MAX_CHROMA)
                 .clamping(egui::SliderClamping::Edits)
                 .fixed_decimals(3)
-                .text("Chroma"),
+                .text("C"),
         ),
         symphony_ui::widgets::precise_slider(
             ui,
             egui::Slider::new(&mut hue, 0.0..=360.0)
                 .clamping(egui::SliderClamping::Edits)
                 .fixed_decimals(0)
-                .text("Hue")
+                .text("H")
                 .suffix("°"),
         ),
     ];
@@ -1162,23 +1373,168 @@ fn perceptual(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) {
     let moved = (lightness - lch.l * 100.0).abs() > 1e-4
         || (chroma - lch.c).abs() > 1e-6
         || (hue - lch.h).abs() > 1e-4;
-    if moved && sliders.iter().any(egui::Response::changed) {
-        lch = Oklch {
+    let lch = if moved && sliders.iter().any(egui::Response::changed) {
+        let next = Oklch {
             l: lightness / 100.0,
             c: chroma,
             h: hue,
         };
-        changed = true;
-    }
-    if changed {
-        let [r, g, b] = lch.to_srgb();
-        *rgba = [r, g, b, a];
-        // Kept as set (a chroma past the edge comes back when the hue or
-        // lightness allows it).
-        ui.data_mut(|d| d.insert_temp(lch_id, lch));
-    }
+        set_lch(ui, id, rgba, next);
+        next
+    } else {
+        lch
+    };
     if !lch.in_gamut() {
         ui.weak("Past what screens can show: using the nearest colour.");
+    }
+}
+
+/// Perceptual layout: lightness (up) by chroma (across) at one OKLCH hue,
+/// then a hue bar. Only colours sRGB can show are drawn. The plane is
+/// fitted to its hue, so the hue's most vivid colour reaches the right
+/// edge whatever the hue (a fixed chroma axis left most hues using under
+/// half the width), and its edge is softened like the Value layout's: each
+/// row runs from grey to that lightness's most vivid colour, spread to a
+/// smooth outline, so every colour is still there.
+fn perceptual(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) {
+    use symphony_core::colour::Oklch;
+    let mut lch = lch_of(ui, id, *rgba);
+    let mut changed = false;
+    let bar_height = 18.0;
+    let gap = 8.0;
+    let height = (width * 0.78).round();
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, height + gap + bar_height),
+        Sense::click_and_drag(),
+    );
+    let plane = egui::Rect::from_min_size(rect.min, egui::vec2(width, height));
+    let bar =
+        egui::Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - bar_height), rect.max);
+    let shape = perceptual_shape(lch.h);
+    let painter = ui.painter_at(rect);
+    // Row `row` (0 is white at the top) and how far out (0 grey, 1 edge).
+    let rows = shape.edges.len() - 1;
+    let at = |l: f32, t: f32| {
+        Pos2::new(
+            plane.left() + t * shape.outline_at(l) / shape.widest * (plane.width() - 2.0),
+            plane.top() + (1.0 - l) * plane.height(),
+        )
+    };
+    const COLUMNS: u32 = 12;
+    let mut mesh = egui::Mesh::default();
+    for (row, &edge) in shape.edges.iter().enumerate() {
+        let l = 1.0 - row as f32 / rows as f32;
+        for column in 0..=COLUMNS {
+            let t = column as f32 / COLUMNS as f32;
+            let [r, g, b] = Oklch {
+                l,
+                c: edge * t,
+                h: lch.h,
+            }
+            .to_srgb();
+            mesh.colored_vertex(at(l, t), Color32::from_rgb(r, g, b));
+        }
+        if row > 0 {
+            let w = COLUMNS + 1;
+            let row = row as u32;
+            for column in 0..COLUMNS {
+                let (top, bottom) = ((row - 1) * w + column, row * w + column);
+                mesh.add_triangle(top, top + 1, bottom);
+                mesh.add_triangle(bottom, top + 1, bottom + 1);
+            }
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    // The hue bar, at a lightness and chroma every hue can show.
+    paint_grid(&painter, bar, 36, 1, |x, _| {
+        let [r, g, b] = Oklch {
+            l: 0.72,
+            c: 0.12,
+            h: x * 360.0,
+        }
+        .to_srgb();
+        Color32::from_rgb(r, g, b)
+    });
+    let target = id.with("perceptual-target");
+    if let Some(pos) = response.interact_pointer_pos() {
+        if response.clicked() || response.is_pointer_button_down_on() {
+            let on_bar = ui.data_mut(|d| {
+                *d.get_temp_mut_or_insert_with(target, || pos.y > plane.bottom() + gap / 2.0)
+            });
+            if on_bar {
+                lch.h = ((pos.x - bar.left()) / bar.width()).clamp(0.0, 1.0) * 360.0;
+            } else {
+                let l = 1.0 - ((pos.y - plane.top()) / plane.height()).clamp(0.0, 1.0);
+                let reach = shape.outline_at(l) / shape.widest * (plane.width() - 2.0);
+                // Past the edge picks the edge.
+                let t = ((pos.x - plane.left()) / reach.max(1e-3)).clamp(0.0, 1.0);
+                lch.l = l;
+                lch.c = t * Oklch::max_chroma(l, lch.h);
+            }
+            changed = true;
+        }
+    }
+    if !response.is_pointer_button_down_on() {
+        ui.data_mut(|d| d.remove::<bool>(target));
+    }
+    let x = bar.left() + bar.width() * lch.h / 360.0;
+    painter.rect_stroke(
+        egui::Rect::from_center_size(
+            Pos2::new(x, bar.center().y),
+            egui::vec2(5.0, bar_height + 4.0),
+        ),
+        2.0,
+        Stroke::new(1.4, Color32::WHITE),
+        egui::StrokeKind::Middle,
+    );
+    let most = Oklch::max_chroma(lch.l, lch.h);
+    let t = if most > 1e-4 {
+        (lch.c / most).min(1.0)
+    } else {
+        0.0
+    };
+    let spot = at(lch.l, t);
+    marker(&painter, spot, 5.0);
+    report_marker(ui, id, spot);
+    if changed {
+        set_lch(ui, id, rgba, lch);
+    }
+}
+
+/// The Perceptual plane at a hue: each lightness's most chroma (`edges`,
+/// white first), the softened outline drawn for it, and the outline's
+/// widest point, which the plane's width is fitted to.
+struct PerceptualShape {
+    edges: Vec<f32>,
+    outline: Vec<f32>,
+    widest: f32,
+}
+
+impl PerceptualShape {
+    fn outline_at(&self, l: f32) -> f32 {
+        let rows = (self.outline.len() - 1) as f32;
+        let f = (1.0 - l.clamp(0.0, 1.0)) * rows;
+        let i = (f.floor() as usize).min(self.outline.len() - 2);
+        let k = f - i as f32;
+        self.outline[i] * (1.0 - k) + self.outline[i + 1] * k
+    }
+}
+
+/// Rows down the Perceptual plane.
+const PERCEPTUAL_ROWS: usize = 48;
+
+fn perceptual_shape(h: f32) -> PerceptualShape {
+    use symphony_core::colour::Oklch;
+    let edges: Vec<f32> = (0..=PERCEPTUAL_ROWS)
+        .map(|row| Oklch::max_chroma(1.0 - row as f32 / PERCEPTUAL_ROWS as f32, h))
+        .collect();
+    // About as soft as the Value layout's corners.
+    let outline = soft_line(&edges, 24);
+    let widest = outline.iter().copied().fold(0.02, f32::max);
+    PerceptualShape {
+        edges,
+        outline,
+        widest,
     }
 }
 
@@ -1408,7 +1764,7 @@ impl Quick {
                             "Picking here adds a new colour and leaves the others, and the \
                              art painted with them, as they are",
                         );
-                        body(ui, id, &mut rgba, true)
+                        body(ui, id, &mut rgba, true, None, PICKER).colour
                     })
                     .inner
             });

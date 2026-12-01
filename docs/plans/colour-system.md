@@ -233,6 +233,13 @@ opacity and colour that paint it over the base**.
    Separate blend modes for light and shadow, smooth or stepped shading.
    An eyedropper on everything, and "Save ramp to palette".
 
+Built so far (2026-12-01): the editor's **Goes with** section
+(`symphony_core::harmony`: shadow and highlight, values, complementary,
+analogous, split complementary, triadic, square, muted; hue turns keep
+OKLCH lightness and lower chroma to the gamut) covers step 1 except the
+blend-mode-aware part, and step 3's perceptual ramps. The Colour Lab
+shows the same sets for its object colour.
+
 ### Phase 4: production integration
 1. Semantic roles in a palette (Base, Shadow, Deep shadow, Reflected,
    Highlight), with optional links (`Derived { from, adjust }`). Changing
