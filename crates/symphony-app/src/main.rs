@@ -5984,13 +5984,22 @@ impl SymphonyApp {
                     d.insert_persisted(egui::Id::unique("colour-view-swatch-mode"), true)
                 });
             }
-            // SYMPHONY_SHOT_PICKER=<0 Wheel|1 Square|2 Perceptual|3 Value>: the
+            // SYMPHONY_SHOT_PICKER=<0 Wheel|1 Square|2 Perceptual|3 Value|4 Lab>: the
             // current colour's editor open in that layout.
             if let Some(layout) = std::env::var("SYMPHONY_SHOT_PICKER")
                 .ok()
                 .and_then(|v| v.parse::<u8>().ok())
             {
                 let quick = std::env::var_os("SYMPHONY_SHOT_QUICK").is_some();
+                // SYMPHONY_SHOT_LAB_SHAPE=<index>: the Lab layout's shape.
+                if let Some(shape) = std::env::var("SYMPHONY_SHOT_LAB_SHAPE")
+                    .ok()
+                    .and_then(|v| v.parse::<u8>().ok())
+                {
+                    ctx.data_mut(|d| {
+                        d.insert_persisted(views::colour_picker::lab_shape_id(), shape)
+                    });
+                }
                 ctx.data_mut(|d| {
                     d.insert_persisted(views::colour_picker::layout_id(), layout);
                     if !quick {

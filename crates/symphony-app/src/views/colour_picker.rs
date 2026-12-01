@@ -97,6 +97,8 @@ enum Layout {
     Square = 1,
     Perceptual = 2,
     Value = 3,
+    /// The Colour Lab as a picker: the colour lit on a shape.
+    Lab = 4,
 }
 
 impl Layout {
@@ -105,6 +107,7 @@ impl Layout {
             1 => Layout::Square,
             2 => Layout::Perceptual,
             3 => Layout::Value,
+            4 => Layout::Lab,
             _ => Layout::Wheel,
         }
     }
@@ -171,6 +174,11 @@ pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: b
                  lightness bar under it",
             ),
             (
+                Layout::Lab,
+                "Lab",
+                "The colour lit on a shape: pick its shadows and highlights straight off it",
+            ),
+            (
                 Layout::Perceptual,
                 "Perceptual",
                 "Lightness and chroma in OKLCH: equal steps look equal, and making a colour \
@@ -208,6 +216,9 @@ pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: b
         Layout::Value => {
             value_field(ui, id, &mut next);
         }
+        Layout::Lab => {
+            lab_layout(ui, id, &mut next);
+        }
         Layout::Perceptual => perceptual(ui, id, &mut next),
     }
     ui.add_space(4.0);
@@ -228,7 +239,7 @@ pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: b
             dropper::start(ui.ctx(), id);
         }
     });
-    if layout != Layout::Perceptual {
+    if !matches!(layout, Layout::Perceptual | Layout::Lab) {
         channel_sliders(ui, id, &mut next);
     }
     if edit_opacity {
@@ -684,6 +695,153 @@ fn value_shape(l: f32) -> ValueShape {
         size,
         middle,
     }
+}
+
+/// The Lab layout's shape (remembered, as an index into `Shape::ALL`).
+pub fn lab_shape_id() -> egui::Id {
+    egui::Id::unique("colour-editor-lab-shape")
+}
+
+/// The Lab layout's render, shared by every editor: what's shown, and the
+/// render in progress on its own thread (the interface only paints).
+#[derive(Default)]
+struct LabRender {
+    shown: Option<(
+        symphony_core::lab::Lab,
+        symphony_core::lab::Image,
+        egui::TextureHandle,
+    )>,
+    running: Option<(
+        symphony_core::lab::Lab,
+        std::sync::mpsc::Receiver<symphony_core::lab::Image>,
+    )>,
+}
+
+/// Pixels across the Lab layout's render.
+const LAB_RENDER: u32 = 288;
+
+/// Lab layout: the colour lit on a shape, as in the Colour Lab; click or
+/// drag on the object to take any shade of it. The shape is lit with the
+/// colour the artist came with, so picking doesn't relight it.
+fn lab_layout(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
+    use std::sync::{Arc, Mutex};
+    use symphony_core::lab::{self, Lab, Shape, Surface};
+    let [r, g, b, _] = *rgba;
+    // The base: the current colour, unless it's a shade this layout picked.
+    let base_id = id.with("lab-base");
+    let (mut base, picked) = ui
+        .data(|d| d.get_temp::<([u8; 3], Option<[u8; 3]>)>(base_id))
+        .unwrap_or(([r, g, b], None));
+    if picked != Some([r, g, b]) {
+        base = [r, g, b];
+    }
+    let shape_id = lab_shape_id();
+    let mut shape =
+        Shape::ALL[usize::from(ui.data_mut(|d| *d.get_persisted_mut_or_default::<u8>(shape_id)))
+            .min(Shape::ALL.len() - 1)];
+    let wanted = Lab {
+        shape,
+        object: base,
+        ..Lab::default()
+    };
+    let job_id = egui::Id::unique("colour-editor-lab-render");
+    let job = ui.data_mut(|d| {
+        d.get_temp_mut_or_insert_with(job_id, || Arc::new(Mutex::new(LabRender::default())))
+            .clone()
+    });
+    let Ok(mut job) = job.lock() else {
+        return false;
+    };
+    // Take a finished render; start one when the settings changed.
+    if let Some((done, rx)) = &job.running {
+        if let Ok(image) = rx.try_recv() {
+            let done = done.clone();
+            let pixels = image
+                .pixels
+                .iter()
+                .map(|&[r, g, b]| Color32::from_rgb(r, g, b))
+                .collect();
+            let size = image.size as usize;
+            let texture = ui.ctx().load_texture(
+                "colour-editor-lab",
+                egui::ColorImage::new([size, size], pixels),
+                egui::TextureOptions::LINEAR,
+            );
+            job.shown = Some((done, image, texture));
+            job.running = None;
+        }
+    }
+    let shown_matches = job.shown.as_ref().is_some_and(|(l, _, _)| *l == wanted);
+    // One render at a time: a stale one finishes, then the next starts.
+    if !shown_matches && job.running.is_none() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let settings = wanted.clone();
+        let ctx = ui.ctx().clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(lab::render(&settings, LAB_RENDER));
+            ctx.request_repaint();
+        });
+        job.running = Some((wanted.clone(), rx));
+    }
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(PICKER, PICKER), Sense::click_and_drag());
+    let radius = theme::RADIUS_CONTROL;
+    let mut changed = false;
+    match &job.shown {
+        Some((_, image, texture)) => {
+            egui::Image::new((texture.id(), rect.size()))
+                .corner_radius(radius)
+                .paint_at(ui, rect);
+            let to_pixel = |pos: Pos2| {
+                let k = LAB_RENDER as f32 / rect.width();
+                [
+                    ((pos.x - rect.left()) * k).clamp(0.0, LAB_RENDER as f32 - 1.0) as u32,
+                    ((pos.y - rect.top()) * k).clamp(0.0, LAB_RENDER as f32 - 1.0) as u32,
+                ]
+            };
+            if response.clicked() || response.is_pointer_button_down_on() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let [x, y] = to_pixel(pos);
+                    if let Some((c, Surface::Object)) = image.at(x, y) {
+                        *rgba = [c[0], c[1], c[2], rgba[3]];
+                        ui.data_mut(|d| d.insert_temp(id.with("lab-at"), pos - rect.min));
+                        changed = true;
+                    }
+                }
+            }
+            if let Some(at) = ui.data(|d| d.get_temp::<egui::Vec2>(id.with("lab-at"))) {
+                if changed || picked == Some([r, g, b]) {
+                    marker(ui.painter(), rect.min + at, 5.0);
+                    report_marker(ui, id, rect.min + at);
+                }
+            }
+        }
+        None => {
+            ui.painter()
+                .rect_filled(rect, radius, ui.visuals().extreme_bg_color);
+            ui.put(rect, egui::Spinner::new());
+        }
+    }
+    drop(job);
+    response.on_hover_text("Click the shape to take that shade");
+    ui.horizontal(|ui| {
+        let before = shape;
+        super::colour_lab::shape_menu(ui, "colour-editor-lab-shape", &mut shape);
+        if shape != before {
+            let index = Shape::ALL.iter().position(|s| *s == shape).unwrap_or(0) as u8;
+            ui.data_mut(|d| d.insert_persisted(shape_id, index));
+        }
+    });
+    // Remember the base, and the shade this layout last set, so the next
+    // frame knows the current colour is one of its shades.
+    let [nr, ng, nb, _] = *rgba;
+    let mine = if changed {
+        Some([nr, ng, nb])
+    } else {
+        picked.filter(|p| *p == [r, g, b])
+    };
+    ui.data_mut(|d| d.insert_temp(base_id, (base, mine)));
+    changed
 }
 
 /// Where the picked colour's marker is, so the quick picker can open with

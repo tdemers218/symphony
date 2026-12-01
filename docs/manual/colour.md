@@ -40,6 +40,11 @@ Changes apply as you make them, to everything painted with the swatch.
   so it changes as you move the bar. Light lightness reaches far towards
   yellow and green, dark towards blue and violet. Keep the bar where it is
   and move across the shape to find another colour just as light or dark.
+- **Lab**: the colour lit on a shape, as in the [Colour Lab](#colour-lab).
+  Click or drag on the shape to take that shade: its shadow, its lit
+  side, a highlight. The shape stays lit with the colour you started
+  from, so you can try shade after shade. Pick the shape from the menu
+  under it.
 - **Perceptual**: **Lightness** (up) and **Chroma** (right) for a hue,
   in the OKLCH colour model. Equal steps look like equal changes, and
   making a colour lighter or darker keeps its hue. The shape's right edge
@@ -109,7 +114,9 @@ it with **Colour Lab…** in a colour editor, from **Windows**, or by
 searching (`Tab`) for "Colour Lab". It opens as a floating window; dock it
 like any view.
 
-It shows a **Sphere** or a **Cube** in your colour on a floor, lit by:
+It shows your colour on a floor as a **Sphere**, **Cube**, **Cylinder**,
+**Cone**, **Torus** or hanging **Cloth** in soft folds (pick it from the
+shape menu), lit by:
 
 - a **Main light** and an optional **Second light**, each with a colour
   and a strength. Drag the dot on the round dial to set where a light

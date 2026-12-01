@@ -1,4 +1,5 @@
-//! The Colour Lab view: a lit sphere or cube to find shading colours on,
+//! The Colour Lab view: a lit shape (sphere, cube, cylinder, cone, torus or
+//! cloth) to find shading colours on,
 //! and for any colour picked off it, how to paint it over the flat base
 //! with a blend mode and opacity. The maths is `symphony_core::lab`; this
 //! file is its controls. Rendering runs on a background thread, and the UI
@@ -381,6 +382,18 @@ fn light_controls(ui: &mut egui::Ui, light: &mut Light) {
     });
 }
 
+/// The shape to light: a short menu (six shapes are too many for a
+/// switch).
+pub fn shape_menu(ui: &mut egui::Ui, id: &str, shape: &mut Shape) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(shape.title())
+        .show_ui(ui, |ui| {
+            for s in Shape::ALL {
+                ui.selectable_value(shape, s, s.title());
+            }
+        });
+}
+
 fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(8.0);
     ui.label(
@@ -396,13 +409,7 @@ fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
         .show(ui, |ui| {
             let lab = &mut state.lab;
             ui.horizontal(|ui| {
-                widgets::segmented(
-                    ui,
-                    "lab-shape",
-                    &mut lab.shape,
-                    &[(Shape::Sphere, "Sphere"), (Shape::Cube, "Cube")],
-                    false,
-                );
+                shape_menu(ui, "lab-shape", &mut lab.shape);
                 let mut cel = lab.bands >= 2;
                 if widgets::segmented(
                     ui,

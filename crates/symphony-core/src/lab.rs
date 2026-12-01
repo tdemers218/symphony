@@ -1,5 +1,5 @@
-//! The Colour Lab (docs/plans/colour-system.md, Phase 3): a sphere or a
-//! cube on a floor, lit by a key light and an optional second light, with
+//! The Colour Lab (docs/plans/colour-system.md, Phase 3): a shape (sphere,
+//! cube, cylinder, cone, torus or hanging cloth) on a floor, lit by a key light and an optional second light, with
 //! ambient light, bounce light from the floor, cast shadows and
 //! highlights, smooth or in cel bands. Artists pick colours off it, and
 //! [`recipe`] works out how to paint each one over the flat base colour
@@ -21,6 +21,33 @@ pub enum Shape {
     #[default]
     Sphere,
     Cube,
+    Cylinder,
+    Cone,
+    Torus,
+    /// A hanging cloth in soft folds, the classic drapery study.
+    Cloth,
+}
+
+impl Shape {
+    pub const ALL: [Shape; 6] = [
+        Shape::Sphere,
+        Shape::Cube,
+        Shape::Cylinder,
+        Shape::Cone,
+        Shape::Torus,
+        Shape::Cloth,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Shape::Sphere => "Sphere",
+            Shape::Cube => "Cube",
+            Shape::Cylinder => "Cylinder",
+            Shape::Cone => "Cone",
+            Shape::Torus => "Torus",
+            Shape::Cloth => "Cloth",
+        }
+    }
 }
 
 /// A light far away (like the sun), so its direction is the same
@@ -227,6 +254,95 @@ impl Scene {
                 n[axis] = -d[axis].signum();
                 Some((near, self.out_of_cube(n)))
             }
+            _ => self.march(origin, dir),
+        }
+    }
+
+    /// The other shapes are distance fields, found by sphere tracing:
+    /// step along the ray by the distance to the surface until it's
+    /// reached. Rays start where they enter the shapes' bounding sphere.
+    fn march(&self, origin: V3, dir: V3) -> Option<(f32, V3)> {
+        // Each shape's bounding sphere, as tight as it goes.
+        let (centre, radius) = match self.shape {
+            Shape::Cylinder => ([0.0, FLOOR + 0.8, 0.0], 1.1),
+            Shape::Cone => ([0.0, FLOOR + 0.7, 0.0], 1.24),
+            Shape::Torus => ([0.0, FLOOR + 0.92, 0.0], 1.12),
+            _ => ([0.0, FLOOR + 1.0, 0.1], 1.55),
+        };
+        let o = sub(origin, centre);
+        let b = dot(o, dir);
+        let c = dot(o, o) - radius * radius;
+        let disc = b * b - c;
+        if disc < 0.0 {
+            return None;
+        }
+        let (enter, leave) = (-b - disc.sqrt(), -b + disc.sqrt());
+        let mut t = enter.max(1e-3);
+        // Folds bend the cloth's field, so it takes shorter steps.
+        let step = if self.shape == Shape::Cloth { 0.6 } else { 0.9 };
+        for _ in 0..160 {
+            if t > leave {
+                return None;
+            }
+            let p = add(origin, scale(dir, t));
+            let d = self.field(p);
+            if d < 1e-3 {
+                return Some((t, self.normal(p)));
+            }
+            t += d * step;
+        }
+        None
+    }
+
+    fn normal(&self, p: V3) -> V3 {
+        let e = 1e-3;
+        normalise([
+            self.field(add(p, [e, 0.0, 0.0])) - self.field(sub(p, [e, 0.0, 0.0])),
+            self.field(add(p, [0.0, e, 0.0])) - self.field(sub(p, [0.0, e, 0.0])),
+            self.field(add(p, [0.0, 0.0, e])) - self.field(sub(p, [0.0, 0.0, e])),
+        ])
+    }
+
+    /// Signed distance to the distance-field shapes (negative inside).
+    fn field(&self, p: V3) -> f32 {
+        match self.shape {
+            Shape::Cylinder => {
+                // Upright, standing on the floor.
+                let (radius, half) = (0.72, 0.8);
+                let q = [
+                    p[0].hypot(p[2]) - radius,
+                    (p[1] - (FLOOR + half)).abs() - half,
+                ];
+                q[0].max(q[1]).min(0.0) + q[0].max(0.0).hypot(q[1].max(0.0))
+            }
+            Shape::Cone => {
+                // Base on the floor, point up (Quilez's capped cone).
+                let (height, base) = (1.9, 0.95);
+                let y = p[1] - FLOOR;
+                let r = p[0].hypot(p[2]);
+                let (qx, qy) = (r, y - height / 2.0);
+                let (k1x, k1y) = (0.0, height / 2.0);
+                let (k2x, k2y) = (-base, height);
+                let cax = qx - qx.min(if qy < 0.0 { base } else { 0.0 });
+                let cay = qy.abs() - height / 2.0;
+                let k2k2 = k2x * k2x + k2y * k2y;
+                let along = (((k1x - qx) * k2x + (k1y - qy) * k2y) / k2k2).clamp(0.0, 1.0);
+                let cbx = qx - k1x + k2x * along;
+                let cby = qy - k1y + k2y * along;
+                let sign = if cbx < 0.0 && cay < 0.0 { -1.0 } else { 1.0 };
+                sign * (cax * cax + cay * cay).min(cbx * cbx + cby * cby).sqrt()
+            }
+            Shape::Torus => {
+                // Tilted towards the viewer so its hole shows, resting on
+                // the floor.
+                let (ring, tube) = (0.78, 0.3);
+                let (s, c) = 55.0_f32.to_radians().sin_cos();
+                let q = sub(p, [0.0, FLOOR + 0.92, 0.0]);
+                let q = [q[0], c * q[1] - s * q[2], s * q[1] + c * q[2]];
+                (q[0].hypot(q[2]) - ring).hypot(q[1]) - tube
+            }
+            Shape::Cloth => cloth(p),
+            Shape::Sphere | Shape::Cube => self.distance(p),
         }
     }
 
@@ -240,8 +356,32 @@ impl Scene {
                     .map(|v| (v.abs() - CUBE_HALF).max(0.0));
                 dot(q, q).sqrt()
             }
+            _ => self.field(p).max(0.0),
         }
     }
+}
+
+/// The cloth: a sheet hanging from a rail, gathered into folds that open
+/// out towards the hem, with a smaller fold riding on each, and a little
+/// sway towards the viewer. Its field is the distance to the folded sheet
+/// (scaled down by the folds' slope so it never oversteps), clipped to the
+/// sheet's width and drop.
+fn cloth(p: V3) -> f32 {
+    let (half_width, top, thickness) = (1.05, FLOOR + 2.0, 0.03);
+    let drop = ((top - p[1]) / (top - FLOOR)).clamp(0.0, 1.0);
+    let x = p[0];
+    let big = 0.09 + 0.16 * drop;
+    let fold = |x: f32| {
+        big * (4.3 * x + 0.5).sin()
+            + 0.045 * (9.7 * x + 1.7 + 2.0 * drop).sin()
+            + 0.12 * drop * drop
+    };
+    let z = fold(x);
+    let slope = (fold(x + 1e-3) - fold(x - 1e-3)) / 2e-3;
+    let sheet = ((p[2] - z).abs() - thickness) / (1.0 + slope * slope).sqrt();
+    let across = x.abs() - half_width;
+    let down = (p[1] - top).max(FLOOR + 0.02 - p[1]);
+    sheet.max(across).max(down)
 }
 
 /// Shading tones: smooth, or snapped to `bands` cel tones (the lit side is
@@ -560,6 +700,37 @@ mod tests {
             tones.push(c);
         }
         assert!(tones[0] != tones[1] && tones[1] != tones[2] && tones[0] != tones[2]);
+    }
+
+    #[test]
+    fn every_shape_stands_in_the_middle_and_is_shaded() {
+        for shape in Shape::ALL {
+            let mut l = lab();
+            l.shape = shape;
+            let image = render(&l, 64);
+            let object: Vec<[u8; 3]> = (0..64 * 64)
+                .filter(|i| image.surfaces[*i] == Surface::Object)
+                .map(|i| image.pixels[i])
+                .collect();
+            assert!(
+                object.len() > 64 * 64 / 12,
+                "{shape:?}: {} pixels",
+                object.len()
+            );
+            let tones: std::collections::HashSet<[u8; 3]> = object.iter().copied().collect();
+            // Curved shapes shade smoothly; the cube has flat faces.
+            let need = if shape == Shape::Cube { 3 } else { 40 };
+            assert!(
+                tones.len() > need,
+                "{shape:?} looks flat: {} tones",
+                tones.len()
+            );
+            // Something is in the middle of the picture.
+            assert!(
+                (24..40).any(|y| image.at(32, y).unwrap().1 == Surface::Object),
+                "{shape:?}"
+            );
+        }
     }
 
     #[test]

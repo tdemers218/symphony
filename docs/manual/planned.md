@@ -32,8 +32,8 @@ Static colours stay the default; everything below is optional.
   speed, or blends several colours. The same stroke always gets the same
   colours, so reopening a scene, undoing or rendering never changes them.
 - **Shadow and highlight suggestions** right in the colour editor.
-- **More in the [Colour Lab](colour.md#colour-lab)**: a cylinder and
-  cloth, your own artwork as the surface, saving a whole ramp to the
+- **More in the [Colour Lab](colour.md#colour-lab)**: your own artwork as
+  the surface, saving a whole ramp to the
   palette, and different blend modes for the light and the shadow.
 - **Linked palettes**: a skin colour whose shadow and highlight follow
   it when you change it, and day, sunset and night versions of a palette.
