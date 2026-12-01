@@ -252,12 +252,74 @@
   const srgbOf = (hsv) => hsvToRgb(hsv[0], hsv[1], hsv[2]).map(toGamma);
   const hsvOf = (c) => rgbToHsv(toLinear(c[0]), toLinear(c[1]), toLinear(c[2]));
 
+  // OKLab and OKLCH, as symphony-core's colour.rs (same matrices, same
+  // gamut test and mapping), for the Value layout.
+  const srgbLinear = (u) => { const c = u / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  const srgbByte = (l) => {
+    const c = Math.min(Math.max(l, 0), 1);
+    return Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055));
+  };
+  function labToLinear(L, a, b) {
+    let l = L + 0.39633778 * a + 0.21580376 * b;
+    let m = L - 0.105561346 * a - 0.06385417 * b;
+    let s = L - 0.08948418 * a - 1.2914855 * b;
+    l = l * l * l; m = m * m * m; s = s * s * s;
+    return [4.0767417 * l - 3.3077116 * m + 0.23096994 * s,
+      -1.268438 * l + 2.6097574 * m - 0.34131938 * s,
+      -0.0041960863 * l - 0.7034186 * m + 1.7076147 * s];
+  }
+  function lchOf(c) {
+    const [r, g, b] = c.slice(0, 3).map(srgbLinear);
+    const l = Math.cbrt(0.41222146 * r + 0.53633255 * g + 0.051445995 * b);
+    const m = Math.cbrt(0.2119035 * r + 0.6806995 * g + 0.10739696 * b);
+    const s = Math.cbrt(0.08830246 * r + 0.28171885 * g + 0.6299787 * b);
+    const L = 0.21045426 * l + 0.7936178 * m - 0.004072047 * s;
+    const A = 1.9779985 * l - 2.4285922 * m + 0.4505937 * s;
+    const B = 0.025904037 * l + 0.78277177 * m - 0.80867577 * s;
+    return [L, Math.hypot(A, B), ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360];
+  }
+  const fits = (rgb) => {
+    const size = Math.max(Math.abs(rgb[0]), Math.abs(rgb[1]), Math.abs(rgb[2]));
+    return rgb.every((c) => c >= -2e-6 * size && c <= 1 + 2e-6);
+  };
+  const labOf = (l, c, h) => { const r = (h * Math.PI) / 180; return [l, c * Math.cos(r), c * Math.sin(r)]; };
+  function maxChroma(l, h) {
+    if (l <= 0 || l >= 1) return 0;
+    let lo = 0, hi = 0.4;
+    for (let i = 0; i < 20; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits(labToLinear(...labOf(l, mid, h)))) lo = mid; else hi = mid;
+    }
+    return lo;
+  }
+  function lchToSrgb(l, c, h) {
+    l = Math.min(Math.max(l, 0), 1);
+    c = Math.max(c, 0);
+    if (!fits(labToLinear(...labOf(l, c, h)))) c = Math.min(c, maxChroma(l, h));
+    return labToLinear(...labOf(l, c, h)).map(srgbByte);
+  }
+  // The Value layout's outline at a lightness (views/colour_picker.rs
+  // value_shape): each hue's most chroma, and its bounds in a and b.
+  function valueShape(l) {
+    const edges = [];
+    const lo = [0, 0], hi = [0, 0];
+    for (let i = 0; i < 90; i++) {
+      const h = i * 4;
+      const c = maxChroma(l, h);
+      edges.push(c);
+      const p = [c * Math.cos((h * Math.PI) / 180), c * Math.sin((h * Math.PI) / 180)];
+      for (let k = 0; k < 2; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
+    }
+    const size = [Math.max(hi[0] - lo[0], 0.04), Math.max(hi[1] - lo[1], 0.04)];
+    return { edges, size, middle: [(hi[0] + lo[0]) / 2, (hi[1] + lo[1]) / 2] };
+  }
+
   let colours = null;
   let opacityDrag = false;
   // The editor: open or not, its layout (kept on this phone), the colour
   // as HSV (so a grey keeps the hue it was given), and the colour it had
   // when opened.
-  const editor = { open: false, layout: "wheel", hsv: [0, 0, 0], before: null, target: null, swatch: null, sentAt: 0 };
+  const editor = { open: false, layout: "wheel", hsv: [0, 0, 0], lch: [0, 0, 0], before: null, target: null, swatch: null, sentAt: 0 };
   try { editor.layout = localStorage.getItem("symphony.picker") || "wheel"; } catch (e) { /* default */ }
   if (!["wheel", "square", "value"].includes(editor.layout)) editor.layout = "wheel";
 
@@ -306,6 +368,8 @@
     if (!editor.target && Date.now() - editor.sentAt > 400) {
       const shown = srgbOf(editor.hsv);
       if (shown.some((v, i) => v !== c.rgba[i])) editor.hsv = hsvOf(c.rgba);
+      const kept = lchToSrgb(...editor.lch);
+      if (kept.some((v, i) => v !== c.rgba[i])) editor.lch = lchOf(c.rgba);
     }
     if (editor.open && tab === "colours") drawEditor();
   }
@@ -315,6 +379,7 @@
     if (editor.open && c) {
       editor.before = c.rgba.slice();
       editor.hsv = hsvOf(c.rgba);
+      editor.lch = lchOf(c.rgba);
     }
     $("editor").classList.toggle("hidden", !editor.open);
     $("colour-tip").textContent = editor.open ? "" : "Tap the current colour's chip to edit it.";
@@ -351,7 +416,12 @@
     if (editor.layout === "square") {
       return { field: [0, 0, w - 26, h], bar: [w - 18, 0, 18, h] };
     }
-    return { field: [0, 0, w, h - 26], bar: [0, h - 18, w, 18] };
+    // Value: the shape's bounds fitted into a square field, bar under it.
+    const side = h - 26;
+    const shape = valueShape(editor.lch[0]);
+    const scale = (side - 4) / Math.max(shape.size[0], shape.size[1]);
+    const centre = [w / 2 - shape.middle[0] * scale, side / 2 + shape.middle[1] * scale];
+    return { field: [0, 0, w, side], bar: [0, h - 18, w, 18], shape, scale, centre };
   }
   // The picker, a pixel at a time, then the app's markers.
   function drawEditor() {
@@ -366,7 +436,7 @@
     for (let py = 0; py < ih; py++) {
       for (let px = 0; px < iw; px++) {
         const x = (px + 0.5) / res, y = (py + 0.5) / res;
-        let hsv = null, alpha = 1;
+        let hsv = null, alpha = 1, rgbOut = null;
         if (editor.layout === "wheel") {
           const dx = x - geo.centre[0], dy = y - geo.centre[1];
           const d = Math.hypot(dx, dy);
@@ -381,12 +451,15 @@
           if (inside(geo.field, x, y)) hsv = [hue, x / geo.field[2], 1 - y / geo.field[3]];
           else if (inside(geo.bar, x, y)) hsv = [y / geo.bar[3], 1, 1];
         } else if (inside(geo.field, x, y)) {
-          hsv = [x / geo.field[2], 1 - y / geo.field[3], val];
+          // A point of the OKLab slice: shown only where sRGB has it.
+          const A = (x - geo.centre[0]) / geo.scale, B = -(y - geo.centre[1]) / geo.scale;
+          const lin = labToLinear(editor.lch[0], A, B);
+          if (fits(lin)) rgbOut = lin.map(srgbByte);
         } else if (inside(geo.bar, x, y)) {
-          hsv = [hue, sat, x / geo.bar[2]];
+          rgbOut = lchToSrgb(x / geo.bar[2], editor.lch[1], editor.lch[2]);
         }
-        if (!hsv) continue;
-        const [r, gg, b] = srgbOf(hsv);
+        if (!hsv && !rgbOut) continue;
+        const [r, gg, b] = rgbOut || srgbOf(hsv);
         const i = 4 * (py * iw + px);
         img.data[i] = r; img.data[i + 1] = gg; img.data[i + 2] = b;
         img.data[i + 3] = Math.round(255 * Math.max(0, alpha));
@@ -415,11 +488,14 @@
       tick(geo.bar[0] + 9, hue * geo.bar[3], 22, 5);
       marker(sat * f[2], (1 - val) * f[3], 5);
     } else {
-      tick(val * geo.bar[2], geo.bar[1] + 9, 5, 22);
-      marker(hue * f[2], (1 - sat) * f[3], 5);
+      const [l, c, hh] = editor.lch;
+      const cc = Math.min(c, maxChroma(l, hh));
+      tick(l * geo.bar[2], geo.bar[1] + 9, 5, 22);
+      marker(geo.centre[0] + Math.cos((hh * Math.PI) / 180) * cc * geo.scale,
+        geo.centre[1] - Math.sin((hh * Math.PI) / 180) * cc * geo.scale, 5);
     }
     // New and current, and the hex code.
-    const now = srgbOf(editor.hsv);
+    const now = editor.layout === "value" ? lchToSrgb(...editor.lch) : srgbOf(editor.hsv);
     const c = current();
     const a = c ? c.rgba[3] : 255;
     $("new-chip").style.background = rgba(now.concat(a));
@@ -445,8 +521,17 @@
     if (editor.target === "ring") {
       hsv[0] = ((Math.atan2(x - geo.centre[0], -(y - geo.centre[1])) / (2 * Math.PI)) + 1) % 1;
     } else if (editor.layout === "value") {
-      if (editor.target === "bar") hsv[2] = clamp(x / geo.bar[2]);
-      else { hsv[0] = Math.min(clamp(x / f[2]), 0.9999); hsv[1] = 1 - clamp(y / f[3]); }
+      const lch = editor.lch;
+      if (editor.target === "bar") lch[0] = clamp(x / geo.bar[2]);
+      else {
+        const dx = x - geo.centre[0], dy = y - geo.centre[1];
+        lch[2] = ((Math.atan2(-dy, dx) * 180) / Math.PI + 360) % 360;
+        // Past the edge picks the edge.
+        lch[1] = Math.min(Math.hypot(dx, dy) / geo.scale, maxChroma(lch[0], lch[2]));
+      }
+      drawEditor();
+      sendColour(lchToSrgb(...lch));
+      return;
     } else if (editor.target === "bar") {
       hsv[0] = Math.min(clamp(y / geo.bar[3]), 0.9999);
     } else {
@@ -484,6 +569,7 @@
   $("old-chip").addEventListener("click", () => {
     if (!editor.before) return;
     editor.hsv = hsvOf(editor.before);
+    editor.lch = lchOf(editor.before);
     drawEditor();
     sendColour(editor.before);
   });
@@ -492,6 +578,7 @@
     if (!m) return;
     const c = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
     editor.hsv = hsvOf(c);
+    editor.lch = lchOf(c);
     drawEditor();
     sendColour(c);
   });

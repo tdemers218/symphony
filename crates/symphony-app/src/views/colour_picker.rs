@@ -89,7 +89,7 @@ fn picker(ui: &mut egui::Ui, rgba: &mut [u8; 4], edit_opacity: bool) -> egui::Re
 /// The editor's layouts. Wheel (a hue ring around a saturation/brightness
 /// square, as in Clip Studio, Krita and SAI) is the default; Square is the
 /// Photoshop layout (a big square with a hue bar); Value shows every colour
-/// of one brightness (hue across, saturation down) with a brightness bar
+/// of one lightness, in whatever shape they make, with a lightness bar
 /// under it; Perceptual picks in OKLCH. The numbers are what's remembered.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layout {
@@ -167,7 +167,8 @@ pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: b
             (
                 Layout::Value,
                 "Value",
-                "Every colour of one brightness, with a brightness bar under it",
+                "Every colour of one lightness, in the shape they really make, with a \
+                 lightness bar under it",
             ),
             (
                 Layout::Perceptual,
@@ -205,10 +206,7 @@ pub fn body(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], edit_opacity: b
             }
         }
         Layout::Value => {
-            let mut hsv = hsv_of(ui, id, next);
-            if value_field(ui, id, &mut hsv) {
-                set_hsv(ui, id, &mut next, hsv);
-            }
+            value_field(ui, id, &mut next);
         }
         Layout::Perceptual => perceptual(ui, id, &mut next),
     }
@@ -546,28 +544,67 @@ fn paint_grid(
     painter.add(egui::Shape::mesh(mesh));
 }
 
-/// Value layout: every colour of the current brightness, hue across and
-/// saturation down (full at the top, grey at the bottom), and a
-/// brightness bar under it, from black to the colour at full brightness.
-fn value_field(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva) -> bool {
+/// Value layout: every colour sRGB can show at one lightness, as a slice
+/// through OKLab. Grey sits in the middle, hue goes round and chroma
+/// outwards, so the shape is whatever the colours make it: wide where a hue
+/// can be vivid at this lightness (yellows when light, blues when dark),
+/// narrow where it can't. It's scaled so its widest hue reaches the edge.
+/// Under it, the lightness bar, from black to white through the colour.
+fn value_field(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4]) -> bool {
+    use symphony_core::colour::Oklch;
+    let [r, g, b, _] = *rgba;
+    let lch_id = id.with("oklch");
+    let mut lch = ui
+        .data(|d| d.get_temp::<Oklch>(lch_id))
+        .filter(|kept| kept.to_srgb() == [r, g, b])
+        .unwrap_or_else(|| Oklch::from_srgb([r, g, b]));
     let bar_height = 18.0;
     let gap = 8.0;
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(PICKER, 170.0), Sense::click_and_drag());
-    let field = egui::Rect::from_min_max(
-        rect.min,
-        Pos2::new(rect.right(), rect.bottom() - bar_height - gap),
+    let side = 170.0;
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(PICKER, side + gap + bar_height),
+        Sense::click_and_drag(),
+    );
+    let field = egui::Rect::from_center_size(
+        Pos2::new(rect.center().x, rect.top() + side / 2.0),
+        egui::vec2(side, side),
     );
     let bar =
         egui::Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - bar_height), rect.max);
     let painter = ui.painter_at(rect);
-    let v = hsv.v;
-    paint_grid(&painter, field, 36, 12, |x, y| {
-        Color32::from(Hsva::new(x, 1.0 - y, v, 1.0))
-    });
-    let (h, s) = (hsv.h, hsv.s);
-    paint_grid(&painter, bar, 24, 1, |x, _| {
-        Color32::from(Hsva::new(h, s, x, 1.0))
+    let shape = value_shape(lch.l);
+    // The shape fills the field: its bounds are scaled to fit and
+    // centred, so grey sits wherever the colours put it.
+    let scale = (side - 4.0) / shape.size[0].max(shape.size[1]);
+    let centre = field.center() - egui::vec2(shape.middle[0], -shape.middle[1]) * scale;
+    let point = |h: f32, c: f32| {
+        let (sin, cos) = h.to_radians().sin_cos();
+        Pos2::new(centre.x + cos * c * scale, centre.y - sin * c * scale)
+    };
+    // A fan per hue step, in rings from grey out to that hue's edge.
+    const RINGS: u32 = 8;
+    let mut mesh = egui::Mesh::default();
+    let hues = shape.edges.len() as u32;
+    for (i, &(h, edge)) in shape.edges.iter().enumerate() {
+        for ring in 0..=RINGS {
+            let c = edge * ring as f32 / RINGS as f32;
+            let [r, g, b] = Oklch { l: lch.l, c, h }.to_srgb();
+            mesh.colored_vertex(point(h, c), Color32::from_rgb(r, g, b));
+        }
+        let next = (i as u32 + 1) % hues;
+        let (here, there) = (i as u32 * (RINGS + 1), next * (RINGS + 1));
+        for ring in 0..RINGS {
+            mesh.add_triangle(here + ring, there + ring, here + ring + 1);
+            mesh.add_triangle(here + ring + 1, there + ring, there + ring + 1);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    // The lightness bar, at this hue and chroma (each step brought into
+    // the gamut), from black to white.
+    let (h, c) = (lch.h, lch.c);
+    paint_grid(&painter, bar, 32, 1, |x, _| {
+        let [r, g, b] = Oklch { l: x, c, h }.to_srgb();
+        Color32::from_rgb(r, g, b)
     });
     let target = id.with("value-target");
     let mut changed = false;
@@ -577,10 +614,13 @@ fn value_field(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva) -> bool {
                 *d.get_temp_mut_or_insert_with(target, || pos.y > field.bottom() + gap / 2.0)
             });
             if on_bar {
-                hsv.v = ((pos.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
+                lch.l = ((pos.x - bar.left()) / bar.width()).clamp(0.0, 1.0);
             } else {
-                hsv.h = ((pos.x - field.left()) / field.width()).clamp(0.0, 0.9999);
-                hsv.s = 1.0 - ((pos.y - field.top()) / field.height()).clamp(0.0, 1.0);
+                let v = pos - centre;
+                lch.h = (-v.y).atan2(v.x).to_degrees().rem_euclid(360.0);
+                // Past the edge picks the edge.
+                let c = v.length() / scale;
+                lch.c = c.min(Oklch::max_chroma(lch.l, lch.h));
             }
             changed = true;
         }
@@ -588,7 +628,7 @@ fn value_field(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva) -> bool {
     if !response.is_pointer_button_down_on() {
         ui.data_mut(|d| d.remove::<bool>(target));
     }
-    let x = bar.left() + hsv.v * bar.width();
+    let x = bar.left() + lch.l * bar.width();
     painter.rect_stroke(
         egui::Rect::from_center_size(
             Pos2::new(x, bar.center().y),
@@ -598,13 +638,52 @@ fn value_field(ui: &mut egui::Ui, id: egui::Id, hsv: &mut Hsva) -> bool {
         Stroke::new(1.4, Color32::WHITE),
         egui::StrokeKind::Middle,
     );
-    let at = Pos2::new(
-        field.left() + hsv.h * field.width(),
-        field.top() + (1.0 - hsv.s) * field.height(),
-    );
+    let at = point(lch.h, lch.c.min(Oklch::max_chroma(lch.l, lch.h)));
     marker(&painter, at, 5.0);
     report_marker(ui, id, at);
+    if changed {
+        ui.data_mut(|d| d.insert_temp(lch_id, lch));
+        let [r, g, b] = lch.to_srgb();
+        *rgba = [r, g, b, rgba[3]];
+    }
     changed
+}
+
+/// The Value layout's outline at a lightness: each hue's most chroma, and
+/// the outline's bounds in OKLab a and b (their size and middle), which the
+/// field is fitted to.
+struct ValueShape {
+    edges: Vec<(f32, f32)>,
+    size: [f32; 2],
+    middle: [f32; 2],
+}
+
+fn value_shape(l: f32) -> ValueShape {
+    use symphony_core::colour::Oklch;
+    const HUES: u32 = 90;
+    let edges: Vec<(f32, f32)> = (0..HUES)
+        .map(|i| {
+            let h = i as f32 * 360.0 / HUES as f32;
+            (h, Oklch::max_chroma(l, h))
+        })
+        .collect();
+    let (mut lo, mut hi) = ([0.0_f32; 2], [0.0_f32; 2]);
+    for &(h, c) in &edges {
+        let (sin, cos) = h.to_radians().sin_cos();
+        let p = [cos * c, sin * c];
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    // Black and white are a single point: keep a little room around grey.
+    let size = [(hi[0] - lo[0]).max(0.04), (hi[1] - lo[1]).max(0.04)];
+    let middle = [(hi[0] + lo[0]) / 2.0, (hi[1] + lo[1]) / 2.0];
+    ValueShape {
+        edges,
+        size,
+        middle,
+    }
 }
 
 /// Where the picked colour's marker is, so the quick picker can open with

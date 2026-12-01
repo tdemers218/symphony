@@ -59,8 +59,7 @@ await tap("[data-tab=colours]");
 const third = await text(".swatch:nth-child(3) span:last-of-type");
 await tap(".swatch:nth-child(3)");
 check("picks a colour", await until(`document.querySelector(".swatch.on span:last-of-type")?.textContent === ${JSON.stringify(third)}`), third);
-// Open the current colour's editor from its chip, in the Value layout:
-// full brightness on the bar, then the top-left of the field is red.
+// Open the current colour's editor from its chip, in the Value layout.
 await tap(".swatch.on .chip");
 check("opens the colour editor", await until(`!document.getElementById("editor").classList.contains("hidden")`));
 await tap("[data-layout=value]");
@@ -74,13 +73,16 @@ const touch = async (fx, fy) => {
   await call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await sleep(300);
 };
-await touch(0.995, 0.95);
-await touch(0.005, 0.04);
-// The row comes back from Symphony with the new colour.
-check("picks red in the Value layout", await until(`(() => { const m = getComputedStyle(document.querySelector(".swatch.on .chip i")).backgroundColor.match(/\\d+/g).map(Number); return m[0] > 230 && m[1] < 110 && m[2] < 110; })()`), await js(`getComputedStyle(document.querySelector(".swatch.on .chip i")).backgroundColor`));
-// Halfway along the bar: the same hue, darker.
-await touch(0.5, 0.95);
-check("the value bar darkens it", await until(`(() => { const m = getComputedStyle(document.querySelector(".swatch.on .chip i")).backgroundColor.match(/\\d+/g).map(Number); return m[0] > 120 && m[0] < 230 && m[1] < 90; })()`), await js(`getComputedStyle(document.querySelector(".swatch.on .chip i")).backgroundColor`));
+const chipColour = `getComputedStyle(document.querySelector(".swatch.on .chip i")).backgroundColor.match(/\\d+/g).map(Number)`;
+// The lightness bar: low is dark, high is light, whatever the hue.
+await touch(0.25, 0.97);
+check("the lightness bar darkens it", await until(`Math.max(...${chipColour}.slice(0, 3)) < 110`), await js(`${chipColour}.join(",")`));
+await touch(0.85, 0.97);
+check("and lightens it", await until(`Math.min(...${chipColour}.slice(0, 3)) > 150`), await js(`${chipColour}.join(",")`));
+// The field: a colour of that lightness from the shape.
+const light = await js(`${chipColour}.join(",")`);
+await touch(0.3, 0.3);
+check("the field picks another colour", await until(`${chipColour}.join(",") !== ${JSON.stringify(light)}`), await js(`${chipColour}.join(",")`));
 await shot("2-colours");
 
 // Playback: two frames on, a range, a drag along the ruler, play.
