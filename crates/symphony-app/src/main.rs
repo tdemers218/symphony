@@ -5959,6 +5959,13 @@ impl SymphonyApp {
                     ui.separator();
                     ui.heading("Bricolage Grotesque");
                     ui.label(egui::RichText::new(theme::WORDMARK_LICENSE).font(theme::dense()));
+                    ui.separator();
+                    ui.heading("Colour Lab pictures");
+                    ui.label(
+                        "The Studio and Outdoors pictures a reflective object can mirror are \
+                         photos from Poly Haven (polyhaven.com), released under CC0: Studio \
+                         Small 09 by Sergej Majboroda and Lilienstein by Andreas Mischok.",
+                    );
                 });
             });
         self.show_licences = open;
@@ -6033,6 +6040,15 @@ impl SymphonyApp {
                 .and_then(|v| v.parse::<f32>().ok())
             {
                 self.colour_lab.lab.reflection = (r / 100.0).clamp(0.0, 1.0);
+            }
+            // SYMPHONY_SHOT_LAB_PICTURE=<studio|outdoors|path>: what the
+            // Colour Lab's object reflects.
+            if let Ok(p) = std::env::var("SYMPHONY_SHOT_LAB_PICTURE") {
+                self.colour_lab.lab.picture = Some(match p.as_str() {
+                    "studio" => symphony_core::lab::Picture::Studio,
+                    "outdoors" => symphony_core::lab::Picture::Outdoors,
+                    path => symphony_core::lab::Picture::File(path.to_owned()),
+                });
             }
             // SYMPHONY_SHOT_LAB=<x>,<y>: the Colour Lab with that pixel picked.
             if let Some((x, y)) = std::env::var("SYMPHONY_SHOT_LAB")

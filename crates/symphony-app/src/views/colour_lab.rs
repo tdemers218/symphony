@@ -31,6 +31,9 @@ pub struct LabState {
     picked: Option<[u32; 2]>,
     /// Recipe opacity, 0..=1.
     opacity: Option<f32>,
+    /// The picture last chosen, to go back to when Picture is switched
+    /// back on.
+    last_picture: Option<lab::Picture>,
 }
 
 struct Shown {
@@ -105,7 +108,9 @@ impl LabState {
             let ctx = ctx.clone();
             let job = lab.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(lab::render(&job, RENDER));
+                // The surroundings picture loads here, off the interface.
+                let picture = job.picture.as_ref().and_then(pictures::load);
+                let _ = tx.send(lab::render_with(&job, RENDER, picture.as_deref()));
                 ctx.request_repaint();
             });
             self.job = Some((lab, rx));
@@ -449,12 +454,95 @@ fn heading(ui: &mut egui::Ui, text: &str) {
     );
 }
 
+/// What a reflective object mirrors: the Lab's own sky and floor, or a
+/// picture all around it (built in, or the artist's own).
+fn surroundings(ui: &mut egui::Ui, lab: &mut Lab, last: &mut Option<lab::Picture>) {
+    use lab::Picture;
+    let mut on = lab.picture.is_some();
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("Reflects")
+                .font(theme::dense())
+                .color(theme::TEXT_SECONDARY),
+        );
+        if widgets::segmented(
+            ui,
+            "lab-reflects",
+            &mut on,
+            &[(false, "Scene"), (true, "Picture")],
+            false,
+        ) {
+            lab.picture = on.then(|| last.clone().unwrap_or(Picture::Studio));
+        }
+    })
+    .response
+    .on_hover_text(
+        "Scene mirrors the Lab's own sky and floor. Picture surrounds the object with a \
+         360° photo, as a real chrome object would mirror a room or a landscape.",
+    );
+    let Some(current) = lab.picture.clone() else {
+        return;
+    };
+    *last = Some(current.clone());
+    let mut chosen = current.clone();
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("lab-picture")
+            .selected_text(current.title())
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut chosen, Picture::Studio, "Studio")
+                    .on_hover_text("A photo studio with softboxes");
+                ui.selectable_value(&mut chosen, Picture::Outdoors, "Outdoors")
+                    .on_hover_text("A field under an open sky");
+                if let Picture::File(_) = &current {
+                    ui.selectable_value(&mut chosen, current.clone(), current.title());
+                }
+                ui.separator();
+                if ui
+                    .button("Choose a picture…")
+                    .on_hover_text(
+                        "A 360° picture (2:1) wraps all the way round. HDR and EXR files \
+                         keep bright lights bright; any photo works, wrapped round.",
+                    )
+                    .clicked()
+                {
+                    let dialog = rfd::FileDialog::new()
+                        .set_title("Choose a picture to reflect")
+                        .add_filter("Pictures", pictures::EXTENSIONS);
+                    if let Some(path) = dialog.pick_file() {
+                        chosen = Picture::File(path.to_string_lossy().into_owned());
+                    }
+                    ui.close();
+                }
+            });
+    });
+    if chosen != current {
+        lab.picture = Some(chosen.clone());
+        *last = Some(chosen);
+    }
+    widgets::precise_slider(
+        ui,
+        egui::Slider::new(&mut lab.picture_turn, -180.0..=180.0)
+            .step_by(1.0)
+            .suffix("°")
+            .text("Turn"),
+    )
+    .on_hover_text("Turn the picture around the object, to move its lights and horizon");
+    if let Some(problem) = lab.picture.as_ref().and_then(pictures::problem) {
+        ui.colored_label(
+            theme::STATE_DANGER,
+            format!("Couldn't use that picture ({problem}), so the scene shows instead."),
+        );
+    }
+}
+
 fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState, open: bool) {
     use symphony_ui::adaptive::section;
     egui::Frame::new()
         .inner_margin(egui::Margin::same(theme::CARD_PAD - INSET))
         .show(ui, |ui| {
-            let lab = &mut state.lab;
+            let LabState {
+                lab, last_picture, ..
+            } = state;
             ui.horizontal(|ui| {
                 shape_menu(ui, "lab-shape", &mut lab.shape);
                 let mut cel = lab.bands >= 2;
@@ -525,6 +613,9 @@ fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState, open: bool
                 {
                     lab.reflection = (percent / 100.0).clamp(0.0, 1.0);
                 }
+                if lab.reflection > 0.0 {
+                    surroundings(ui, lab, last_picture);
+                }
             });
 
             section(ui, "lab-lights", "Lights", open, |ui| {
@@ -573,4 +664,105 @@ fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState, open: bool
                 };
             }
         });
+}
+
+/// Surroundings pictures for reflective objects: the two built in
+/// (`assets/environments`, CC0 photos from Poly Haven) and the artist's
+/// own. Loaded on the render thread and kept, so each is read once.
+pub mod pictures {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+
+    use symphony_core::lab::{EnvMap, Picture};
+
+    const STUDIO: &[u8] = include_bytes!("../../assets/environments/studio.hdr");
+    const OUTDOORS: &[u8] = include_bytes!("../../assets/environments/outdoors.hdr");
+    /// Bigger pictures are shrunk to this wide: reflections on the Lab's
+    /// small render don't need more, and it keeps memory small.
+    const MOST: u32 = 1024;
+
+    type Loaded = Result<Arc<EnvMap>, String>;
+
+    fn cache() -> &'static Mutex<HashMap<Picture, Loaded>> {
+        static CACHE: OnceLock<Mutex<HashMap<Picture, Loaded>>> = OnceLock::new();
+        CACHE.get_or_init(Default::default)
+    }
+
+    /// The picture, loading it the first time (slow: call off the
+    /// interface). None when it can't be read; `problem` says why.
+    pub fn load(picture: &Picture) -> Option<Arc<EnvMap>> {
+        if let Some(done) = cache().lock().ok()?.get(picture) {
+            return done.clone().ok();
+        }
+        let loaded = decode(picture);
+        let result = loaded.clone().ok();
+        if let Ok(mut c) = cache().lock() {
+            c.insert(picture.clone(), loaded);
+        }
+        result
+    }
+
+    /// Why a picture couldn't be used, once it has been tried.
+    pub fn problem(picture: &Picture) -> Option<String> {
+        cache().lock().ok()?.get(picture)?.clone().err()
+    }
+
+    fn decode(picture: &Picture) -> Loaded {
+        let image = match picture {
+            Picture::Studio => image::load_from_memory(STUDIO),
+            Picture::Outdoors => image::load_from_memory(OUTDOORS),
+            Picture::File(path) => image::open(path),
+        }
+        .map_err(|e| e.to_string())?;
+        let image = if image.width() > MOST {
+            image.thumbnail(MOST, MOST)
+        } else {
+            image
+        };
+        // HDR and EXR files are already linear light; other pictures are
+        // sRGB, which `to_rgb32f` only scales to 0..1.
+        let linear = matches!(
+            image,
+            image::DynamicImage::ImageRgb32F(_) | image::DynamicImage::ImageRgba32F(_)
+        );
+        let rgb = image.to_rgb32f();
+        let (w, h) = (rgb.width() as usize, rgb.height() as usize);
+        let pixels = rgb
+            .pixels()
+            .map(|p| {
+                if linear {
+                    p.0
+                } else {
+                    p.0.map(|c| symphony_core::colour::to_linear((c * 255.0).round() as u8))
+                }
+            })
+            .collect();
+        EnvMap::new(w, h, pixels)
+            .map(Arc::new)
+            .ok_or_else(|| "The picture is empty".to_owned())
+    }
+
+    /// The file types a surroundings picture can be.
+    pub const EXTENSIONS: &[&str] = &["hdr", "exr", "png", "jpg", "jpeg", "webp", "tif", "tiff"];
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_built_in_pictures_load() {
+            for p in [Picture::Studio, Picture::Outdoors] {
+                let map = load(&p).expect("built-in picture");
+                let c = map.sample([0.0, 1.0, 0.0], 0.0);
+                assert!(c.iter().all(|v| v.is_finite()));
+            }
+        }
+
+        #[test]
+        fn a_missing_file_says_why() {
+            let p = Picture::File("/nonexistent/symphony-test.hdr".to_owned());
+            assert!(load(&p).is_none());
+            assert!(problem(&p).is_some());
+        }
+    }
 }

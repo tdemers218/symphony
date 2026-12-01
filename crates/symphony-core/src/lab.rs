@@ -74,6 +74,104 @@ impl Light {
     }
 }
 
+/// A picture to surround a reflective object with.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Picture {
+    /// A photo studio with softboxes (built in).
+    Studio,
+    /// A field under an open sky (built in).
+    Outdoors,
+    /// The artist's own picture, by path.
+    File(String),
+}
+
+impl Picture {
+    pub fn title(&self) -> String {
+        match self {
+            Picture::Studio => "Studio".to_owned(),
+            Picture::Outdoors => "Outdoors".to_owned(),
+            Picture::File(path) => std::path::Path::new(path)
+                .file_name()
+                .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned()),
+        }
+    }
+}
+
+/// A loaded surroundings picture: an equirectangular (360° by 180°) map
+/// of linear-light colours, evened out to a common brightness.
+#[derive(Clone, Debug)]
+pub struct EnvMap {
+    width: usize,
+    height: usize,
+    pixels: Vec<V3>,
+}
+
+/// The brightness a picture's brighter quarter starts at, once evened out
+/// (linear light). Measured there rather than in the middle, so a field
+/// under a sky is set by its sky, not its darker grass.
+const ENV_LEVEL: f32 = 0.5;
+
+impl EnvMap {
+    /// From `width` × `height` linear-light pixels, row by row from the
+    /// top. A photo's own exposure is evened out (its typical brightness,
+    /// not counting bright lights, is brought to a common level), so a dark
+    /// photo and a bright one mirror about as brightly; lights stay as much
+    /// brighter than the rest as they were.
+    pub fn new(width: usize, height: usize, pixels: Vec<[f32; 3]>) -> Option<EnvMap> {
+        if width == 0 || height == 0 || pixels.len() != width * height {
+            return None;
+        }
+        let luma = |p: &V3| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+        let mut levels: Vec<f32> = pixels.iter().map(luma).filter(|l| l.is_finite()).collect();
+        levels.sort_by(f32::total_cmp);
+        let middle = levels.get(levels.len() * 3 / 4).copied().unwrap_or(0.0);
+        let gain = if middle > 1e-6 {
+            ENV_LEVEL / middle
+        } else {
+            1.0
+        };
+        let pixels = pixels
+            .into_iter()
+            .map(|p| {
+                p.map(|c| {
+                    if c.is_finite() {
+                        c.max(0.0) * gain
+                    } else {
+                        0.0
+                    }
+                })
+            })
+            .collect();
+        Some(EnvMap {
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    /// The colour seen looking along `dir` (y up, the viewer towards +z),
+    /// with the picture turned `turn` degrees. Straight ahead of the viewer
+    /// (into the scene) is the picture's middle.
+    pub fn sample(&self, dir: V3, turn: f32) -> V3 {
+        let dir = normalise(dir);
+        let around = dir[0].atan2(-dir[2]) / std::f32::consts::TAU + 0.5 + turn / 360.0;
+        let up = dir[1].clamp(-1.0, 1.0).acos() / std::f32::consts::PI;
+        let x = around.rem_euclid(1.0) * self.width as f32 - 0.5;
+        let y = (up * self.height as f32 - 0.5).clamp(0.0, self.height as f32 - 1.0);
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let col = |i: f32| (i as i64).rem_euclid(self.width as i64) as usize;
+        let row = |j: f32| (j as usize).min(self.height - 1);
+        let at = |i: f32, j: f32| self.pixels[row(j) * self.width + col(i)];
+        let top = add(scale(at(x0, y0), 1.0 - fx), scale(at(x0 + 1.0, y0), fx));
+        let bottom = add(
+            scale(at(x0, y0 + 1.0), 1.0 - fx),
+            scale(at(x0 + 1.0, y0 + 1.0), fx),
+        );
+        add(scale(top, 1.0 - fy), scale(bottom, fy))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Lab {
     pub shape: Shape,
@@ -97,6 +195,14 @@ pub struct Lab {
     /// the sky, the floor and the lights, tinted by its own colour).
     #[serde(default)]
     pub reflection: f32,
+    /// What a reflective object mirrors: None is the Lab's own scene (its
+    /// sky and floor); a picture surrounds the object with that picture
+    /// instead. The app loads it (`render_with`).
+    #[serde(default)]
+    pub picture: Option<Picture>,
+    /// The picture's turn around the object, in degrees.
+    #[serde(default)]
+    pub picture_turn: f32,
     /// 0 is smooth shading; 2 or more is that many cel tones.
     pub bands: u8,
 }
@@ -128,6 +234,8 @@ impl Default for Lab {
             highlight: 0.5,
             gloss: 0.5,
             reflection: 0.0,
+            picture: None,
+            picture_turn: 0.0,
             bands: 0,
         }
     }
@@ -406,6 +514,13 @@ fn band(x: f32, bands: u8) -> f32 {
 
 /// Render the Lab at `size` × `size`, 2×2 samples per pixel.
 pub fn render(lab: &Lab, size: u32) -> Image {
+    render_with(lab, size, None)
+}
+
+/// `render`, with the surroundings picture `lab.picture` names, loaded
+/// (None mirrors the Lab's own scene, as when no picture is chosen).
+pub fn render_with(lab: &Lab, size: u32, picture: Option<&EnvMap>) -> Image {
+    let picture = picture.filter(|_| lab.picture.is_some());
     let scene = Scene::new(lab.shape);
     let (sp, cp) = PITCH.to_radians().sin_cos();
     let forward = [0.0, -sp, -cp];
@@ -463,6 +578,9 @@ pub fn render(lab: &Lab, size: u32) -> Image {
     let surroundings = |p: V3, dir: V3| -> V3 {
         if scene.hit(p, dir).is_some() {
             return mul(object, ambient);
+        }
+        if let Some(env) = picture {
+            return env.sample(dir, lab.picture_turn);
         }
         if dir[1] < -1e-4 {
             let t = (FLOOR - p[1]) / dir[1];
@@ -805,6 +923,62 @@ mod tests {
             sum
         };
         assert!(green(&chrome) > green(&matte) + 1000.0);
+    }
+
+    #[test]
+    fn a_chrome_ball_mirrors_its_surroundings_picture() {
+        // Red above the horizon, blue below.
+        let (w, h) = (16, 8);
+        let pixels = (0..w * h)
+            .map(|i| {
+                if i / w < h / 2 {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [0.0, 0.0, 1.0]
+                }
+            })
+            .collect();
+        let env = EnvMap::new(w, h, pixels).unwrap();
+        let lab = Lab {
+            object: [255, 255, 255],
+            reflection: 1.0,
+            highlight: 0.0,
+            picture: Some(Picture::Studio),
+            ..Lab::default()
+        };
+        let img = render_with(&lab, 64, Some(&env));
+        let column = |y: u32| img.pixels[(y * 64 + 32) as usize];
+        // Near the top of the ball, the sky (red); low on it, the ground
+        // (blue).
+        let top = (0..64).find(|&y| img.surfaces[(y * 64 + 32) as usize] == Surface::Object);
+        let bottom = (0..64)
+            .rev()
+            .find(|&y| img.surfaces[(y * 64 + 32) as usize] == Surface::Object);
+        let (top, bottom) = (top.unwrap() + 3, bottom.unwrap() - 6);
+        assert!(column(top)[0] > column(top)[2], "{:?}", column(top));
+        assert!(
+            column(bottom)[2] > column(bottom)[0],
+            "{:?}",
+            column(bottom)
+        );
+        // Without a picture chosen, the map is ignored.
+        let plain = Lab {
+            picture: None,
+            ..lab.clone()
+        };
+        assert_eq!(
+            render_with(&plain, 32, Some(&env)).pixels,
+            render(&plain, 32).pixels
+        );
+    }
+
+    #[test]
+    fn pictures_are_evened_out_to_one_brightness() {
+        let dim = EnvMap::new(2, 1, vec![[0.01; 3], [0.01; 3]]).unwrap();
+        let bright = EnvMap::new(2, 1, vec![[5.0; 3], [5.0; 3]]).unwrap();
+        let a = dim.sample([0.0, 0.0, -1.0], 0.0)[0];
+        let b = bright.sample([0.0, 0.0, -1.0], 0.0)[0];
+        assert!((a - b).abs() < 1e-4, "{a} vs {b}");
     }
 
     #[test]

@@ -219,6 +219,24 @@ one red metal, and every finish reflects more at its edges. Curved shapes
 show it best; a cube's flat faces each mirror one plain part of the
 scene. **Reset lights** leaves the object's finish as it is.
 
+Once an object reflects at all, **Reflects** chooses what it mirrors:
+
+- **Scene**: the Lab's own sky and floor.
+- **Picture**: a 360° photo all around the object, the way real chrome
+  mirrors the room it's in. Two come with Symphony, **Studio** (a photo
+  studio with softboxes) and **Outdoors** (a field under an open sky).
+  **Choose a picture…** uses your own: a 360° picture (twice as wide as it
+  is tall) wraps all the way round, and any other photo wraps round
+  stretched. `.hdr` and `.exr` files keep bright lights bright; `.png`,
+  `.jpg`, `.webp` and `.tif` work too. Pictures are evened out to a
+  common brightness, so a dark photo reflects as clearly as a bright one.
+  **Turn** spins the picture around the object, to move its lights and
+  horizon. If a picture can't be opened, the Lab says why and mirrors the
+  scene instead.
+
+The built-in pictures are CC0 photos from Poly Haven (see
+**Help → Licences**).
+
 **Smooth** shades gradually; **Cel** gives flat tones the way cel
 animation paints them (**Tones** sets how many).
 
