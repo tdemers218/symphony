@@ -27,10 +27,9 @@ The long-term goal is everything Harmony does, plus the additions below.
 The full plan is in [the colour system plan](../plans/colour-system.md).
 Static colours stay the default; everything below is optional.
 
-- **Dynamic swatches**: a swatch that varies a little on its own
-  (**Natural variation**), or changes with pressure, direction, tilt or
-  speed, or blends several colours. The same stroke always gets the same
-  colours, so reopening a scene, undoing or rendering never changes them.
+- **More [dynamic colour](colour.md#dynamic-colour)**: speed, textured
+  brushes coloured dab by dab in the canvas, pixel brushes, and on the
+  phone.
 - **Shadow and highlight suggestions** right in the colour editor.
 - **More in the [Colour Lab](colour.md#colour-lab)**: your own artwork as
   the surface, saving a whole ramp to the

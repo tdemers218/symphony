@@ -29,6 +29,93 @@ struct Entry {
     lo: [f32; 2],
     hi: [f32; 2],
     seen: u64,
+    /// A colour per vertex, for a dynamic colour that changes along the
+    /// line (empty: one colour for all of it), and what they were made for.
+    colours: Vec<Color32>,
+    colour_key: u64,
+}
+
+/// A stroke whose dynamic colour changes along it: the triangles are
+/// coloured corner by corner from `paint`, and rebuilt when `key` (the
+/// swatch, its dynamics, and the frame or pose when they matter) changes.
+pub struct Varying<'a> {
+    pub key: u64,
+    pub paint: &'a dyn Fn() -> symphony_core::dynamics::StrokePaint,
+    /// Multiplies every colour (the faint sketch layer).
+    pub fade: f32,
+}
+
+/// How a stroke's colour is shown on the canvas.
+pub enum Ink<'a> {
+    Flat(Color32),
+    Varying(Varying<'a>),
+}
+
+/// Longest triangle edge, in drawing units, for a line coloured corner by
+/// corner: longer edges are split so the colour follows the line instead
+/// of jumping across a long thin triangle.
+fn colour_edge(st: &Stroke) -> f32 {
+    (st.max_width * 1.5).clamp(3.0, 30.0)
+}
+
+/// Split every triangle edge longer than `max` at its middle, until none
+/// is. Each edge is judged on its own, so the two triangles sharing it
+/// always split it alike and no cracks open between them.
+fn subdivide(vertices: &mut Vec<[f32; 2]>, indices: &mut Vec<u32>, max: f32) {
+    let long = |v: &[[f32; 2]], a: u32, b: u32| {
+        let (p, q) = (v[a as usize], v[b as usize]);
+        (p[0] - q[0]).hypot(p[1] - q[1]) > max
+    };
+    for _ in 0..8 {
+        let mut mids: HashMap<(u32, u32), u32> = HashMap::new();
+        let mut mid = |v: &mut Vec<[f32; 2]>, a: u32, b: u32| {
+            *mids.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                let (p, q) = (v[a as usize], v[b as usize]);
+                v.push([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0]);
+                (v.len() - 1) as u32
+            })
+        };
+        let mut out = Vec::with_capacity(indices.len() * 2);
+        let mut split = false;
+        for &[a, b, c] in indices.as_chunks::<3>().0 {
+            let (ab, bc, ca) = (
+                long(vertices, a, b),
+                long(vertices, b, c),
+                long(vertices, c, a),
+            );
+            match (ab, bc, ca) {
+                (false, false, false) => out.extend([a, b, c]),
+                (true, true, true) => {
+                    let (x, y, z) = (
+                        mid(vertices, a, b),
+                        mid(vertices, b, c),
+                        mid(vertices, c, a),
+                    );
+                    out.extend([a, x, z, x, b, y, z, y, c, x, y, z]);
+                }
+                _ => {
+                    // Turn the triangle so its long edges come first.
+                    let (a, b, c, ab, bc) = match (ab, bc, ca) {
+                        (true, false, false) | (true, true, false) => (a, b, c, ab, bc),
+                        (false, true, false) | (false, true, true) => (b, c, a, bc, ca),
+                        _ => (c, a, b, ca, ab),
+                    };
+                    let x = mid(vertices, a, b);
+                    if ab && bc {
+                        let y = mid(vertices, b, c);
+                        out.extend([x, b, y, a, x, y, a, y, c]);
+                    } else {
+                        out.extend([a, x, c, x, b, c]);
+                    }
+                }
+            }
+            split |= ab || bc || ca;
+        }
+        *indices = out;
+        if !split {
+            return;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -208,6 +295,8 @@ impl VectorMeshes {
                 lo: [0.0; 2],
                 hi: [0.0; 2],
                 seen: u64::MAX,
+                colours: Vec::new(),
+                colour_key: 0,
             });
         if e.seen == u64::MAX || e.fingerprint != fp {
             self.built += 1;
@@ -226,6 +315,8 @@ impl VectorMeshes {
                 lo,
                 hi,
                 seen: frame,
+                colours: Vec::new(),
+                colour_key: 0,
             };
         }
         e.seen = frame;
@@ -237,14 +328,22 @@ impl VectorMeshes {
     /// The stroke being drawn: it isn't in the scene yet, so the scene's
     /// edit counter never moves while it grows. Re-check it every frame,
     /// or the line only appears when the pen lifts.
-    pub fn paint_live(&mut self, painter: &egui::Painter, st: &Stroke, colour: Color32, m: Affine) {
+    pub fn paint_live(&mut self, painter: &egui::Painter, st: &Stroke, ink: Ink, m: Affine) {
         if let Some(e) = self.entries.get_mut(&st.id) {
             e.checked = 0;
         }
-        self.paint(painter, st, colour, m);
+        self.paint_ink(painter, st, ink, m);
     }
 
     pub fn paint(&mut self, painter: &egui::Painter, st: &Stroke, colour: Color32, m: Affine) {
+        self.paint_ink(painter, st, Ink::Flat(colour), m);
+    }
+
+    pub fn paint_ink(&mut self, painter: &egui::Painter, st: &Stroke, ink: Ink, m: Affine) {
+        let (colour, varying) = match ink {
+            Ink::Flat(c) => (c, None),
+            Ink::Varying(v) => (Color32::WHITE, Some(v)),
+        };
         let k = symphony_vector::scale_of(m);
         if !(k.is_finite() && k > 0.0) {
             return;
@@ -259,11 +358,17 @@ impl VectorMeshes {
         } else {
             fingerprint(st)
         };
+        // A varying colour's key: a new colour (or frame, for Shimmer)
+        // rebuilds the corner colours even when the line hasn't changed.
+        let key = varying.as_ref().map_or(0, |v| v.key);
         let frame = self.frame;
         if let Some(e) = self.entries.get_mut(&st.id).filter(|e| e.fingerprint == fp) {
             e.checked = version;
         }
-        let entry = self.entries.get(&st.id).filter(|e| e.fingerprint == fp);
+        let entry = self
+            .entries
+            .get(&st.id)
+            .filter(|e| e.fingerprint == fp && e.colour_key == key);
         // Cull before any work: from the cached bounds, or the line's own.
         let (lo, hi) = match entry {
             Some(e) => (e.lo, e.hi),
@@ -299,11 +404,26 @@ impl VectorMeshes {
             self.built += 1;
             let mesh = symphony_vector::tessellate(st, Affine::scale(lod, lod), 0.6);
             let inv = 1.0 / lod;
-            let vertices: Vec<[f32; 2]> = mesh
+            let mut vertices: Vec<[f32; 2]> = mesh
                 .vertices
                 .iter()
                 .map(|v| [v[0] * inv, v[1] * inv])
                 .collect();
+            let mut indices = mesh.indices;
+            let colours = match &varying {
+                Some(v) => {
+                    subdivide(&mut vertices, &mut indices, colour_edge(st));
+                    let paint = (v.paint)();
+                    vertices
+                        .iter()
+                        .map(|p| {
+                            let [r, g, b, a] = paint.at(*p);
+                            Color32::from_rgba_unmultiplied(r, g, b, a)
+                        })
+                        .collect()
+                }
+                None => Vec::new(),
+            };
             let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
             for v in &vertices {
                 lo = [lo[0].min(v[0]), lo[1].min(v[1])];
@@ -315,11 +435,13 @@ impl VectorMeshes {
                     fingerprint: fp,
                     lod,
                     vertices,
-                    indices: mesh.indices,
+                    indices,
                     checked: version,
                     lo,
                     hi,
                     seen: frame,
+                    colours,
+                    colour_key: key,
                 },
             );
             self.spent += start.elapsed();
@@ -331,6 +453,10 @@ impl VectorMeshes {
             return;
         };
         e.seen = frame;
+        let colour = match &varying {
+            Some(v) => Color32::WHITE.gamma_multiply(v.fade),
+            None => colour,
+        };
         draw(painter, e, colour, m);
     }
 }
@@ -351,9 +477,16 @@ fn draw(painter: &egui::Painter, e: &Entry, colour: Color32, m: Affine) {
     }
     let mut out = egui::Mesh::default();
     out.vertices.reserve(e.vertices.len());
-    for v in &e.vertices {
+    let tint = (colour != Color32::WHITE).then_some(colour);
+    for (i, v) in e.vertices.iter().enumerate() {
         let (x, y) = m.apply(v[0], v[1]);
-        out.colored_vertex(Pos2::new(x, y), colour);
+        // Corner colours (a varying dynamic colour), times any fade.
+        let c = match (e.colours.get(i), tint) {
+            (Some(c), Some(t)) => *c * t,
+            (Some(c), None) => *c,
+            (None, _) => colour,
+        };
+        out.colored_vertex(Pos2::new(x, y), c);
     }
     out.indices.clone_from(&e.indices);
     painter.add(egui::Shape::mesh(out));
@@ -444,7 +577,7 @@ mod tests {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 let painter = ui.painter().with_clip_rect(screen);
                 cache.begin_frame();
-                cache.paint_live(&painter, &st, Color32::BLACK, m);
+                cache.paint_live(&painter, &st, Ink::Flat(Color32::BLACK), m);
             });
             out.textures_delta.clear();
             let width = out

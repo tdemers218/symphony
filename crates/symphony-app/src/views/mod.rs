@@ -2,6 +2,7 @@ pub mod camera;
 pub mod chart_edit;
 pub mod colour_lab;
 pub mod colour_picker;
+pub mod dynamics_editor;
 pub mod export;
 pub mod function;
 pub mod guides;

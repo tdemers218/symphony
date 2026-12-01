@@ -1383,7 +1383,10 @@ fn swatch_row(
     {
         toggle = Some(egui::SetOpenCommand::Bool(true));
     }
-    picker::editor(&mut chip, &mut rgba, true, toggle);
+    let mut dynamics = sw.dynamics.clone();
+    if picker::editor_with(&mut chip, &mut rgba, true, toggle, Some(&mut dynamics)) {
+        s.set_swatch_dynamics(sw.id, dynamics);
+    }
     if chip.clicked() || chip.changed() || row.clicked() {
         s.swatch = sw.id;
     }
@@ -1495,7 +1498,10 @@ fn swatch_tiles(
                 let open = tile
                     .double_clicked()
                     .then_some(egui::SetOpenCommand::Bool(true));
-                picker::editor(&mut tile, &mut rgba, true, open);
+                let mut dynamics = sw.dynamics.clone();
+                if picker::editor_with(&mut tile, &mut rgba, true, open, Some(&mut dynamics)) {
+                    s.set_swatch_dynamics(sw.id, dynamics);
+                }
                 if tile.clicked() || tile.changed() {
                     s.swatch = sw.id;
                 }

@@ -107,6 +107,61 @@ They multiply: a brush at 50% with a colour at 50% paints at 25%.
 To recolour a character, edit the swatch rather than repainting: every
 line and fill linked to it updates together.
 
+## Dynamic colour
+
+A colour can change as you paint with it. Open a colour's editor (click
+its chip in the Colour view) and, under **Dynamic colour**, choose
+**Add…**. Each change you add has a switch, an **Amount** slider and a
+remove button, and the four strokes at the top show what painting with it
+will look like. Add several and they combine.
+
+**Each stroke**
+
+- **Hue per stroke**: every stroke a different hue, all exactly as light
+  as each other.
+- **Value per stroke**: every stroke lighter or darker, all the same hue.
+- **Mix of colours**: every stroke one of a few colours (the colour
+  itself is one of them). Add or change them with the chips; right-click
+  a chip to remove it.
+- **Natural variation**: a slight wobble in every stroke, like real
+  paint.
+
+**Along the stroke**
+
+- **Hue along the stroke** and **Value along the stroke**: the colour
+  drifts smoothly as the line goes on, keeping its value or its hue.
+- **Gradient**: from this colour at the start of each line to another at
+  its end.
+- **Pressure**: pressing harder paints darker and richer.
+
+**Where and how you paint**
+
+- **Across the drawing**: lighter on the side the light comes from and
+  darker on the other, as if lit. **Light from** sets the side (90° is
+  straight up).
+- **Patches**: soft patches by place. Lines painted over the same spot
+  share its colour, like light through leaves.
+- **Direction**: lines going one way take one tone and lines crossing
+  them another, so cross-hatching shades itself. **Along** sets which way
+  is which.
+- **Tilt**: laying the pen on its side lightens the line.
+
+**In motion**
+
+- **Shine**: as the drawing's pegs turn it towards the light it gets
+  lighter and paler, and darker turned away, like a shiny object
+  catching the light. **Light from** sets where the light is.
+- **Shimmer**: a new variation every few frames, so the paint seems
+  alive, like boiling lines.
+
+**Reroll** picks a different set of random colours. The same line always
+gets the same colours, so reopening a scene, undoing or rendering never
+changes them; a colour change in the palette still changes every line
+that uses it. Paint fills take one colour per zone.
+
+Not yet: textured brushes show one colour per line in the canvas (the
+render colours them fully), and pixel brushes paint the plain colour.
+
 ## Colour Lab
 
 The Colour Lab finds shading colours for a base colour by lighting it. Open

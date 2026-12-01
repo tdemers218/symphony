@@ -4004,6 +4004,33 @@ impl Session {
         self.history.apply(&mut self.doc, name, edits);
     }
 
+    /// Set a swatch's dynamic colour. A drag of one of its sliders is one
+    /// undo step, as for its colour.
+    pub fn set_swatch_dynamics(
+        &mut self,
+        id: Id,
+        dynamics: Option<Box<symphony_core::dynamics::Dynamics>>,
+    ) {
+        let mut palette = self.doc.palette.clone();
+        let Some(sw) = palette.swatches.iter_mut().find(|sw| sw.id == id) else {
+            return;
+        };
+        if sw.dynamics == dynamics {
+            return;
+        }
+        sw.dynamics = dynamics;
+        let edit = Edit::SetPalette {
+            before: self.doc.palette.clone(),
+            after: palette,
+        };
+        self.history.apply_merged(
+            &mut self.doc,
+            "Dynamic colour",
+            &format!("dynamics-{}", id.0),
+            edit,
+        );
+    }
+
     pub fn add_swatch(&mut self) {
         let [r, g, b, opacity] = self.doc.swatch_rgba(self.swatch);
         let id = self.doc.ids.fresh();

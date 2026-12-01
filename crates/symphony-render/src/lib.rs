@@ -448,6 +448,11 @@ fn paint_drawing(
         .filter(|_| item.warp.is_none())
         .map(|_| viewport.compose(item.transform));
     let m = viewport.compose(item.image_transform.unwrap_or(item.transform));
+    // For dynamic colours: the frame, and how far the pegs turn the drawing.
+    let pose = Pose {
+        frame,
+        rotation: symphony_core::dynamics::turn_of(project.compose(item.transform)),
+    };
     // An imported image sits under everything else in the drawing.
     if let Some(img) = d.image {
         let transform = item
@@ -517,7 +522,7 @@ fn paint_drawing(
                 pb.close();
             }
             let Some(path) = pb.finish() else { continue };
-            let [r, g, b, alpha] = scene.swatch_rgba(fill.swatch);
+            let [r, g, b, alpha] = fill_rgba(scene, fill, pose);
             let mut paint = Paint::default();
             paint.set_color_rgba8(r, g, b, alpha);
             paint.anti_alias = true;
@@ -537,6 +542,7 @@ fn paint_drawing(
             m,
             facing,
             preview.filter(|p| p.drawing == item.drawing),
+            pose,
         );
         if let Some(layer) = sketch_layer {
             let paint = PixmapPaint {
@@ -554,6 +560,9 @@ fn paint_drawing(
 const RASTER_STEP: f32 = 1.0;
 
 /// Ink for one art layer. Invisible strokes only bound paint zones.
+// The drawing, where it goes, and what to draw it with: splitting these
+// up would only move the same eight values into a struct used once.
+#[allow(clippy::too_many_arguments)]
 fn paint_strokes(
     pix: &mut Pixmap,
     scene: &Scene,
@@ -562,6 +571,7 @@ fn paint_strokes(
     m: Affine,
     facing: Option<Affine>,
     preview: Option<StrokePreview<'_>>,
+    pose: Pose,
 ) {
     {
         // Stamp every textured stroke at once across the cores, then lay
@@ -600,7 +610,20 @@ fn paint_strokes(
             };
             if st.texture.is_some_and(|texture| !texture.vector) {
                 if let Some(c) = stamped.get(&st.id) {
-                    composite_coverage(pix, scene, st, c);
+                    let (projected, m) = symphony_vector::projected_stroke(st, m, facing);
+                    match varying_paint(scene, projected.as_ref(), pose) {
+                        Some(paint) => {
+                            let inv = m.inverse().unwrap_or(Affine::IDENTITY);
+                            composite_coverage_with(pix, c, |x, y| {
+                                let (u, v) = inv.apply(x as f32 + 0.5, y as f32 + 0.5);
+                                paint.at([u, v])
+                            })
+                        }
+                        None => {
+                            let colour = stroke_rgba(scene, st, pose);
+                            composite_coverage_with(pix, c, |_, _| colour)
+                        }
+                    }
                 }
                 continue;
             }
@@ -625,17 +648,7 @@ fn paint_strokes(
                     }
                 }
                 if let Some(path) = pb.finish() {
-                    let [r, g, b, a] = scene.swatch_rgba(st.swatch);
-                    let mut paint = tiny_skia::Paint::default();
-                    paint.set_color_rgba8(r, g, b, a);
-                    paint.anti_alias = true;
-                    pix.fill_path(
-                        &path,
-                        &paint,
-                        tiny_skia::FillRule::EvenOdd,
-                        Transform::identity(),
-                        None,
-                    );
+                    fill_stroke(pix, scene, st, &path, m, FillRule::EvenOdd, pose);
                 }
                 continue;
             }
@@ -661,39 +674,179 @@ fn paint_strokes(
                 pb.close();
             }
             let Some(path) = pb.finish() else { continue };
-            let [r, g, b, alpha] = scene.swatch_rgba(st.swatch);
-            let mut paint = Paint::default();
-            paint.set_color_rgba8(r, g, b, alpha);
-            paint.anti_alias = true;
-            pix.fill_path(
-                &path,
-                &paint,
-                FillRule::Winding,
-                Transform::identity(),
-                None,
-            );
+            fill_stroke(pix, scene, st, &path, m, FillRule::Winding, pose);
         }
     }
 }
 
-/// Lay a stamped stroke's coverage down in its colour (source-over).
-fn composite_coverage(
+/// What dynamic colours need from where a drawing is shown.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pose {
+    frame: u32,
+    /// How far the drawing's pegs turn it, degrees.
+    rotation: f32,
+}
+
+/// A dynamic swatch's paint for a stroke, when its colour changes along
+/// the stroke (a single colour goes through `stroke_rgba`).
+fn varying_paint(
+    scene: &Scene,
+    st: &symphony_core::stroke::Stroke,
+    pose: Pose,
+) -> Option<symphony_core::dynamics::StrokePaint> {
+    let sw = scene.palette.get(st.swatch)?;
+    let dynamics = sw
+        .dynamics
+        .as_deref()
+        .filter(|d| d.is_active() && d.varies_along())?;
+    Some(symphony_core::dynamics::StrokePaint::new(
+        st,
+        sw.rgba(),
+        dynamics,
+        st.swatch,
+        pose.frame,
+        pose.rotation,
+    ))
+}
+
+/// A stroke's colour when it's one colour all along: the swatch's, or the
+/// one its dynamics give this stroke.
+fn stroke_rgba(scene: &Scene, st: &symphony_core::stroke::Stroke, pose: Pose) -> [u8; 4] {
+    let base = scene.swatch_rgba(st.swatch);
+    match scene
+        .palette
+        .get(st.swatch)
+        .and_then(|sw| sw.dynamics.as_deref())
+        .filter(|d| d.is_active())
+    {
+        Some(d) => symphony_core::dynamics::StrokePaint::new(
+            st,
+            base,
+            d,
+            st.swatch,
+            pose.frame,
+            pose.rotation,
+        )
+        .constant()
+        .unwrap_or(base),
+        None => base,
+    }
+}
+
+/// A fill's colour: one per paint zone.
+fn fill_rgba(scene: &Scene, fill: &symphony_core::stroke::Fill, pose: Pose) -> [u8; 4] {
+    let base = scene.swatch_rgba(fill.swatch);
+    let Some(d) = scene
+        .palette
+        .get(fill.swatch)
+        .and_then(|sw| sw.dynamics.as_deref())
+        .filter(|d| d.is_active())
+    else {
+        return base;
+    };
+    let ring = fill.contours.first().map(Vec::as_slice).unwrap_or(&[]);
+    let n = ring.len().max(1) as f32;
+    let centre = ring
+        .iter()
+        .fold([0.0, 0.0], |c, p| [c[0] + p[0] / n, c[1] + p[1] / n]);
+    symphony_core::dynamics::fill_colour(
+        base,
+        d,
+        fill.id,
+        fill.swatch,
+        centre,
+        pose.frame,
+        pose.rotation,
+    )
+}
+
+/// Fill a stroke's shape: in one colour, or, when its dynamic colour
+/// changes along it, each pixel in the colour of the nearest part of the
+/// line (the shape's coverage comes from the same antialiased fill).
+fn fill_stroke(
     pix: &mut Pixmap,
     scene: &Scene,
     st: &symphony_core::stroke::Stroke,
-    c: &symphony_vector::stamp::Coverage,
+    path: &tiny_skia::Path,
+    m: Affine,
+    rule: FillRule,
+    pose: Pose,
 ) {
-    let [r, g, b, alpha] = scene.swatch_rgba(st.swatch);
-    let width = pix.width() as i32;
+    if let Some(varying) = varying_paint(scene, st, pose) {
+        let b = path.bounds();
+        let x0 = (b.left().floor() as i32).max(0);
+        let y0 = (b.top().floor() as i32).max(0);
+        let x1 = (b.right().ceil() as i32 + 1).min(pix.width() as i32);
+        let y1 = (b.bottom().ceil() as i32 + 1).min(pix.height() as i32);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let (w, h) = ((x1 - x0) as u32, (y1 - y0) as u32);
+        let Some(mut mask) = Pixmap::new(w, h) else {
+            return;
+        };
+        let mut white = Paint::default();
+        white.set_color_rgba8(255, 255, 255, 255);
+        white.anti_alias = true;
+        mask.fill_path(
+            path,
+            &white,
+            rule,
+            Transform::from_translate(-x0 as f32, -y0 as f32),
+            None,
+        );
+        let coverage = symphony_vector::stamp::Coverage {
+            x: x0,
+            y: y0,
+            width: w,
+            height: h,
+            data: mask
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[3])
+                .collect(),
+        };
+        let inv = m.inverse().unwrap_or(Affine::IDENTITY);
+        composite_coverage_with(pix, &coverage, |x, y| {
+            let (u, v) = inv.apply(x as f32 + 0.5, y as f32 + 0.5);
+            varying.at([u, v])
+        });
+        return;
+    }
+    let [r, g, b, alpha] = stroke_rgba(scene, st, pose);
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(r, g, b, alpha);
+    paint.anti_alias = true;
+    pix.fill_path(path, &paint, rule, Transform::identity(), None);
+}
+
+/// Lay coverage down (source-over), each pixel in `colour(x, y)`: the
+/// stroke's colour, or its dynamic colour there. The colour's own alpha
+/// (the swatch's opacity) multiplies the coverage.
+fn composite_coverage_with(
+    pix: &mut Pixmap,
+    c: &symphony_vector::stamp::Coverage,
+    colour: impl Fn(i32, i32) -> [u8; 4],
+) {
+    let (width, height) = (pix.width() as i32, pix.height() as i32);
     let data = pix.data_mut();
     for row in 0..c.height as i32 {
         for col in 0..c.width as i32 {
             let coverage = c.data[(row * c.width as i32 + col) as usize] as u32;
+            if coverage == 0 {
+                continue;
+            }
+            let (x, y) = (c.x + col, c.y + row);
+            if x < 0 || y < 0 || x >= width || y >= height {
+                continue;
+            }
+            let [r, g, b, alpha] = colour(x, y);
             let a = (coverage * u32::from(alpha) + 127) / 255;
             if a == 0 {
                 continue;
             }
-            let (x, y) = (c.x + col, c.y + row);
             let i = ((y * width + x) * 4) as usize;
             // Premultiplied source-over.
             let inv = 255 - a;
@@ -1276,6 +1429,48 @@ mod tests {
         assert_eq!(standard.pixel(58, 50).unwrap().alpha(), 255);
         assert_eq!(wide.pixel(58, 50).unwrap().alpha(), 0);
         assert_eq!(wide.pixel(100, 50).unwrap().alpha(), 255);
+    }
+
+    /// A dynamic swatch: a gradient runs along the line, from the swatch's
+    /// colour at its start to the other colour at its end, and a per-stroke
+    /// hue keeps the stroke one colour.
+    #[test]
+    fn dynamic_colours_change_along_a_line() {
+        use symphony_core::dynamics::{Behaviour, Dynamics};
+        let mut scene = scene_with_line();
+        let swatch = scene.drawings.values().next().unwrap().strokes[0].swatch;
+        let sw = scene.palette.get_mut(swatch).unwrap();
+        sw.rgb = [20, 40, 200];
+        let mut gradient = Behaviour::gradient([230, 60, 30]);
+        gradient.amount = 1.0;
+        sw.dynamics = Some(Box::new(Dynamics {
+            behaviours: vec![gradient],
+            ..Default::default()
+        }));
+        let image = render_camera(&scene, 1, 200, 100, None).unwrap();
+        // The line runs across the middle row, from left to right.
+        let row: Vec<[u8; 4]> = (0..200)
+            .filter_map(|x| image.pixel(x, 50))
+            .map(|p| [p.red(), p.green(), p.blue(), p.alpha()])
+            .filter(|p| p[3] == 255)
+            .collect();
+        assert!(row.len() > 40, "{}", row.len());
+        let (first, last) = (row[1], row[row.len() - 2]);
+        assert!(first[2] > first[0] + 80, "start {first:?}");
+        assert!(last[0] > last[2] + 80, "end {last:?}");
+        // One colour per stroke: the same everywhere on the line.
+        let sw = scene.palette.get_mut(swatch).unwrap();
+        sw.dynamics = Some(Box::new(Dynamics {
+            behaviours: vec![Behaviour::hue_per_stroke()],
+            ..Default::default()
+        }));
+        let image = render_camera(&scene, 1, 200, 100, None).unwrap();
+        let solid: std::collections::HashSet<[u8; 4]> = (0..200)
+            .filter_map(|x| image.pixel(x, 50))
+            .map(|p| [p.red(), p.green(), p.blue(), p.alpha()])
+            .filter(|p| p[3] == 255)
+            .collect();
+        assert_eq!(solid.len(), 1, "{solid:?}");
     }
 
     #[test]

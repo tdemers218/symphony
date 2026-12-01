@@ -173,6 +173,21 @@ Shadow/highlight suggestions are still to come.
    the smart eyedropper.
 
 ### Phase 2: dynamic colours
+Tristan (2026-12-01) asked for hue per stroke keeping value, value per
+stroke keeping hue, both along a stroke, gradients, colour by place, and
+"some that change when moved by a peg, a bit like shiny objects". Built:
+`Kind` gained Gradient, Across, Patches, Direction, Tilt, Shine (the
+drawing's peg turn, `turn_of`), Shimmer (per frame) and Mix, and each
+behaviour can carry its own frequency. `StrokePaint` gives the colour at
+any spot of a line from its nearest point (a grid of segments), so the
+canvas colours triangle corners (`vector_cache`, with long edges split so
+colour follows the line) and the render colours pixels under the same
+antialiased fill (`fill_stroke`, `composite_coverage_with`). One colour
+per stroke goes through `stroke_colour` without building it; fills get
+`fill_colour`, one per zone. The editor's section is
+`views/dynamics_editor.rs`. Still to do: speed, stamped brushes dab by
+dab on the canvas, pixel brushes, the phone, Search entries.
+
 1. ✅ `Dynamics` model, serde, the evaluator, the seeding rule, and tests
    (determinism, undo or reload give identical colours). In
    `symphony-core/src/dynamics.rs`; Variation and Pressure so far, other

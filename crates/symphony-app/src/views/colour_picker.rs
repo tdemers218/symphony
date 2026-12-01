@@ -127,6 +127,19 @@ pub fn editor(
     edit_opacity: bool,
     open: Option<egui::SetOpenCommand>,
 ) {
+    editor_with(chip, rgba, edit_opacity, open, None);
+}
+
+/// `editor`, for a swatch: with its dynamic colour under the picker.
+/// Returns true when the dynamics changed.
+pub fn editor_with(
+    chip: &mut egui::Response,
+    rgba: &mut [u8; 4],
+    edit_opacity: bool,
+    open: Option<egui::SetOpenCommand>,
+    mut dynamics: Option<&mut Option<Box<symphony_core::dynamics::Dynamics>>>,
+) -> bool {
+    let mut dynamics_changed = false;
     let id = chip.id;
     let close = if dropper::active(&chip.ctx) {
         // Picking from the screen: that click mustn't close the editor.
@@ -141,10 +154,15 @@ pub fn editor(
             if body(ui, id, rgba, edit_opacity) {
                 chip.mark_changed();
             }
+            if let Some(d) = &mut dynamics {
+                ui.separator();
+                dynamics_changed |= super::dynamics_editor::section(ui, id, *rgba, d);
+            }
         });
     if shown.is_none() {
         closed(&chip.ctx, id, *rgba);
     }
+    dynamics_changed
 }
 
 /// The editor's contents, shared by swatch popups and the quick picker

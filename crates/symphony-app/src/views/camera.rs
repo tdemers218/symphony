@@ -1088,6 +1088,106 @@ fn paint_stroke(
     cache.vectors.paint(painter, stroke, colour, m);
 }
 
+/// The swatch's dynamics, when it has any that do something.
+fn active_dynamics(s: &Session, swatch: Id) -> Option<&symphony_core::dynamics::Dynamics> {
+    s.doc
+        .palette
+        .get(swatch)
+        .and_then(|sw| sw.dynamics.as_deref())
+        .filter(|d| d.is_active())
+}
+
+/// A key for a varying dynamic colour's corner colours: the swatch's
+/// colour and dynamics, and the frame and turn only when they matter.
+fn colour_key(base: [u8; 4], d: &symphony_core::dynamics::Dynamics, frame: u32, turn: f32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    struct Feed<'a>(&'a mut std::collections::hash_map::DefaultHasher);
+    impl std::fmt::Write for Feed<'_> {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            s.hash(self.0);
+            Ok(())
+        }
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    base.hash(&mut h);
+    let _ = std::fmt::Write::write_fmt(&mut Feed(&mut h), format_args!("{d:?}"));
+    if d.uses_frame() {
+        frame.hash(&mut h);
+    }
+    if d.uses_pose() {
+        turn.to_bits().hash(&mut h);
+    }
+    h.finish() | 1
+}
+
+/// Paint a line in its swatch's colour, with its dynamics at this frame
+/// and turn (`fade` dims the sketch). A colour that changes along the line
+/// is coloured corner by corner; textured lines take the colour at their
+/// middle on the canvas (the render colours them pixel by pixel).
+fn paint_inked(
+    painter: &egui::Painter,
+    cache: &mut super::textured::Cache,
+    s: &Session,
+    st: &Stroke,
+    m: Affine,
+    turn: f32,
+    fade: f32,
+) {
+    use symphony_core::dynamics::{stroke_colour, StrokePaint};
+    let base = s.doc.swatch_rgba(st.swatch);
+    let flat =
+        |[r, g, b, a]: [u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(fade);
+    let Some(d) = active_dynamics(s, st.swatch) else {
+        paint_stroke(painter, cache, &s.doc.textures, st, flat(base), m);
+        return;
+    };
+    let frame = s.frame;
+    if let Some(c) = stroke_colour(st, base, d, st.swatch, frame, turn) {
+        paint_stroke(painter, cache, &s.doc.textures, st, flat(c), m);
+        return;
+    }
+    if st.texture.is_some() {
+        let paint = StrokePaint::new(st, base, d, st.swatch, frame, turn);
+        let middle = st
+            .points
+            .get(st.points.len() / 2)
+            .map_or([0.0, 0.0], |p| [p.x, p.y]);
+        paint_stroke(
+            painter,
+            cache,
+            &s.doc.textures,
+            st,
+            flat(paint.at(middle)),
+            m,
+        );
+        return;
+    }
+    let make = || StrokePaint::new(st, base, d, st.swatch, frame, turn);
+    let ink = super::vector_cache::Ink::Varying(super::vector_cache::Varying {
+        key: colour_key(base, d, frame, turn),
+        paint: &make,
+        fade,
+    });
+    cache.vectors.paint_ink(painter, st, ink, m);
+}
+
+/// A paint zone's colour, with its swatch's dynamics (one per zone).
+fn fill_ink(s: &Session, f: &symphony_core::stroke::Fill, turn: f32, fade: f32) -> Color32 {
+    let base = s.doc.swatch_rgba(f.swatch);
+    let [r, g, b, a] = match active_dynamics(s, f.swatch) {
+        Some(d) => {
+            let ring = f.contours.first().map(Vec::as_slice).unwrap_or(&[]);
+            let n = ring.len().max(1) as f32;
+            let centre = ring
+                .iter()
+                .fold([0.0, 0.0], |c, p| [c[0] + p[0] / n, c[1] + p[1] / n]);
+            symphony_core::dynamics::fill_colour(base, d, f.id, f.swatch, centre, s.frame, turn)
+        }
+        None => base,
+    };
+    Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(fade)
+}
+
 /// Black bars: the ring between the frame (`w` x `h`, centred) and the
 /// opening `outline` (scaled by `k`). Each opening point pairs with the
 /// matching point of the opening stretched to the frame (so straight edges
@@ -1913,6 +2013,8 @@ pub fn ui(
             let Some(original) = s.doc.drawings.get(d) else {
                 continue;
             };
+            // How far the pegs turn this drawing (for Shine).
+            let turn = symphony_core::dynamics::turn_of(*m);
             let world = view.compose(*m);
             let image_world = warps
                 .iter()
@@ -1959,14 +2061,7 @@ pub fn ui(
                 if drawing_only && !s.art_preview && art != s.art && art != ArtLayer::Sketch {
                     continue;
                 }
-                let colour = |s: &Session, swatch: Id| {
-                    let c = colour(s, swatch);
-                    if art == ArtLayer::Sketch {
-                        c.gamma_multiply(sketch)
-                    } else {
-                        c
-                    }
-                };
+                let fade = if art == ArtLayer::Sketch { sketch } else { 1.0 };
                 for f in dr.fills.iter().filter(|f| f.art == art) {
                     // Selected zones follow the Select tool's live preview.
                     let transform = match preview {
@@ -1978,10 +2073,12 @@ pub fn ui(
                         }
                         _ => world,
                     };
-                    state
-                        .strokes
-                        .vectors
-                        .paint_fill(&painter, f, colour(s, f.swatch), transform);
+                    state.strokes.vectors.paint_fill(
+                        &painter,
+                        f,
+                        fill_ink(s, f, turn, fade),
+                        transform,
+                    );
                 }
                 for (index, st) in dr
                     .strokes
@@ -2025,14 +2122,7 @@ pub fn ui(
                         (None, Some(l)) => (st, world.compose(l)),
                         (None, None) => (st, world),
                     };
-                    paint_stroke(
-                        &painter,
-                        &mut state.strokes,
-                        &s.doc.textures,
-                        line,
-                        colour(s, st.swatch),
-                        transform,
-                    );
+                    paint_inked(&painter, &mut state.strokes, s, line, transform, turn, fade);
                 }
             }
         }
@@ -2235,6 +2325,10 @@ pub fn ui(
         if let Some(back) = a.to_local.inverse() {
             let m = view.compose(back);
             let ink = colour(s, a.stroke.swatch);
+            let turn = items
+                .iter()
+                .find(|(l, _, _)| *l == s.selected)
+                .map_or(0.0, |(_, _, m)| symphony_core::dynamics::turn_of(*m));
             match a.stroke.texture {
                 // Textured: stamp only the new part each frame.
                 Some(tex) => super::textured::Live::paint(
@@ -2247,10 +2341,60 @@ pub fn ui(
                     ink,
                     m,
                 ),
-                None => state
-                    .strokes
-                    .vectors
-                    .paint_live(&painter, &a.stroke, ink, m),
+                // The line being drawn shows its dynamic colours as it goes.
+                None => {
+                    let base = s.doc.swatch_rgba(a.stroke.swatch);
+                    match active_dynamics(s, a.stroke.swatch) {
+                        Some(d) => match symphony_core::dynamics::stroke_colour(
+                            &a.stroke,
+                            base,
+                            d,
+                            a.stroke.swatch,
+                            s.frame,
+                            turn,
+                        ) {
+                            Some([r, g, b, alpha]) => state.strokes.vectors.paint_live(
+                                &painter,
+                                &a.stroke,
+                                super::vector_cache::Ink::Flat(Color32::from_rgba_unmultiplied(
+                                    r, g, b, alpha,
+                                )),
+                                m,
+                            ),
+                            None => {
+                                let stroke = &a.stroke;
+                                let make = || {
+                                    symphony_core::dynamics::StrokePaint::new(
+                                        stroke,
+                                        base,
+                                        d,
+                                        stroke.swatch,
+                                        s.frame,
+                                        turn,
+                                    )
+                                };
+                                state.strokes.vectors.paint_live(
+                                    &painter,
+                                    stroke,
+                                    super::vector_cache::Ink::Varying(
+                                        super::vector_cache::Varying {
+                                            key: colour_key(base, d, s.frame, turn),
+                                            paint: &make,
+                                            fade: 1.0,
+                                        },
+                                    ),
+                                    m,
+                                )
+                            }
+                        },
+                        None => state.strokes.vectors.paint_live(
+                            &painter,
+                            &a.stroke,
+                            super::vector_cache::Ink::Flat(ink),
+                            m,
+                        ),
+                    }
+                }
             }
         }
     }

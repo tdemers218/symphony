@@ -6030,6 +6030,57 @@ impl SymphonyApp {
             {
                 self.s.swatch = sw.id;
             }
+            // SYMPHONY_SHOT_DYNAMICS=gradient,hue_per_stroke,...: dynamic
+            // colour on the current colour.
+            if let Ok(list) = std::env::var("SYMPHONY_SHOT_DYNAMICS") {
+                use symphony_core::dynamics::{Behaviour, Dynamics};
+                let behaviours: Vec<Behaviour> = list
+                    .split(',')
+                    .filter_map(|name| {
+                        Some(match name.trim() {
+                            "hue_per_stroke" => Behaviour::hue_per_stroke(),
+                            "value_per_stroke" => Behaviour::value_per_stroke(),
+                            "hue_along" => Behaviour::hue_along(),
+                            "value_along" => Behaviour::value_along(),
+                            "gradient" => Behaviour::gradient([250, 190, 40]),
+                            "across" => Behaviour::across(),
+                            "patches" => Behaviour::patches(),
+                            "direction" => Behaviour::direction(),
+                            "shine" => Behaviour::shine(),
+                            "shimmer" => Behaviour::shimmer(),
+                            "mix" => Behaviour::mix(vec![[220, 60, 60], [60, 90, 220]]),
+                            _ => return None,
+                        })
+                    })
+                    .map(|mut b| {
+                        b.amount = 1.0;
+                        b
+                    })
+                    .collect();
+                let id = self.s.swatch;
+                // SYMPHONY_SHOT_DYNAMICS_RGB=r,g,b: and this base colour.
+                let rgb: Option<Vec<u8>> = std::env::var("SYMPHONY_SHOT_DYNAMICS_RGB")
+                    .ok()
+                    .map(|v| v.split(',').filter_map(|c| c.trim().parse().ok()).collect());
+                if let Some(sw) = self
+                    .s
+                    .doc
+                    .palette
+                    .swatches
+                    .iter_mut()
+                    .find(|sw| sw.id == id)
+                {
+                    if let Some([r, g, b]) =
+                        rgb.as_deref().and_then(|c| <[u8; 3]>::try_from(c).ok())
+                    {
+                        sw.rgb = [r, g, b];
+                    }
+                    sw.dynamics = Some(Box::new(Dynamics {
+                        behaviours,
+                        ..Default::default()
+                    }));
+                }
+            }
             // SYMPHONY_SHOT_ZOOM=<percent>: the canvas zoom.
             if let Some(z) = std::env::var("SYMPHONY_SHOT_ZOOM")
                 .ok()
