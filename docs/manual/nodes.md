@@ -29,6 +29,7 @@ node by name, such as **Add Peg** or **Add Blur**.
 | Gradient | Makes a gradient image on its own, for backgrounds. |
 | Filters | Colour and image filters, named as in Harmony, and **Distort**. See [Filters](#filters). |
 | Camera | What the Camera view and exports show. Double-click it for the field of view. |
+| Write | Marks an output, as in Harmony. It doesn't render anything on its own yet: export from **File → Export**. |
 
 **Windows → Node Library** lists every node type, and a searchable
 reference of Harmony 27's nodes, so you can see what a Harmony node does
