@@ -189,7 +189,7 @@ pair on networks you trust.
 | Drawing | Stroke detail, pen pressure response, brush size cursor, whether brush size follows zoom, protected colours, Overlay and Underlay art layers |
 | Canvas | Stage, surround and onion-skin colours; show strokes; preview all art layers |
 | Workflow and shortcuts | The shortcut profile, and every shortcut, with a filter |
-| Video | Whether movie export uses the OpenH264 codec, and downloading or removing it |
+| Video | Whether movie export uses the OpenH264 codec, and downloading or removing it; **Record time-lapses** (see [Time-lapse](projects.md#time-lapse)) |
 | Devices | Phones and tablets as extra panels: start, pair, forget (see [Phones and tablets](#phones-and-tablets)) |
 | AI-free | The **Use no AI** switch, and downloading or removing assisted-tool models (see below) |
 

@@ -208,6 +208,11 @@ pub struct Scene {
     /// cleared: the scene shouldn't go into paid work.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub non_commercial: bool,
+    /// Its time-lapse recording. Only a link: the recording itself stays
+    /// in Symphony's own folder, so sharing a project carries no extra
+    /// weight, unless the artist moves it into the project folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timelapse: Option<TimelapseLink>,
     pub composite: NodeId,
     pub display: NodeId,
     #[serde(default = "default_camera_fov")]
@@ -218,6 +223,28 @@ pub struct Scene {
     /// Bumped by every applied edit (E3.6). Not saved.
     #[serde(skip)]
     pub version: u64,
+}
+
+/// Which time-lapse recording belongs to a scene.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelapseLink {
+    /// The recording's name in Symphony's folder (lowercase hex).
+    pub id: String,
+    /// Recording is paused for this scene.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
+}
+
+impl TimelapseLink {
+    /// A link read from a file names a folder: only plain hex may, so it
+    /// can never point outside Symphony's time-lapse folder.
+    pub fn is_valid(&self) -> bool {
+        (8..=64).contains(&self.id.len())
+            && self
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    }
 }
 
 /// An imported file.
@@ -369,6 +396,7 @@ impl Scene {
             reference: Default::default(),
             assisted: false,
             non_commercial: false,
+            timelapse: None,
             custom_wiring: false,
             layers: Vec::new(),
             drawings: BTreeMap::new(),

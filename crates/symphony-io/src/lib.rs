@@ -235,6 +235,10 @@ fn validate(mut scene: Scene) -> Result<Scene, IoError> {
     // A damaged brush texture only loses its texture: its strokes draw
     // with a plain round tip instead of refusing the whole scene.
     scene.textures.retain(|_, t| t.is_valid());
+    // A damaged time-lapse link only loses the link.
+    if scene.timelapse.as_ref().is_some_and(|t| !t.is_valid()) {
+        scene.timelapse = None;
+    }
     let bad = |what: &str| Err(IoError(format!("The scene is damaged: {what}.")));
     if scene.graph.node(scene.composite).is_none() || scene.graph.node(scene.display).is_none() {
         return bad("its output nodes are missing");

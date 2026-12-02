@@ -81,32 +81,7 @@ pub fn export_mp4(
     if !source_fps.is_finite() || !fps.is_finite() || !(1.0..=120.0).contains(&fps) {
         return Err("Choose a valid movie frame rate.".into());
     }
-    let api = OpenH264API::from_blob_path(codec).map_err(|e| {
-        format!("Couldn't load the OpenH264 codec ({e}). Download it again in Preferences > Video.")
-    })?;
-    // Animation is flat colour with sharp lines, so aim for a generous rate.
-    // (OpenH264 only accepts its real-time usage modes; screen content suits
-    // flat colour best.)
-    let bps = ((w * h) as f32 * fps * 0.12) as u32;
-    let config = EncoderConfig::new()
-        .max_frame_rate(FrameRate::from_hz(fps))
-        .bitrate(BitRate::from_bps(bps.max(500_000)))
-        .rate_control_mode(RateControlMode::Quality)
-        .usage_type(UsageType::ScreenContentRealTime)
-        .adaptive_quantization(false)
-        .background_detection(false)
-        .skip_frames(false)
-        .intra_frame_period(IntraFramePeriod::from_num_frames((fps * 2.0).round() as u32));
-    let mut encoder = Encoder::with_api_config(api, config)
-        .map_err(|e| format!("The codec wouldn't start ({e})."))?;
-
-    let file =
-        File::create(out).map_err(|e| format!("Couldn't create {} ({e}).", out.display()))?;
-    let mut writer: Option<Mp4Writer<BufWriter<File>>> = None;
-    let mut file = Some(BufWriter::new(file));
-    // Timescale ticks per frame, so fractional rates (23.976) stay close.
-    let per_frame = 100u32;
-    let timescale = (fps * per_frame as f32).round() as u32;
+    let mut movie = Mp4Encoder::new(codec, out, w, h, fps)?;
     let total = output_frame_count(last - first + 1, source_fps, fps);
 
     let frames: Vec<u32> = (0..total)
@@ -117,9 +92,7 @@ pub fn export_mp4(
         .collect();
     // Frames render ahead across the cores while this thread encodes.
     // Colour conversion happens there too.
-    let to_yuv = |img: image::RgbaImage| {
-        YUVBuffer::from_rgb_source(RgbaSliceU8::new(img.as_raw(), (w as usize, h as usize)))
-    };
+    let to_yuv = |img: image::RgbaImage| to_yuv(img.as_raw(), w, h);
     let reused = crate::in_order(
         scene,
         &frames,
@@ -130,72 +103,148 @@ pub fn export_mp4(
         cancel,
         to_yuv,
         |i, f, yuv| {
-            let i = i as u32;
-            let stream = encoder
-                .encode(&yuv)
-                .map_err(|e| format!("Couldn't encode frame {f} ({e})."))?
-                .to_vec();
-
-            let (mut sps, mut pps, mut sample, mut key) = (None, None, Vec::new(), false);
-            for nal in split_annex_b(&stream) {
-                match nal[0] & 0x1f {
-                    NAL_SPS => sps = Some(nal.to_vec()),
-                    NAL_PPS => pps = Some(nal.to_vec()),
-                    t => {
-                        key |= t == NAL_IDR;
-                        sample.extend_from_slice(&(nal.len() as u32).to_be_bytes());
-                        sample.extend_from_slice(nal);
-                    }
-                }
-            }
-            if writer.is_none() {
-                let (Some(sps), Some(pps)) = (sps, pps) else {
-                    return Err("The codec didn't start the video properly.".into());
-                };
-                let config = Mp4Config {
-                    major_brand: FourCC::from(*b"isom"),
-                    minor_version: 512,
-                    compatible_brands: [b"isom", b"iso2", b"avc1", b"mp41"]
-                        .iter()
-                        .map(|b| FourCC::from(**b))
-                        .collect(),
-                    timescale: 1000,
-                };
-                let mut wr =
-                    Mp4Writer::write_start(file.take().expect("file is used once"), &config)
-                        .map_err(|e| format!("Couldn't start the movie file ({e})."))?;
-                wr.add_track(&TrackConfig {
-                    track_type: TrackType::Video,
-                    timescale,
-                    language: "und".into(),
-                    media_conf: MediaConfig::AvcConfig(AvcConfig {
-                        width: w as u16,
-                        height: h as u16,
-                        seq_param_set: sps,
-                        pic_param_set: pps,
-                    }),
-                })
-                .map_err(|e| format!("Couldn't add the video track ({e})."))?;
-                writer = Some(wr);
-            }
-            if !sample.is_empty() {
-                let s = Mp4Sample {
-                    start_time: i as u64 * per_frame as u64,
-                    duration: per_frame,
-                    rendering_offset: 0,
-                    is_sync: key,
-                    bytes: sample.into(),
-                };
-                if let Some(wr) = writer.as_mut() {
-                    wr.write_sample(1, &s)
-                        .map_err(|e| format!("Couldn't write frame {f} ({e})."))?;
-                }
-            }
-            progress(i + 1, total);
+            movie
+                .push(&yuv)
+                .map_err(|e| format!("Couldn't encode frame {f} ({e})."))?;
+            progress(i as u32 + 1, total);
             Ok(())
         },
     )?;
-    if let Some(mut wr) = writer {
+    movie.finish()?;
+    Ok(reused)
+}
+
+/// RGBA pixels (`w` x `h`, even sizes) as the codec's YUV.
+pub fn to_yuv(rgba: &[u8], w: u32, h: u32) -> YUVBuffer {
+    YUVBuffer::from_rgb_source(RgbaSliceU8::new(rgba, (w as usize, h as usize)))
+}
+
+/// An H.264 MP4 being written a frame at a time: movie export and
+/// time-lapse export both use it.
+pub struct Mp4Encoder {
+    encoder: Encoder,
+    file: Option<BufWriter<File>>,
+    writer: Option<Mp4Writer<BufWriter<File>>>,
+    size: [u32; 2],
+    timescale: u32,
+    frames: u64,
+}
+
+/// Timescale ticks per frame, so fractional rates (23.976) stay close.
+const TICKS_PER_FRAME: u32 = 100;
+
+impl Mp4Encoder {
+    /// Start a movie at `out`. Sizes must be even (4:2:0 video).
+    pub fn new(codec: &Path, out: &Path, w: u32, h: u32, fps: f32) -> Result<Self, String> {
+        if !w.is_multiple_of(2) || !h.is_multiple_of(2) || w == 0 || h == 0 {
+            return Err("A movie needs an even width and height.".into());
+        }
+        if !fps.is_finite() || !(1.0..=120.0).contains(&fps) {
+            return Err("Choose a valid movie frame rate.".into());
+        }
+        let api = OpenH264API::from_blob_path(codec).map_err(|e| {
+            format!(
+                "Couldn't load the OpenH264 codec ({e}). Download it again in Preferences > Video."
+            )
+        })?;
+        // Animation is flat colour with sharp lines, so aim for a generous
+        // rate. (OpenH264 only accepts its real-time usage modes; screen
+        // content suits flat colour best.)
+        let bps = ((w * h) as f32 * fps * 0.12) as u32;
+        let config = EncoderConfig::new()
+            .max_frame_rate(FrameRate::from_hz(fps))
+            .bitrate(BitRate::from_bps(bps.max(500_000)))
+            .rate_control_mode(RateControlMode::Quality)
+            .usage_type(UsageType::ScreenContentRealTime)
+            .adaptive_quantization(false)
+            .background_detection(false)
+            .skip_frames(false)
+            .intra_frame_period(IntraFramePeriod::from_num_frames((fps * 2.0).round() as u32));
+        let encoder = Encoder::with_api_config(api, config)
+            .map_err(|e| format!("The codec wouldn't start ({e})."))?;
+        let file =
+            File::create(out).map_err(|e| format!("Couldn't create {} ({e}).", out.display()))?;
+        Ok(Mp4Encoder {
+            encoder,
+            file: Some(BufWriter::new(file)),
+            writer: None,
+            size: [w, h],
+            timescale: (fps * TICKS_PER_FRAME as f32).round() as u32,
+            frames: 0,
+        })
+    }
+
+    /// Add the next frame.
+    pub fn push(&mut self, yuv: &YUVBuffer) -> Result<(), String> {
+        let stream = self
+            .encoder
+            .encode(yuv)
+            .map_err(|e| e.to_string())?
+            .to_vec();
+        let (mut sps, mut pps, mut sample, mut key) = (None, None, Vec::new(), false);
+        for nal in split_annex_b(&stream) {
+            match nal[0] & 0x1f {
+                NAL_SPS => sps = Some(nal.to_vec()),
+                NAL_PPS => pps = Some(nal.to_vec()),
+                t => {
+                    key |= t == NAL_IDR;
+                    sample.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+                    sample.extend_from_slice(nal);
+                }
+            }
+        }
+        if self.writer.is_none() {
+            let (Some(sps), Some(pps), Some(file)) = (sps, pps, self.file.take()) else {
+                return Err("The codec didn't start the video properly.".into());
+            };
+            let config = Mp4Config {
+                major_brand: FourCC::from(*b"isom"),
+                minor_version: 512,
+                compatible_brands: [b"isom", b"iso2", b"avc1", b"mp41"]
+                    .iter()
+                    .map(|b| FourCC::from(**b))
+                    .collect(),
+                timescale: 1000,
+            };
+            let mut wr = Mp4Writer::write_start(file, &config)
+                .map_err(|e| format!("Couldn't start the movie file ({e})."))?;
+            let [w, h] = self.size;
+            wr.add_track(&TrackConfig {
+                track_type: TrackType::Video,
+                timescale: self.timescale,
+                language: "und".into(),
+                media_conf: MediaConfig::AvcConfig(AvcConfig {
+                    width: w as u16,
+                    height: h as u16,
+                    seq_param_set: sps,
+                    pic_param_set: pps,
+                }),
+            })
+            .map_err(|e| format!("Couldn't add the video track ({e})."))?;
+            self.writer = Some(wr);
+        }
+        if !sample.is_empty() {
+            let s = Mp4Sample {
+                start_time: self.frames * u64::from(TICKS_PER_FRAME),
+                duration: TICKS_PER_FRAME,
+                rendering_offset: 0,
+                is_sync: key,
+                bytes: sample.into(),
+            };
+            if let Some(wr) = self.writer.as_mut() {
+                wr.write_sample(1, &s)
+                    .map_err(|e| format!("Couldn't write a frame ({e})."))?;
+            }
+        }
+        self.frames += 1;
+        Ok(())
+    }
+
+    /// Close the movie file.
+    pub fn finish(self) -> Result<(), String> {
+        let Some(mut wr) = self.writer else {
+            return Ok(());
+        };
         wr.write_end()
             .map_err(|e| format!("Couldn't finish the movie file ({e})."))?;
         let file = wr
@@ -203,9 +252,8 @@ pub fn export_mp4(
             .into_inner()
             .map_err(|e| format!("Couldn't finish the movie file ({}).", e.error()))?;
         file.sync_all()
-            .map_err(|e| format!("Couldn't finish the movie file ({e})."))?;
+            .map_err(|e| format!("Couldn't finish the movie file ({e})."))
     }
-    Ok(reused)
 }
 
 #[cfg(test)]

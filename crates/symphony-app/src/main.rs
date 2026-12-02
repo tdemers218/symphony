@@ -26,6 +26,7 @@ mod screen_colour;
 mod search;
 mod session;
 mod shot;
+mod timelapse;
 mod tool_hold;
 #[cfg(test)]
 mod ui_tests;
@@ -217,6 +218,9 @@ struct Saved {
     /// Use Cisco's OpenH264 for movies (Cisco requires the user can turn it off).
     #[serde(default = "yes")]
     use_openh264: bool,
+    /// Record each scene's time-lapse (on by default, like Procreate).
+    #[serde(default = "yes")]
+    record_timelapse: bool,
     #[serde(default)]
     presets: Option<presets::Presets>,
     /// How often each search result was chosen, to rank favourites first.
@@ -366,6 +370,9 @@ struct SymphonyApp {
     saving_jobs: u32,
     use_openh264: bool,
     codec_download: Option<CodecDownload>,
+    /// Records the artwork after each change (File > Time-lapse).
+    recorder: timelapse::Recorder,
+    timelapse: timelapse::Window,
     /// Brush files dropped on the window, being read in the background.
     brush_import: Option<brush_import::BrushImport>,
     /// Images being read and copied in the background.
@@ -679,6 +686,46 @@ fn qr_texture(ctx: &egui::Context, text: &str) -> egui::TextureHandle {
     ctx.load_texture("pairing-qr", image, egui::TextureOptions::NEAREST)
 }
 
+/// Record a made-up time-lapse of `s` being drawn, for screenshots.
+fn shot_timelapse(s: &mut Session, store: &std::path::Path) {
+    let link = symphony_core::doc::TimelapseLink {
+        id: "5c0e5c0e5c0e5c0e".into(),
+        paused: false,
+    };
+    let Some(folder) = timelapse::folder(Some(store), None, &link) else {
+        return;
+    };
+    let _ = std::fs::remove_dir_all(&folder);
+    let Ok(mut w) =
+        symphony_render::timelapse::Writer::open(&folder.join(symphony_render::timelapse::FILE))
+    else {
+        return;
+    };
+    const STEPS: usize = 40;
+    let (width, height) = (960, 540);
+    for k in 1..=STEPS {
+        let mut scene = s.doc.clone();
+        for d in scene.drawings.values_mut() {
+            let keep = (d.strokes.len() * k).div_ceil(STEPS);
+            d.strokes.truncate(keep);
+        }
+        if let Some(p) = symphony_render::render_frame(&scene, s.frame, width, height) {
+            let _ = w.add(&p);
+        }
+    }
+    s.doc.timelapse = Some(link);
+}
+
+/// The time-lapse recorder. Screenshot runs never record into the
+/// artist's own folder: only with SYMPHONY_SHOT_TIMELAPSE=<folder>, there.
+fn timelapse_recorder(on: bool) -> timelapse::Recorder {
+    if std::env::var_os("SYMPHONY_SCREENSHOT").is_some() {
+        let dir = std::env::var_os("SYMPHONY_SHOT_TIMELAPSE").map(PathBuf::from);
+        return timelapse::Recorder::new(dir.is_some(), dir);
+    }
+    timelapse::Recorder::new(on, timelapse::default_store())
+}
+
 /// Where downloaded assisted-tool models live (docs/AI-POLICY.md).
 fn models_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("Symphony").join("models"))
@@ -747,6 +794,7 @@ impl SymphonyApp {
         let stroke_detail = saved.as_ref().and_then(|s| s.stroke_detail);
         let colours = saved.as_ref().and_then(|s| s.colours);
         let use_openh264 = saved.as_ref().is_none_or(|s| s.use_openh264);
+        let record_timelapse = saved.as_ref().is_none_or(|s| s.record_timelapse);
         let mut presets = saved
             .as_ref()
             .and_then(|s| s.presets.clone())
@@ -1165,6 +1213,12 @@ impl SymphonyApp {
                     s.toggle_protect_swatch(id);
                 }
             }
+            // SYMPHONY_SHOT_TIMELAPSE=<folder>: a time-lapse of the scene
+            // being drawn (its strokes appearing a few at a time), kept in
+            // that folder, with File > Time-lapse open.
+            if let Some(dir) = std::env::var_os("SYMPHONY_SHOT_TIMELAPSE") {
+                shot_timelapse(&mut s, std::path::Path::new(&dir));
+            }
         }
         // SYMPHONY_PERF_VIEW: bring a view to the front (for measuring it,
         // or a screenshot of it).
@@ -1250,6 +1304,9 @@ impl SymphonyApp {
             deferred_tap: None,
             timing: Default::default(),
             export: Default::default(),
+            timelapse: timelapse::Window::opened(
+                std::env::var_os("SYMPHONY_SHOT_TIMELAPSE").is_some(),
+            ),
             maximised: None,
             show_preferences: std::env::var_os("SYMPHONY_SHOT_PREFS").is_some(),
             // SYMPHONY_SHOT_PREFS=Canvas opens that page in screenshot runs.
@@ -1285,6 +1342,7 @@ impl SymphonyApp {
             use_openh264,
             presets,
             codec_download: None,
+            recorder: timelapse_recorder(record_timelapse),
             brush_import: None,
             image_import: None,
             image_import_asking: None,
@@ -1514,6 +1572,8 @@ impl SymphonyApp {
     }
 
     fn save_to(&mut self, path: PathBuf, create: bool) {
+        // Saving as another project: it gets its own time-lapse.
+        self.recorder.fork(&mut self.s, &path);
         // Snapshot, then write in the background (E5.3, E6).
         let (doc, version, tx) = (self.s.doc.clone(), self.s.doc.version, self.save_tx.clone());
         std::thread::spawn(move || {
@@ -1525,6 +1585,7 @@ impl SymphonyApp {
 
     /// Save synchronously. Only used right before quitting or replacing the scene.
     fn save_now(&mut self, path: PathBuf, create: bool) -> bool {
+        self.recorder.fork(&mut self.s, &path);
         match save_project(&self.s.doc, &path, create) {
             Ok(()) => {
                 self.s.saved_version = self.s.doc.version;
@@ -1618,6 +1679,11 @@ impl SymphonyApp {
         ui.heading("Video");
         ui.label(egui::RichText::new(codec::NOTICE).color(theme::TEXT_PRIMARY));
         symphony_ui::widgets::checkbox(ui, &mut self.use_openh264, "Use OpenH264 for movie export");
+        symphony_ui::widgets::checkbox(ui, &mut self.recorder.on, "Record time-lapses")
+            .on_hover_text(
+                "Record the artwork after each change, to replay in File > Time-lapse. \
+                 Recordings stay in Symphony's own folder, not in your projects.",
+            );
         let dense = |ui: &mut egui::Ui, t: String| {
             ui.label(
                 egui::RichText::new(t)
@@ -2235,6 +2301,14 @@ impl SymphonyApp {
                     ui.close();
                 }
             });
+            if ui
+                .button("Time-lapse…")
+                .on_hover_text("Replay how this scene was made, and export it as a movie")
+                .clicked()
+            {
+                self.timelapse.open = true;
+                ui.close();
+            }
             ui.separator();
             if ui.button("Quit Symphony").clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -5262,6 +5336,7 @@ impl eframe::App for SymphonyApp {
             stroke_detail: Some(self.s.stroke_detail),
             colours: Some(self.s.colours),
             use_openh264: self.use_openh264,
+            record_timelapse: self.recorder.on,
             presets: Some(self.presets.clone()),
             search_uses: self.search_uses.clone(),
             import_options: Some(self.import_options),
@@ -5531,6 +5606,10 @@ impl SymphonyApp {
         self.poll_saves();
         self.poll_open();
         self.poll_codec();
+        self.recorder.tick(&mut self.s, &ctx);
+        if let Some(problem) = self.recorder.take_problem() {
+            self.s.notice = Some(problem);
+        }
         self.expire_notice(now);
         self.autosave(now);
         self.tick_playback(&ctx);
@@ -5902,6 +5981,20 @@ impl SymphonyApp {
         if self
             .export
             .ui(&ctx, &self.s, codec_path, downloading)
+            .download_codec
+        {
+            self.start_codec_download(&ctx);
+        }
+        let codec_path = self.codec();
+        if self
+            .timelapse
+            .ui(
+                &ctx,
+                &mut self.s,
+                &mut self.recorder,
+                codec_path,
+                downloading,
+            )
             .download_codec
         {
             self.start_codec_download(&ctx);

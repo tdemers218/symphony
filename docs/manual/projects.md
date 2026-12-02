@@ -9,6 +9,7 @@ Name.symphony/
   project.json          the project's format version and its scenes
   scenes/main/scene.json
   .backups/             the last 5 saves of each scene
+  timelapse/            only if you chose to keep the time-lapse here
 ```
 
 Keep the folder together: copy, move or back up the whole `.symphony`
@@ -55,6 +56,50 @@ History** opens a list of this session's edits: click one to go back to
 that point, and click a later one to go forward again. The history
 starts fresh each time you open a scene.
 
+## Time-lapse
+
+Symphony records each scene as you work: after every change (a stroke, a
+fill, a moved key), it keeps a picture of the frame you're on. Pictures
+are only taken once your pen is up, at most about three a second, and
+only the part that changed is stored, so a recording stays small. It
+happens in the background and never slows drawing.
+
+**File → Time-lapse…** opens the recording:
+
+- **Play** replays it at 30 changes a second; drag the bar to go to any
+  point. Under it: how many changes were recorded, how long the full
+  replay is, and how much space it takes.
+- **Record this scene** pauses or resumes recording for this scene only.
+- **Full length** or **30 seconds**, then **Export movie…** (an H.264
+  MP4, which needs the [OpenH264 codec](import-export.md#the-h264-codec))
+  or **Export images…** (numbered PNGs). **30 seconds** spreads the
+  recording evenly over half a minute. Movies hold the finished picture
+  for two seconds at the end.
+- **Delete recording…** removes it (it can't be undone). Recording starts
+  again with your next change.
+
+Recordings are drawn at the camera's shape, up to 1920 pixels wide, with
+the Sketch art layer as you saw it.
+
+### Where recordings are kept
+
+A recording isn't stored in the project. It's kept in Symphony's own
+folder (`timelapses/`, see below), and the project only keeps a short link
+to it. Sharing or backing up a project folder carries none of that
+weight.
+
+To keep a recording with its project instead, save the project, then tick
+**Keep in the project folder** in the Time-lapse window. The recording
+moves into the project's `timelapse/` folder and goes wherever the
+project goes; untick it to move it back. Either way, the same project
+finds its recording when you open it on this computer.
+
+**Save as...** gives the new project its own recording, starting as a
+copy of the current one, so the two don't record into the same one.
+
+To stop recording everything, turn off **Record time-lapses** in
+**Preferences → Video**. Recordings already made are kept.
+
 ## Where Symphony keeps its files
 
 Outside your projects, Symphony uses its app data folder:
@@ -66,6 +111,8 @@ Outside your projects, Symphony uses its app data folder:
 | Linux | `~/.local/share/Symphony` |
 
 Inside it: `recovery/` (autosaves), `media/` (imported files waiting for
-a project to be saved), and `codecs/` (OpenH264, if you downloaded it).
+a project to be saved), `timelapses/` (each scene's
+[time-lapse](#time-lapse), unless you moved it into its project), and
+`codecs/` (OpenH264, if you downloaded it).
 Your preferences, workspaces and shortcut changes are saved with the app's
 settings.

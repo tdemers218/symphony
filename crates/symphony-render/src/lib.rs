@@ -13,6 +13,7 @@ pub mod movie;
 mod noise;
 pub mod paint;
 mod stylize;
+pub mod timelapse;
 
 pub use tiny_skia::Pixmap;
 

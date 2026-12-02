@@ -88,6 +88,9 @@ Exports render the same picture as the Camera view, through the node
 graph, with effects on and Smart Charts and bones hidden. The stage
 background exports as white.
 
+To export a replay of how a scene was drawn, use **File → Time-lapse…**
+(see [Time-lapse](projects.md#time-lapse)).
+
 ### Movie frame rate
 
 Movies use the scene's frame rate unless you choose another **Movie frame

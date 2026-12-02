@@ -3541,3 +3541,87 @@ fn the_line_tool_draws_closed_shapes() {
     drag(&mut h, &[(10.0, 10.0), (10.0, 10.0)], 1.0, PenTool::Pen);
     assert_eq!(strokes(&h, layer).len(), before);
 }
+
+/// Time-lapse: a finished stroke is recorded in Symphony's folder, the
+/// project keeps only the link, and the recording moves into the project
+/// folder and back on request.
+#[test]
+fn a_stroke_is_recorded_into_the_time_lapse_and_moves_with_the_project() {
+    use crate::timelapse::{self, Recorder};
+    use symphony_render::timelapse::Recording;
+    let root = std::env::temp_dir().join(format!("symphony-tl-ui-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut rec = Recorder::new(true, Some(root.join("store")));
+    let mut h = rig();
+    let settle = |rec: &Recorder| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while rec.busy() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!rec.busy(), "the recorder finished");
+        assert_eq!(rec.take_problem(), None);
+    };
+    let ctx = h.ctx.clone();
+    rec.tick(&mut h.state_mut().s, &ctx);
+    assert!(
+        h.state().s.doc.timelapse.is_none(),
+        "nothing recorded before a change"
+    );
+    drag(
+        &mut h,
+        &line((-200.0, 0.0), (200.0, 80.0), 12),
+        1.0,
+        PenTool::Pen,
+    );
+    h.step();
+    rec.tick(&mut h.state_mut().s, &ctx);
+    settle(&rec);
+    let folder = rec.folder_of(&h.state().s).expect("linked");
+    assert!(
+        folder.starts_with(root.join("store")),
+        "kept in Symphony's folder"
+    );
+    let file = folder.join(symphony_render::timelapse::FILE);
+    let mut r = Recording::open(&file).expect("recorded");
+    assert_eq!(r.len(), 1);
+    let picture = r.frame(0).unwrap();
+    assert!(
+        picture.pixels().any(|p| p.0[0] < 128),
+        "the stroke is in the picture"
+    );
+
+    // Saved, the project holds the link and nothing else of it.
+    let project = root.join("Shot.symphony");
+    std::fs::create_dir_all(&project).unwrap();
+    symphony_io::save(&h.state().s.doc, &project).unwrap();
+    h.state_mut().s.path = Some(project.clone());
+    assert!(!project.join(timelapse::IN_PROJECT).exists());
+
+    rec.pack(&h.state().s, true);
+    settle(&rec);
+    assert!(timelapse::packed(&project));
+    assert_eq!(
+        rec.folder_of(&h.state().s),
+        Some(project.join(timelapse::IN_PROJECT))
+    );
+    // It carries on recording where it is now.
+    drag(
+        &mut h,
+        &line((-200.0, -90.0), (200.0, -90.0), 12),
+        1.0,
+        PenTool::Pen,
+    );
+    h.step();
+    rec.tick(&mut h.state_mut().s, &ctx);
+    settle(&rec);
+    let inside = project
+        .join(timelapse::IN_PROJECT)
+        .join(symphony_render::timelapse::FILE);
+    assert_eq!(Recording::open(&inside).unwrap().len(), 2);
+
+    rec.pack(&h.state().s, false);
+    settle(&rec);
+    assert!(!timelapse::packed(&project));
+    assert_eq!(Recording::open(&file).unwrap().len(), 2);
+    let _ = std::fs::remove_dir_all(&root);
+}
