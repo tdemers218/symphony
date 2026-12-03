@@ -228,6 +228,25 @@ struct Saved {
     search_uses: std::collections::HashMap<String, u32>,
 }
 
+/// Dim the app behind the window `window` by `dim` (0..=1), and keep the
+/// window above the dimming. egui sorts the layers that ask to be on top
+/// by their old order, and the window's layer is first when it opens (the
+/// fade starts at 0), so a plain move to the top left the dimming over the
+/// window. As a sublayer the window is always directly above it.
+fn dim_behind(ctx: &egui::Context, window: egui::Id, dim: f32) {
+    if dim <= 0.0 {
+        return;
+    }
+    let scrim = egui::LayerId::new(egui::Order::Middle, window.with("scrim"));
+    ctx.layer_painter(scrim).rect_filled(
+        ctx.content_rect(),
+        0.0,
+        egui::Color32::from_black_alpha((90.0 * dim) as u8),
+    );
+    ctx.move_to_top(scrim);
+    ctx.set_sublayer(scrim, egui::LayerId::new(egui::Order::Middle, window));
+}
+
 fn preferences_window(ctx: &egui::Context, id: egui::Id) -> egui::Window<'static> {
     egui::Window::new("Preferences")
         .id(id)
@@ -5723,15 +5742,7 @@ impl SymphonyApp {
         // While Preferences is open, the app behind softly dims, so the
         // window reads as a focused sheet (fades with Appear/Dismiss).
         let dim = symphony_ui::motion::presence(&ctx, prefs_id.with("dim"), open);
-        if dim > 0.0 {
-            let scrim = egui::LayerId::new(egui::Order::Middle, prefs_id.with("scrim"));
-            ctx.layer_painter(scrim).rect_filled(
-                ctx.content_rect(),
-                0.0,
-                egui::Color32::from_black_alpha((90.0 * dim) as u8),
-            );
-            ctx.move_to_top(scrim);
-        }
+        dim_behind(&ctx, prefs_id, dim);
         // Keep the window above its scrim and every other window, from the
         // first frame it opens. egui only paints the grey title bar on the
         // top window, so it went missing when Preferences first opened
@@ -6792,5 +6803,52 @@ mod workspace_control_tests {
             ToolDock::nearest(rect, egui::pos2(1240.0, 420.0)),
             ToolDock::Right
         );
+    }
+}
+
+#[cfg(test)]
+mod preferences_tests {
+    use super::*;
+
+    /// Preferences opens with its fade at 0, so its window's layer comes
+    /// first; once the app behind dims, the window still draws over the
+    /// dimming, not under it.
+    #[test]
+    fn the_preferences_window_stays_above_the_dimmed_app() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("prefs-test");
+        let window_fill = egui::Color32::from_rgb(1, 2, 3);
+        let pass = |dim: f32| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let ctx = ui.ctx().clone();
+                dim_behind(&ctx, id, dim);
+                ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
+                egui::Window::new("Preferences").id(id).show(&ctx, |ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 0.0, window_fill);
+                });
+            });
+            out.textures_delta.clear();
+            out.shapes
+        };
+        pass(0.0);
+        for dim in [0.2, 0.6, 1.0] {
+            let shapes = pass(dim);
+            let at = |found: &dyn Fn(&egui::epaint::RectShape) -> bool| {
+                shapes
+                    .iter()
+                    .position(|c| matches!(&c.shape, egui::Shape::Rect(r) if found(r)))
+            };
+            let dimming = egui::Color32::from_black_alpha((90.0 * dim) as u8);
+            let scrim = at(&|r| r.fill == dimming).expect("dimmed");
+            // A new window fades in, so its colours are not exact yet:
+            // find the window's content by its size.
+            let window = at(&|r| r.rect.size() == egui::vec2(40.0, 40.0)).expect("window drawn");
+            assert!(
+                window > scrim,
+                "dim {dim}: window at {window}, dimming at {scrim}"
+            );
+        }
     }
 }
