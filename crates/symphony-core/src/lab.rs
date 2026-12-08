@@ -652,31 +652,55 @@ pub fn render_with(lab: &Lab, size: u32, picture: Option<&EnvMap>) -> Image {
         (floor_at(add(origin, scale(dir, t))), Surface::Floor)
     };
 
-    let mut pixels = Vec::with_capacity((size * size) as usize);
-    let mut surfaces = Vec::with_capacity((size * size) as usize);
     let size_f = size as f32;
-    for y in 0..size {
-        for x in 0..size {
-            let mut sum = [0.0; 3];
-            let mut middle = Surface::Floor;
-            for (k, (dx, dy)) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
-                .into_iter()
-                .enumerate()
-            {
-                let sx = ((x as f32 + dx) / size_f * 2.0 - 1.0) * half;
-                let sy = (1.0 - (y as f32 + dy) / size_f * 2.0) * half;
-                let on_plane = add(centre, add([sx, 0.0, 0.0], scale(up, sy)));
-                let origin = sub(on_plane, scale(forward, 20.0));
-                let (c, surface) = shade(origin, forward);
-                sum = add(sum, c);
-                if k == 3 {
-                    middle = surface;
+    let row = |y: u32| -> Vec<([u8; 3], Surface)> {
+        (0..size)
+            .map(|x| {
+                let mut sum = [0.0; 3];
+                let mut middle = Surface::Floor;
+                for (k, (dx, dy)) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let sx = ((x as f32 + dx) / size_f * 2.0 - 1.0) * half;
+                    let sy = (1.0 - (y as f32 + dy) / size_f * 2.0) * half;
+                    let on_plane = add(centre, add([sx, 0.0, 0.0], scale(up, sy)));
+                    let origin = sub(on_plane, scale(forward, 20.0));
+                    let (c, surface) = shade(origin, forward);
+                    sum = add(sum, c);
+                    if k == 3 {
+                        middle = surface;
+                    }
                 }
-            }
-            pixels.push(scale(sum, 0.25).map(from_linear));
-            surfaces.push(middle);
-        }
-    }
+                (scale(sum, 0.25).map(from_linear), middle)
+            })
+            .collect()
+    };
+    // Rows across the cores, interleaved so each gets a share of the
+    // object (the costly part).
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, size.max(1) as usize);
+    type Row = (u32, Vec<([u8; 3], Surface)>);
+    let mut rows: Vec<Row> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads)
+            .map(|t| {
+                let row = &row;
+                scope.spawn(move || {
+                    (t as u32..size)
+                        .step_by(threads)
+                        .map(|y| (y, row(y)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    rows.sort_unstable_by_key(|(y, _)| *y);
+    let (pixels, surfaces) = rows.into_iter().flat_map(|(_, r)| r).unzip();
     Image {
         size,
         pixels,

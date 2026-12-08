@@ -240,7 +240,11 @@ The built-in pictures are CC0 photos from Poly Haven (see
 **Smooth** shades gradually; **Cel** gives flat tones the way cel
 animation paints them (**Tones** sets how many).
 
-Click the picture to pick a colour. Then:
+Click the picture to pick a colour. Over the picture the pointer is a
+crosshair, and a small dot beside it shows the colour under the
+crosshair. The picture is rendered at your screen's full sharpness: a
+quick version shows first while you change settings, and the sharp one
+follows a moment later. Then:
 
 - **Add to palette** adds it as a flat colour, or
 - paint it as a layer over the base colour: the list shows, for each

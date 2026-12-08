@@ -976,8 +976,12 @@ struct LabRender {
     )>,
 }
 
-/// Pixels across the Colour Lab section's render.
-const LAB_RENDER: u32 = 288;
+/// Pixels across the Colour Lab section's render: one per screen pixel
+/// (in steps, so it isn't re-rendered for every small resize).
+fn lab_render_size(width: f32, pixels_per_point: f32) -> u32 {
+    let px = (width * pixels_per_point).ceil() as u32;
+    px.div_ceil(64).saturating_mul(64).clamp(256, 768)
+}
 
 /// A base colour a section works from, and the colour it last set: while
 /// the editor's colour is still that one, the base stays, so picking from
@@ -1039,14 +1043,18 @@ fn lab_shade(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) ->
             job.running = None;
         }
     }
-    let shown_matches = job.shown.as_ref().is_some_and(|(l, _, _)| *l == wanted);
+    let size = lab_render_size(width, ui.ctx().pixels_per_point());
+    let shown_matches = job
+        .shown
+        .as_ref()
+        .is_some_and(|(l, image, _)| *l == wanted && image.size >= size);
     // One render at a time: a stale one finishes, then the next starts.
     if !shown_matches && job.running.is_none() {
         let (tx, rx) = std::sync::mpsc::channel();
         let settings = wanted.clone();
         let ctx = ui.ctx().clone();
         std::thread::spawn(move || {
-            let _ = tx.send(lab::render(&settings, LAB_RENDER));
+            let _ = tx.send(lab::render(&settings, size));
             ctx.request_repaint();
         });
         job.running = Some((wanted.clone(), rx));
@@ -1065,10 +1073,11 @@ fn lab_shade(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) ->
                 .corner_radius(radius)
                 .paint_at(ui, rect);
             let to_pixel = |pos: Pos2| {
-                let k = LAB_RENDER as f32 / rect.width();
+                let (n, last) = (image.size as f32, image.size.saturating_sub(1) as f32);
+                let k = n / rect.width();
                 [
-                    ((pos.x - rect.left()) * k).clamp(0.0, LAB_RENDER as f32 - 1.0) as u32,
-                    ((pos.y - rect.top()) * k).clamp(0.0, LAB_RENDER as f32 - 1.0) as u32,
+                    ((pos.x - rect.left()) * k).clamp(0.0, last) as u32,
+                    ((pos.y - rect.top()) * k).clamp(0.0, last) as u32,
                 ]
             };
             if response.clicked() || response.is_pointer_button_down_on() {
@@ -1094,6 +1103,9 @@ fn lab_shade(ui: &mut egui::Ui, id: egui::Id, rgba: &mut [u8; 4], width: f32) ->
         }
     }
     drop(job);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
     response.on_hover_text("Click the shape to take that shade");
     ui.horizontal(|ui| {
         let before = shape;

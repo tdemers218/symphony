@@ -14,8 +14,18 @@ use symphony_ui::{theme, widgets};
 use super::colour_picker as picker;
 use crate::session::Session;
 
-/// The render's size in pixels; shown scaled to fit.
-const RENDER: u32 = 360;
+/// A quick render's size in pixels, shown while settings change; the
+/// sharp one follows at the size the picture is shown (`size`).
+const PREVIEW: u32 = 360;
+/// The sharpest render, in pixels.
+const MOST: u32 = 1440;
+
+/// Pixels to render for a picture `side` points wide: one per screen
+/// pixel, in steps so resizing the view doesn't re-render all the time.
+fn render_size(side: f32, pixels_per_point: f32) -> u32 {
+    let px = (side * pixels_per_point).ceil() as u32;
+    px.div_ceil(120).saturating_mul(120).clamp(PREVIEW, MOST)
+}
 /// Space around the render, and so its corner radius (D6.3).
 const INSET: i8 = 4;
 
@@ -27,8 +37,10 @@ pub struct LabState {
     seeded: bool,
     shown: Option<Shown>,
     job: Option<(Lab, Receiver<lab::Image>)>,
-    /// The picked pixel.
-    picked: Option<[u32; 2]>,
+    /// Pixels the picture is shown at.
+    size: u32,
+    /// Where was picked, across and down the picture (0 to 1).
+    picked: Option<[f32; 2]>,
     /// Recipe opacity, 0..=1.
     opacity: Option<f32>,
     /// The picture last chosen, to go back to when Picture is switched
@@ -55,9 +67,9 @@ impl LabState {
         self.picked = None;
     }
 
-    /// Screenshot mode: pick a pixel.
+    /// Screenshot mode: pick a pixel of a quick render.
     pub fn pick(&mut self, pixel: [u32; 2]) {
-        self.picked = Some(pixel);
+        self.picked = Some(pixel.map(|p| (p as f32 + 0.5) / PREVIEW as f32));
     }
 
     /// Whether the current settings have been rendered.
@@ -102,7 +114,13 @@ impl LabState {
             }
         }
         let current = self.shown.as_ref().is_some_and(|s| s.lab == self.lab);
-        if !current && self.job.is_none() {
+        let sharp = self
+            .shown
+            .as_ref()
+            .is_some_and(|s| s.image.size >= self.size.max(PREVIEW));
+        if (!current || !sharp) && self.job.is_none() {
+            // New settings show quickly, then sharpen once they stay put.
+            let size = if current { self.size } else { PREVIEW };
             let lab = self.lab.clone();
             let (tx, rx) = channel();
             let ctx = ctx.clone();
@@ -110,7 +128,7 @@ impl LabState {
             std::thread::spawn(move || {
                 // The surroundings picture loads here, off the interface.
                 let picture = job.picture.as_ref().and_then(pictures::load);
-                let _ = tx.send(lab::render_with(&job, RENDER, picture.as_deref()));
+                let _ = tx.send(lab::render_with(&job, size, picture.as_deref()));
                 ctx.request_repaint();
             });
             self.job = Some((lab, rx));
@@ -216,41 +234,45 @@ fn picture(ui: &mut egui::Ui, state: &mut LabState, side: f32) {
     egui::Image::new((shown.texture.id(), rect.size()))
         .corner_radius(radius)
         .paint_at(ui, rect);
-    let to_pixel = |pos: Pos2| -> [u32; 2] {
-        let k = RENDER as f32 / rect.width();
-        let x = ((pos.x - rect.left()) * k).clamp(0.0, RENDER as f32 - 1.0);
-        let y = ((pos.y - rect.top()) * k).clamp(0.0, RENDER as f32 - 1.0);
-        [x as u32, y as u32]
+    state.size = render_size(side, ui.ctx().pixels_per_point());
+    let to_spot = |pos: Pos2| -> [f32; 2] {
+        let spot = (pos - rect.min) / rect.size();
+        [spot.x.clamp(0.0, 1.0), spot.y.clamp(0.0, 1.0)]
     };
     if response.clicked() || response.dragged() {
         if let Some(pos) = response.interact_pointer_pos() {
-            state.picked = Some(to_pixel(pos));
+            state.picked = Some(to_spot(pos));
         }
     }
     let response = response.on_hover_text("Click to pick a colour and see how to paint it");
     if let Some(pos) = response.hover_pos() {
-        let [x, y] = to_pixel(pos);
-        if let Some((c, _)) = shown.image.at(x, y) {
-            ui.painter().circle_filled(
-                pos + egui::vec2(14.0, -14.0),
-                7.0,
-                Color32::from_rgb(c[0], c[1], c[2]),
-            );
-            ui.painter().circle_stroke(
-                pos + egui::vec2(14.0, -14.0),
-                7.0,
-                Stroke::new(1.5, Color32::WHITE),
-            );
+        // A crosshair marks the exact spot; the colour under it shows in
+        // a chip beside it, clear of the pointer.
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        if let Some((c, _)) = colour_at(&shown.image, to_spot(pos)) {
+            let at = pos + egui::vec2(20.0, -20.0);
+            ui.painter()
+                .circle_filled(at, 10.0, Color32::from_rgb(c[0], c[1], c[2]));
+            ui.painter()
+                .circle_stroke(at, 10.0, Stroke::new(3.0, Color32::from_black_alpha(140)));
+            ui.painter()
+                .circle_stroke(at, 10.0, Stroke::new(1.5, Color32::WHITE));
         }
     }
     if let Some([x, y]) = state.picked {
-        let k = rect.width() / RENDER as f32;
-        let at = rect.min + egui::vec2((x as f32 + 0.5) * k, (y as f32 + 0.5) * k);
+        let at = rect.min + egui::vec2(x, y) * rect.size();
         ui.painter()
             .circle_stroke(at, 6.0, Stroke::new(3.0, Color32::BLACK));
         ui.painter()
             .circle_stroke(at, 6.0, Stroke::new(1.5, Color32::WHITE));
     }
+}
+
+/// The render's colour at a spot (0 to 1 across and down).
+fn colour_at(image: &lab::Image, [x, y]: [f32; 2]) -> Option<([u8; 3], Surface)> {
+    let last = image.size.saturating_sub(1) as f32;
+    let px = |v: f32| (v * image.size as f32).clamp(0.0, last) as u32;
+    image.at(px(x), px(y))
 }
 
 fn hex([r, g, b]: [u8; 3]) -> String {
@@ -274,14 +296,10 @@ fn picked(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
 
 fn picked_body(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
     let Some(shown) = &state.shown else { return };
-    let Some(([x, y], (colour, surface))) = state
-        .picked
-        .and_then(|p| shown.image.at(p[0], p[1]).map(|hit| (p, hit)))
-    else {
+    let Some((colour, surface)) = state.picked.and_then(|p| colour_at(&shown.image, p)) else {
         ui.weak("Click the picture to pick a colour. You can add it to the palette, or see how to paint it over the base colour with a blend mode.");
         return;
     };
-    let _ = (x, y);
     let (base, base_name) = match surface {
         Surface::Object => (shown.lab.object, "the object's colour"),
         Surface::Floor => (shown.lab.floor, "the floor's colour"),
@@ -442,7 +460,10 @@ pub fn shape_menu(ui: &mut egui::Ui, id: &str, shape: &mut Shape) {
             for s in Shape::ALL {
                 ui.selectable_value(shape, s, s.title());
             }
-        });
+        })
+        .response
+        // Screen readers announce it as "Shape".
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Shape"));
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
@@ -513,7 +534,9 @@ fn surroundings(ui: &mut egui::Ui, lab: &mut Lab, last: &mut Option<lab::Picture
                     }
                     ui.close();
                 }
-            });
+            })
+            .response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Picture"));
     });
     if chosen != current {
         lab.picture = Some(chosen.clone());
