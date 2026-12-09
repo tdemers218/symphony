@@ -5109,6 +5109,15 @@ impl egui_dock::TabViewer for Viewer<'_> {
         self.view(ui, *tab);
     }
 
+    /// Only views in a floating window get a ×: a window has no title bar
+    /// of its own, so its tab is the only way to close it. Docked views
+    /// stay without one (they close from the right-click menu).
+    fn is_closeable(&self, tab: &View) -> bool {
+        self.tab_locations
+            .iter()
+            .any(|(path, v)| v == tab && !path.surface.is_main())
+    }
+
     fn context_menu(&mut self, ui: &mut egui::Ui, _tab: &mut View, path: egui_dock::NodePath) {
         if let Some(view) = add_tab_menu(ui, path, &self.tab_locations) {
             self.tab_request = Some((path, view));
@@ -5932,8 +5941,9 @@ impl SymphonyApp {
                         .window_frame(theme::glass_window_frame(ui.style()))
                         .window_backdrop(&backdrop)
                         .show_add_buttons(false)
-                        // Close views from the tab's right-click menu; no × on every tab.
-                        .show_close_buttons(false)
+                        // Docked views close from the tab's right-click
+                        // menu; only floating windows get a × (is_closeable).
+                        .show_close_buttons(true)
                         .show_leaf_close_all_buttons(false)
                         .show_leaf_collapse_buttons(false)
                         .show_inside(ui, &mut viewer);
@@ -6087,6 +6097,13 @@ impl SymphonyApp {
         if self.shot.is_some() {
             if let (None, Ok(name)) = (self.maximised, std::env::var("SYMPHONY_SHOT_MAX")) {
                 self.maximised = View::ALL.into_iter().find(|v| v.title() == name);
+            }
+            // SYMPHONY_SHOT_FLOATING=<view title>: that view in a floating window.
+            if let Some(view) = std::env::var("SYMPHONY_SHOT_FLOATING")
+                .ok()
+                .and_then(|name| View::ALL.into_iter().find(|v| v.title() == name))
+            {
+                self.show_floating(&ctx, view);
             }
             // SYMPHONY_SHOT_SWATCHES: the Colour view in Swatch mode.
             if std::env::var_os("SYMPHONY_SHOT_SWATCHES").is_some() {

@@ -67,6 +67,9 @@ Harmony. **Reset this workspace** puts it back to its preset.
 - Right-click a tab for **Eject** (float it in its own window),
   **Remove**, or **Add Tab**. Right-click empty space in a tab strip to add
   a view there.
+- A view in a floating window has a **×** on its tab: click it to close
+  that view (the window closes with its last view). Docked views have no
+  ×, so they aren't closed by accident: use **Remove** instead.
 - **Maximise view** (`Ctrl+F`, or **Windows → Maximise view**) fills the
   window with the focused view. Press it again to go back.
 
