@@ -5,6 +5,7 @@
 set -euo pipefail
 REPO="${REPO:-tdemers218/symphony}"
 command -v gh >/dev/null || { echo "Needs the GitHub CLI (gh), signed in."; exit 1; }
+[[ -t 0 ]] || { echo "This asks questions: run it in the Terminal app, not through another tool."; exit 1; }
 
 read -r -p "Path to the exported Developer ID .p12: " P12
 P12="${P12/#\~/$HOME}"
