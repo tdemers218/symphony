@@ -13,23 +13,37 @@ P12="${P12/#\~/$HOME}"
 read -r -s -p "Its export password: " P12_PASSWORD; echo
 export P12_PASSWORD
 
-# Check it holds a Developer ID Application certificate, and read the team.
-# macOS's own openssl first: Keychain Access exports with older ciphers
-# that newer OpenSSL only reads with -legacy.
-OPENSSL=/usr/bin/openssl
-[[ -x "$OPENSSL" ]] || OPENSSL=openssl
-certs() {
-  "$OPENSSL" pkcs12 -in "$P12" -nokeys -passin env:P12_PASSWORD 2>/dev/null \
-    || "$OPENSSL" pkcs12 -legacy -in "$P12" -nokeys -passin env:P12_PASSWORD 2>/dev/null
-}
-SUBJECT="$(certs | "$OPENSSL" x509 -noout -subject -nameopt multiline 2>/dev/null || true)"
-if ! grep -q "Developer ID Application" <<<"$SUBJECT"; then
-  echo "That .p12 has no Developer ID Application certificate (or the password is wrong)."
-  echo "Make one in Xcode → Settings → Accounts → Manage Certificates → + → Developer ID Application."
+# Read the certificates out of the .p12: macOS's own LibreSSL first, then
+# any Homebrew OpenSSL, plain and with -legacy (older Keychain exports).
+PEM=""
+for O in /usr/bin/openssl /opt/homebrew/opt/openssl/bin/openssl /usr/local/opt/openssl/bin/openssl; do
+  [[ -x "$O" ]] || continue
+  PEM="$("$O" pkcs12 -in "$P12" -nokeys -passin env:P12_PASSWORD 2>/dev/null || true)"
+  [[ "$PEM" == *"BEGIN CERTIFICATE"* ]] && break
+  PEM="$("$O" pkcs12 -legacy -in "$P12" -nokeys -passin env:P12_PASSWORD 2>/dev/null || true)"
+  [[ "$PEM" == *"BEGIN CERTIFICATE"* ]] && break
+  PEM=""
+done
+if [[ -z "$PEM" ]]; then
+  echo "Couldn't open that .p12, so the password is probably wrong."
+  echo "Export it again from Keychain Access and type the same password both times."
   exit 1
 fi
-TEAM="$(sed -n 's/^ *organizationalUnitName *= *//p' <<<"$SUBJECT" | head -1)"
-echo "Certificate: $(sed -n 's/^ *commonName *= *//p' <<<"$SUBJECT" | head -1) (team $TEAM)"
+# Every certificate in it, by name: a .p12 can hold several.
+NAMES="$(/usr/bin/openssl crl2pkcs7 -nocrl -certfile /dev/stdin <<<"$PEM" \
+  | /usr/bin/openssl pkcs7 -print_certs -noout 2>/dev/null \
+  | sed -nE 's/^subject=.*CN ?= ?([^,/]+).*/\1/p')"
+NAME="$(grep -m1 '^Developer ID Application: ' <<<"$NAMES" || true)"
+if [[ -z "$NAME" ]]; then
+  echo "That .p12 opens, but it holds:"
+  sed 's/^/  /' <<<"$NAMES"
+  echo "It needs \"Developer ID Application: …\". In Keychain Access → login → My Certificates,"
+  echo "right-click that one (only that one) → Export, and run this again with the new file."
+  exit 1
+fi
+TEAM="$(sed -nE 's/.*\(([A-Z0-9]{10})\)$/\1/p' <<<"$NAME")"
+[[ -n "$TEAM" ]] || { echo "Couldn't read the team ID from \"$NAME\"."; exit 1; }
+echo "Certificate: $NAME (team $TEAM)"
 
 read -r -p "Apple ID email: " APPLE_ID
 read -r -s -p "App-specific password (account.apple.com → App-Specific Passwords): " APP_PASSWORD; echo
