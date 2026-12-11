@@ -14,8 +14,12 @@ contributing. In short:
 - Build features from the **latest** Harmony version's docs (currently
   27.1), not older ones.
 
-- No generative AI or LLMs, ever. Any assisted ML tool follows
-  [docs/AI-POLICY.md](docs/AI-POLICY.md).
+- No generative AI or LLMs **in Symphony**, ever: not in any crate,
+  build, feature flag or bundled plugin (ENGINEERING.md E17.1). Any
+  assisted ML tool follows [docs/AI-POLICY.md](docs/AI-POLICY.md).
+- AI coding tools are fine for **writing** your pull request, if you read
+  and test every line you send and can explain it. The clean-room rules
+  above apply whatever wrote the code.
 
 PRs that break these rules will be closed, no matter how good the code is.
 

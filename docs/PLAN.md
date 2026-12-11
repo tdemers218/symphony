@@ -161,10 +161,10 @@ continues.
 - 🟡 **Textured vector brushes** retain editable points and use bitmap tips
   or grain for appearance. Converted imported presets belong in the vector
   brush list.
-- ⬜ **Bitmap painting** stores paint as pixels and uses a separate brush
-  category. Implement a pixel canvas with undoable dabs and erasing, then
-  map imported brush dynamics and blending for familiar source-app results.
-  Existing vector imports stay editable.
+- 🟡 **Bitmap painting**: the Brush's **Pixel** kind paints pixels into a
+  drawing (256-pixel tiles at twice stage resolution), with imported
+  brushes, erasing and undo ✅. Blend modes for pixel dabs, and pixel paint
+  bending with bones and Mesh Warp (it moves rigidly today) ⬜.
 - 🟡 Eraser (vector and bitmap): brush strokes and paint lose exactly the eraser's shape (outlines, polygon difference); pencil lines cut along the centreline with Round/Flat tips; pressure size; options for all art layers, all Timeline layers and all frames (done). Still to do: Bevel tip, eraser presets, bitmap.
 - ⬜ Line, Rectangle, Ellipse and Polyline tools
 - 🟡 Text tool (✅ type in the Camera view; font, size, bold, italic and
@@ -232,10 +232,13 @@ continues.
 - ⬜ Function columns in the Xsheet (Bézier, Ease, Expression, 3D Path, Quaternion)
 - ⬜ Timing column (drawings from another element)
 - ⬜ Scene markers and ranges
-- ⬜ Frame rate setting, scene length, start and stop
-- ⬜ Playback: real-time playback, loop, range, playback speed, sound
-  scrubbing, jog/shuttle, real-time cache
-- ⬜ Sound: sound column, waveform, scrubbing
+- 🟡 Frame rate setting ✅ (Timing menu), scene length ✅, start and stop ⬜
+- 🟡 Playback: real-time playback, loop, range ✅; a frame's sound when
+  stepping or scrubbing ✅; playback speed, continuous sound scrubbing,
+  jog/shuttle, real-time cache ⬜
+- 🟡 Sound: import (WAV, MP3, AAC/M4A, FLAC, OGG, AIFF), a track with its
+  waveform in the Timeline, mute, delete, playback in sync ✅; Xsheet sound
+  column, sound editor (volume, fades, trim), sound in movie export ⬜
 - ⬜ **Lip-sync**: automatic mouth-shape detection (A–H, X chart) and mapping to drawings
 
 ### 4.5 Animation
@@ -328,7 +331,10 @@ continues.
   (thickness follows the warp). Still to do: rotating/scaling single points,
   bones and cages, per-point Weight, rigidity maps, Bézier handles on grid
   points, bending imported pictures.
-- ⬜ Bone deformer (bias, regions of influence, chains)
+- 🟡 Bone deformer: a drawing under a Bone node bends at that bone's
+  joint (Bend radius, smooth blend between the two bones' skins) ✅;
+  bias, regions of influence, bending across a whole chain, and bending
+  pictures and pixel paint ⬜
 - ⬜ Game Bone deformer (game export, no bias or regions)
 - ⬜ Curve deformer (Bézier chain)
 - ⬜ Envelope deformer (closed loop)
@@ -381,7 +387,8 @@ Every effect is a node in the graph.
 
 ### 4.11 Import and export
 - 🟡 Import bitmaps (as bitmaps, or vectorised) (picture ✅, vector
-  drawing ✅ (Line art / Colour), editable bitmap drawing ⬜). Formats: PNG,
+  drawing ✅ (Line art / Colour), paint pixels into drawings ✅ (Pixel
+  brushes)). Formats: PNG,
   JPEG, WebP, BMP, TIFF, GIF, TGA, EXR, HDR, ICO, QOI, PBM/PGM/PPM, DDS,
   Farbfeld ✅; animated GIF/PNG/WebP as timed sequences ✅
 - 🟡 PSD import as separate layers ✅ (also OpenRaster layers, Krita
