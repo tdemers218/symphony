@@ -167,6 +167,78 @@ Spend boldness in one place (P5). Symphony's signature is **time**:
   supports undo. Use a clear unavailable state with a brief reason when
   an otherwise relevant setting depends on another option.
 
+### 3.4 Where things live
+
+An artist should find any command or setting where they'd look first,
+without searching, and find it in the same place every time. Harmony's
+layout is the map, because our artists already know it (P3).
+
+- **D3.16 The menu bar is Harmony's.** The top menus are, in this order:
+  **File, Edit, View, Play, Insert, Scene, Drawing, Animation, Windows,
+  Help**, as in Harmony 27 ([Main Menus](https://docs.toonboom.com/help/harmony-27/premium/reference/menu/main/main-menu.html)).
+  No other top menus. Both profiles show the same menus: a profile changes
+  shortcuts and behaviour, never where a command lives.
+- **D3.17 One home per command.** Every command has exactly one home in
+  the top menu: the menu Harmony 27 puts it in, under Harmony's name
+  (D10.1). A Symphony-only command goes in the menu whose subject it acts
+  on (D3.18). Right-click menus, view toolbars, the phone panels and
+  Search are shortcuts to that same command, with the same name (D10.2),
+  never a second version of it.
+- **D3.18 Each menu has one subject.** Ask what the command changes:
+  | Menu | Holds | Not here |
+  | --- | --- | --- |
+  | File | The scene as a file: new, open, save, import, export, time-lapse, quit | Settings of the scene (Scene) |
+  | Edit | Undo, the clipboard, selection, grouping, clone and duplicate, Preferences | Changes to the artwork's shape (Drawing) |
+  | View | How you look at the scene: zoom, rotate, pan, mirror, onion skin, grid, guides, what's shown. It never changes the scene. | Anything that saves into the scene |
+  | Play | Playback: play, range, loop, speed, sound, stepping frames | Editing exposures (Animation) |
+  | Insert | New things in the scene: layers and nodes (drawing, peg, bone, group, camera, effects) and keyframes | Drawings inside a layer (Drawing) |
+  | Scene | The whole scene: length, frames added or removed, frame rate and resolution (Scene Settings), camera, render | Per-layer settings (Node Properties) |
+  | Drawing | The artwork of the current drawing: tools, clean-up, convert, transform and flip, arrange, art layers, colour protection, creating and naming drawings | Timing (Animation) |
+  | Animation | Change over time: Animate mode, keyframes, exposures and cells, IK, deformation, lip-sync | How playback runs (Play) |
+  | Windows | Views and workspaces, Maximise view | Commands that act on a view's content |
+  | Help | The manual, shortcuts, updates, licences, About | |
+- **D3.19 Settings have one home each.** Tool Properties holds the
+  current tool's settings. Node Properties holds the selected layer or
+  node's. A view's toolbar holds how that view displays, never scene data.
+  Scene Settings holds what's saved with the scene (frame rate,
+  resolution, length). Preferences holds this computer's habits, for
+  every scene. A Preferences page is named for its subject, and a new
+  preference goes on the page for its subject. There is no "Other" or
+  "Advanced" catch-all. Other places may link to a setting; they never
+  copy it.
+- **D3.20 Right-click is "what can I do with this".** A right-click menu
+  lists the commands for what's under the pointer, with the top menu's
+  names, grouped and ordered as the top menu groups and orders them.
+  Nothing lives only in a right-click menu (D8.7).
+- **D3.21 Menus have the same shape.**
+  - Groups are split by dividers, in this order: create, then change,
+    then arrange, then remove. Removing comes last and reads as removal
+    (D6.7).
+  - At most two levels: a menu, then one submenu. A menu longer than
+    about 12 items splits into submenus by subject, named as Harmony
+    names them (Drawing → Clean Up, Animation → Cell).
+  - Items keep their place. A command that can't act now is disabled,
+    not hidden, so the menu never reshuffles. Only commands for a feature
+    switched off in Preferences may be hidden.
+  - An item that opens a window or asks for more ends with "…" (one
+    ellipsis character, never three dots). A setting shows its tick. Every
+    item shows its shortcut (D8.7).
+- **D3.22 Views keep their parts in the same places.** The tab is on
+  top, then the view toolbar with display options, then the content (D3.2).
+  Navigation (zoom, reset) is at the bottom where Harmony has it (D3.5a).
+  Add and remove buttons for a list sit at the list's top right, in that
+  order. The same control is in the same spot in every view that has it.
+- **D3.23 Search teaches the menus.** Search (Tab) finds every command by
+  its menu name, by Harmony's name, and by everyday words, and each
+  result shows where it lives (for example "Scene → Scene Settings"), so
+  finding something once teaches where it is.
+- **D3.24 Symphony's improvements follow the same map.** A command that
+  Harmony doesn't have goes in the menu, view and Preferences page whose
+  subject it shares, next to its closest Harmony neighbour. One that
+  merges several Harmony commands (such as one **Import…** for every file
+  type) sits where Harmony's first one sits, and Search still finds each
+  Harmony name.
+
 ## 4. Colour
 
 ### 4.1 Tokens
@@ -592,6 +664,9 @@ finished.
 - [ ] Works with the pen alone. Nothing is hover-only (D8.1).
 - [ ] Undoable, and named the same everywhere (D8.4, D10.2).
 - [ ] The action is in a menu, with its shortcut shown (D8.7).
+- [ ] It lives in one place, the one Harmony uses or the menu, view or
+      Preferences page whose subject it shares, and everywhere else uses
+      the same name (§3.4).
 - [ ] Shortcuts are defined for both profiles. Any Symphony difference is
       logged in §11.1.
 - [ ] Clickable controls reuse the shared style for their role. Check that
