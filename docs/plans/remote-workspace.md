@@ -256,3 +256,23 @@ the app's drawing code ported line for line, and so is the colour editor
 (Wheel, Square and Value, with egui's linear-light HSV so both pick the
 same colours). The differences: textured brushes' samples are drawn
 solid, and the phone has no Perceptual layout yet.
+
+### Tab bar and Home Screen (2026-12-11)
+
+A first try on a real phone showed the panel tabs read as a heading: the
+app's view-tab style is too quiet on a phone. They're now a phone-style
+bar fixed along the bottom, an icon over each name (Paint for Colours,
+and a new `Icon::Search`), and the card shows the chosen panel's name.
+
+**Add to Home Screen** works over plain HTTP, with no service worker or
+manifest: iOS 26 opens every site added to the Home Screen as a web app
+by default (WebKit, WWDC25), and an Android shortcut opens in the browser
+with the browser's storage. The catch is iOS: a Home Screen app has its
+own storage, not Safari's (WebKit bug 181849), so the pairing saved in
+Safari isn't there. The page therefore puts this device's id and key in
+the address's fragment (`#d=…&k=…`, never sent over the network) only
+while its Add to Home Screen steps show, for at most five minutes; the
+icon saves that address, and opened as a web app the page reads it and
+tidies the address. There's no manifest on purpose: a manifest's
+`start_url` replaces the address iOS saves. Not yet checked on a real
+iPhone: that iOS keeps the fragment in the icon's address.

@@ -146,7 +146,8 @@ browser: no app to install and no account.
    **Connect device** (`Tab`).
 2. Scan the QR code with the phone's camera and open the link.
 3. The phone shows the **tool size** of the Brush, Pencil, Line or Eraser
-   at the top, and four tabs along the bottom:
+   at the top, and a tab bar along the bottom of the screen with four
+   panels:
    - **Brushes**: the presets of the Brush, or of the Pencil while it's
      the tool, each with its sample stroke. Tap one to use it.
    - **Colours**: the scene palette. Tap a colour to make it current, and
@@ -168,6 +169,17 @@ The phone looks like Symphony: the same fonts, colours, icons, sliders,
 lists and Timeline ruler, a little bigger for fingers. Everything stays
 in step both ways: change something in Symphony and the phone follows. Choosing which panels each device shows, and drawing on a
 tablet, come next: see [Planned](planned.md#remote-workspace).
+
+**Add to Home Screen.** Tap **Add to Home Screen…** under the panels and
+follow the steps it shows: Safari's **Share → Add to Home Screen** on an
+iPhone or iPad (keep **Open as Web App** on), or the browser menu's **Add
+to Home screen** on Android. The Symphony icon then opens the panels
+without the browser. On iPhone and iPad an icon has its own storage,
+separate from Safari's, so while the steps show, the page's address holds
+this device's pairing (never the one-time code) and the icon keeps it.
+Tap **Done** to clear it from the address. The icon only connects while
+Devices is started in Symphony; until then the phone shows that it can't
+open the page.
 
 **Paired devices** stay paired: the next time Devices is started, the
 phone's page reconnects by itself. **Forget** disconnects a device and

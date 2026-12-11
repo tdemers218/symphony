@@ -39,6 +39,8 @@ fn page() -> &'static str {
             ("pause", Icon::Pause),
             ("next", Icon::NextFrame),
             ("last", Icon::LastFrame),
+            ("paint", Icon::Paint),
+            ("search", Icon::Search),
         ];
         let mut sprite = String::from(r#"<svg class="sprite" aria-hidden="true">"#);
         for (name, icon) in icons {
@@ -57,6 +59,9 @@ fn page() -> &'static str {
 }
 pub const SCRIPT: &str = include_str!("app.js");
 pub const NACL: &str = include_str!("nacl.min.js");
+/// The Home Screen icon: the app's mark on its dark background, 180 px as
+/// iOS asks for (Android scales it).
+pub const ICON: &[u8] = include_bytes!("../../assets/phone-icon.png");
 
 /// How long a pairing code lasts.
 pub const CODE_LIFE: Duration = Duration::from_secs(120);
@@ -343,6 +348,8 @@ fn connection(mut stream: TcpStream, shared: Arc<Shared>, events: Events) {
         // the phone may keep them.
         "/inter.ttf" => ("200 OK", "font/ttf", symphony_ui::theme::INTER_TTF, true),
         "/mono.ttf" => ("200 OK", "font/ttf", symphony_ui::theme::MONO_TTF, true),
+        // iOS also asks for /apple-touch-icon.png on its own.
+        "/icon.png" | "/apple-touch-icon.png" => ("200 OK", "image/png", ICON, true),
         _ => (
             "404 Not Found",
             "text/plain; charset=utf-8",

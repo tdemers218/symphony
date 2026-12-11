@@ -60,10 +60,12 @@ pub enum Icon {
     ArtUnderlay,
     /// The Sketch art layer: a loose scribble.
     ArtSketch,
+    /// Search: a plain magnifier (Zoom's, without the plus).
+    Search,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 43] = [
+    pub const ALL: [Icon; 44] = [
         Icon::Select,
         Icon::Cutter,
         Icon::Transform,
@@ -107,6 +109,7 @@ impl Icon {
         Icon::ArtColour,
         Icon::ArtUnderlay,
         Icon::ArtSketch,
+        Icon::Search,
     ];
 }
 
@@ -379,6 +382,10 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
             g.line(p, &[(10.2, 10.2), (13.6, 13.6)]);
             g.line(p, &[(5.0, 7.0), (9.0, 7.0)]);
             g.line(p, &[(7.0, 5.0), (7.0, 9.0)]);
+        }
+        Icon::Search => {
+            g.circle(p, 7.0, 7.0, 4.2);
+            g.line(p, &[(10.2, 10.2), (13.6, 13.6)]);
         }
         Icon::ZoomOut => {
             g.circle(p, 7.0, 7.0, 4.2);

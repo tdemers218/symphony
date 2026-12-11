@@ -15,6 +15,7 @@
   // Base64 both ways (standard for messages, URL-safe for the link).
   const toB64 = (bytes) => btoa(String.fromCharCode.apply(null, bytes));
   const fromB64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  const toUrl = (bytes) => toB64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const fromUrl = (text) => {
     const t = text.replace(/-/g, "+").replace(/_/g, "/");
     return fromB64(t + "===".slice((t.length + 3) % 4));
@@ -35,6 +36,18 @@
     const s = JSON.parse(localStorage.getItem(STORE) || "null");
     if (s && s.id && s.key) saved = { id: s.id, key: fromB64(s.key) };
   } catch (e) { /* private mode: pair each time */ }
+  // A Home Screen icon's link carries this device's pairing ("d" and "k"):
+  // on iOS the icon opens with storage of its own, empty, not the
+  // browser's. Opened as that app, keep it and tidy the address.
+  const standalone = navigator.standalone === true ||
+    (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+  if (!pairing && fragment.get("d") && fragment.get("k")) {
+    try {
+      saved = { id: fragment.get("d"), key: fromUrl(fragment.get("k")) };
+      localStorage.setItem(STORE, JSON.stringify({ id: saved.id, key: toB64(saved.key) }));
+    } catch (e) { /* stays paired while the page is open */ }
+    if (standalone) history.replaceState(null, "", location.pathname);
+  }
 
   const key = () => (pairing ? pairing.key : saved && saved.key);
   let ws = null;
@@ -747,49 +760,95 @@
     searchTimer = setTimeout(() => send({ kind: "search", query: $("query").value }), 120);
   });
 
-  // ---- Tabs: the app's view tabs, whose highlight slides ---------------
+  // ---- Tabs: a bar along the bottom, as phones have ------------------
 
   const TABS = ["brushes", "colours", "play", "search"];
+  const TITLES = { brushes: "Brushes", colours: "Colours", play: "Playback", search: "Search" };
   let tab = "brushes";
   try { tab = localStorage.getItem("symphony.tab") || tab; } catch (e) { /* default */ }
   if (!TABS.includes(tab)) tab = "brushes";
-  function placeSlide(animate) {
-    const on = document.querySelector('[data-tab="' + tab + '"]');
-    const slide = $("tab-slide");
-    if (!on || !on.offsetWidth) return;
-    slide.style.transition = animate ? "" : "none";
-    slide.style.left = on.offsetLeft + "px";
-    slide.style.width = on.offsetWidth + "px";
-  }
-  function showTab(name, animate) {
+  function showTab(name) {
     tab = name;
     try { localStorage.setItem("symphony.tab", name); } catch (e) { /* not kept */ }
     for (const t of TABS) $("tab-" + t).classList.toggle("hidden", t !== name);
-    for (const b of document.querySelectorAll("[data-tab]")) b.classList.toggle("on", b.dataset.tab === name);
-    placeSlide(animate);
+    for (const b of document.querySelectorAll("[data-tab]")) {
+      b.classList.toggle("on", b.dataset.tab === name);
+      if (b.dataset.tab === name) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    }
+    $("view-title").textContent = TITLES[name];
     if (name === "brushes") drawBrushes();
     if (name === "colours" && editor.open) drawEditor();
     if (name === "play") drawRuler(shownFrame);
     if (name === "search") send({ kind: "search", query: $("query").value });
   }
   for (const b of document.querySelectorAll("[data-tab]")) {
-    b.addEventListener("click", () => showTab(b.dataset.tab, true));
+    b.addEventListener("click", () => {
+      showTab(b.dataset.tab);
+      window.scrollTo(0, 0);
+    });
   }
   window.addEventListener("resize", () => {
-    placeSlide(false);
     if (tab === "brushes") drawBrushes();
     if (tab === "play") drawRuler(shownFrame);
   });
   // The interface fonts arrive after the first layout: measure again.
   if (document.fonts) {
     document.fonts.ready.then(() => {
-      placeSlide(false);
       if (tab === "play") drawRuler(shownFrame);
     });
   }
 
+  // ---- Add to Home Screen ----------------------------------------------
+
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const android = /Android/.test(navigator.userAgent);
+  function offerHome(show) {
+    $("home-offer").classList.toggle("hidden", !show || standalone || !(ios || android) ||
+      !$("home-card").classList.contains("hidden"));
+  }
+  function homeSteps() {
+    const list = $("home-steps");
+    list.replaceChildren();
+    const steps = ios
+      ? ["Tap Share in Safari. If you don't see it, tap the three dots first.",
+         "Tap Add to Home Screen, keep Open as Web App on, then tap Add."]
+      : ["Open the browser's menu (the three dots).", "Tap Add to Home screen, then Add."];
+    for (const text of steps) list.append(el("li", null, text));
+  }
+  // The icon saves this page's address, so for a moment the address holds
+  // this device's pairing: never the one-time code, and only on request.
+  function homeAddress(on) {
+    if (on && saved) {
+      history.replaceState(null, "", location.pathname + "#d=" + encodeURIComponent(saved.id) + "&k=" + toUrl(saved.key));
+    } else if (/[#&]k=/.test(location.hash)) {
+      history.replaceState(null, "", location.pathname);
+    }
+  }
+  let homeTimer = null;
+  function closeHome() {
+    clearTimeout(homeTimer);
+    homeAddress(false);
+    $("home-card").classList.add("hidden");
+    offerHome(welcomed);
+  }
+  $("home-add").addEventListener("click", () => {
+    homeSteps();
+    homeAddress(true);
+    $("home-card").classList.remove("hidden");
+    offerHome(false);
+    $("home-card").scrollIntoView({ behavior: "smooth", block: "end" });
+    // Don't leave the pairing in the address bar for long.
+    homeTimer = setTimeout(closeHome, 5 * 60 * 1000);
+  });
+  $("home-done").addEventListener("click", closeHome);
+
   function hidePanels() {
-    for (const id of ["size", "views"]) $(id).classList.add("hidden");
+    for (const id of ["size", "views", "tabbar"]) $(id).classList.add("hidden");
+    document.body.classList.remove("with-bar");
+    document.documentElement.classList.remove("with-bar");
+    offerHome(false);
   }
 
   // ---- Connection ------------------------------------------------------
@@ -829,7 +888,11 @@
           send({ kind: "subscribe", panel });
         }
         $("views").classList.remove("hidden");
-        showTab(tab, false);
+        $("tabbar").classList.remove("hidden");
+        document.body.classList.add("with-bar");
+        document.documentElement.classList.add("with-bar");
+        showTab(tab);
+        offerHome(true);
       } else if (m.kind === "snapshot") {
         if (m.panel === "tool-size") showSize(m.state);
         else if (m.panel === "brushes") showBrushes(m.state);

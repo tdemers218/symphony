@@ -133,6 +133,29 @@ const size = await text("#size-value");
 await call("Page.reload");
 check("reconnects after a reload", await until(`document.getElementById("status").textContent === "Connected" && document.getElementById("size-value").textContent === ${JSON.stringify(size)}`), "size " + size);
 
+// The panels' tabs sit along the bottom of the screen.
+check("the tab bar is along the bottom", await js(`(() => { const r = document.getElementById("tabbar").getBoundingClientRect(); return r.height > 0 && Math.abs(r.bottom - innerHeight) < 2; })()`));
+
+// Add to Home Screen: the steps show, and for a moment the address holds
+// this device's pairing (not the one-time code), so the icon keeps it.
+check("offers Add to Home Screen", await js(`!document.getElementById("home-offer").classList.contains("hidden")`));
+await tap("#home-add");
+const home = await js("location.href");
+check("the address holds the pairing", /#d=[^&]+&k=/.test(home) && !/[#&]p=/.test(home));
+await sleep(800);
+check("Done shows above the tab bar", await js(`document.getElementById("home-done").getBoundingClientRect().bottom <= document.getElementById("tabbar").getBoundingClientRect().top`));
+await shot("5-home");
+await tap("#home-done");
+check("Done clears it", !(await js("location.href")).includes("#"));
+
+// Opened from the icon, iOS gives the page empty storage: the link alone
+// must reconnect it.
+await js("localStorage.clear()");
+await call("Page.navigate", { url: "about:blank" });
+await sleep(300);
+await call("Page.navigate", { url: home });
+check("the Home Screen link reconnects with empty storage", await until(`document.getElementById("status").textContent === "Connected"`));
+
 fs.writeFileSync(`${out}/log.txt`, logs.join("\n") + "\n" + (failed ? `${failed} failed\n` : "All passed\n"));
 await call("Browser.close").catch(() => {});
 process.exit(failed ? 1 : 0);
