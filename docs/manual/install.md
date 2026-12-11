@@ -18,18 +18,16 @@ also on the [releases page](https://github.com/tdemers218/symphony/releases):
 
 ## Open it the first time
 
-Symphony isn't code-signed yet, so your system warns you the first time
-you open the launcher. You only do this once.
-
 **Mac**
 
-1. Unzip the file and move **Symphony Launcher** to Applications.
-2. Double-click it. When macOS says it can't verify the app, click
-   **Done**.
-3. Open **System Settings → Privacy & Security**, scroll down, and click
-   **Open Anyway** next to Symphony Launcher. Confirm.
+Unzip the file, move **Symphony Launcher** to Applications and
+double-click it. It's signed and notarized by Apple, so it opens like any
+app downloaded from the web: macOS asks once whether to open it.
 
 **Windows**
+
+Symphony isn't code-signed on Windows yet, so Windows warns you the first
+time. You only do this once.
 
 1. Unzip the file and run `symphony-launcher.exe`.
 2. If SmartScreen appears, click **More info → Run anyway**.
