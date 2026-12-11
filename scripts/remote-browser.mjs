@@ -36,11 +36,14 @@ await call("Runtime.enable"); await call("Log.enable"); await call("Page.enable"
 await call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
 await call("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" });
 await call("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-await call("Page.navigate", { url: link });
-
-// Pairing.
-check("pairs", await until(`document.getElementById("status").textContent === "Connected"`));
-check("the key leaves the address bar", !(await js("location.href")).includes("#"));
+// Not paired yet: the page itself scans the code, from a photo (live
+// camera needs HTTPS). Symphony saved its QR code as a picture to "photograph".
+await call("Page.navigate", { url: new URL(link).origin + "/" });
+check("unpaired, it offers to scan", await until(`document.getElementById("status").textContent === "Not paired" && !document.getElementById("scan-row").classList.contains("hidden")`));
+const doc = await call("DOM.getDocument");
+const input = await call("DOM.querySelector", { nodeId: doc.result.root.nodeId, selector: "#scan-input" });
+await call("DOM.setFileInputFiles", { nodeId: input.result.nodeId, files: [fs.realpathSync(`${out}/qr.png`)] });
+check("pairs from a photo of the code", await until(`document.getElementById("status").textContent === "Connected"`, 8000));
 await until(`document.querySelectorAll(".preset").length > 0`);
 
 // Tool size.
@@ -155,6 +158,16 @@ await call("Page.navigate", { url: "about:blank" });
 await sleep(300);
 await call("Page.navigate", { url: home });
 check("the Home Screen link reconnects with empty storage", await until(`document.getElementById("status").textContent === "Connected"`));
+
+// The link the code holds was used by the scan: opening it now pairs no
+// more, takes the key out of the address bar, and offers to scan anew.
+await js("localStorage.clear()");
+await call("Page.navigate", { url: "about:blank" });
+await sleep(300);
+await call("Page.navigate", { url: link });
+check("a used link is refused", await until(`document.getElementById("status").textContent === "Pairing failed" && !document.getElementById("scan-row").classList.contains("hidden")`));
+check("the key leaves the address bar", !(await js("location.href")).includes("#"));
+await shot("6-scan");
 
 fs.writeFileSync(`${out}/log.txt`, logs.join("\n") + "\n" + (failed ? `${failed} failed\n` : "All passed\n"));
 await call("Browser.close").catch(() => {});

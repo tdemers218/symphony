@@ -60,8 +60,9 @@
     $("status").textContent = text;
     $("dot").className = "dot" + (kind ? " " + kind : "");
   }
-  function help(text) {
+  function help(text, scan) {
     $("help").textContent = text;
+    $("scan-row").classList.toggle("hidden", !scan);
     $("help-card").classList.toggle("hidden", !text);
   }
 
@@ -782,10 +783,19 @@
     if (name === "play") drawRuler(shownFrame);
     if (name === "search") send({ kind: "search", query: $("query").value });
   }
+  // Each panel keeps where it was scrolled, as tabs do in phone apps;
+  // tapping the open one goes back to its top.
+  const scrolled = {};
   for (const b of document.querySelectorAll("[data-tab]")) {
     b.addEventListener("click", () => {
-      showTab(b.dataset.tab);
-      window.scrollTo(0, 0);
+      const name = b.dataset.tab;
+      if (name === tab) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      scrolled[tab] = window.scrollY;
+      showTab(name);
+      window.scrollTo(0, scrolled[name] || 0);
     });
   }
   window.addEventListener("resize", () => {
@@ -798,6 +808,21 @@
       if (tab === "play") drawRuler(shownFrame);
     });
   }
+
+  // ---- Feel like an app ------------------------------------------------
+
+  // No long-press menus (copy, save image) on the panels.
+  document.addEventListener("contextmenu", (e) => {
+    if (!e.target.closest("input")) e.preventDefault();
+  });
+  // A light tick when a choice is made, where the phone allows it
+  // (Android; Safari has no vibration).
+  document.addEventListener("click", (e) => {
+    const touched = !navigator.userActivation || navigator.userActivation.hasBeenActive;
+    if (touched && navigator.vibrate && e.target.closest(".bar-item, .preset, .swatch, .hit, .choice")) {
+      try { navigator.vibrate(8); } catch (err) { /* not allowed */ }
+    }
+  });
 
   // ---- Add to Home Screen ----------------------------------------------
 
@@ -851,12 +876,101 @@
     offerHome(false);
   }
 
+  // ---- Scan a pairing code ---------------------------------------------
+  // A live camera needs HTTPS, which a page on a home network can't have,
+  // so the phone takes one photo and the page reads the code from it, on
+  // the phone. jsQR loads only now: most visits never need it.
+
+  let jsqr = null;
+  function loadJsQR() {
+    if (window.jsQR) return Promise.resolve(window.jsQR);
+    if (!jsqr) {
+      jsqr = new Promise((ok, fail) => {
+        const script = document.createElement("script");
+        script.src = "/jsqr.js";
+        script.onload = () => (window.jsQR ? ok(window.jsQR) : fail(new Error("jsQR")));
+        script.onerror = () => { jsqr = null; fail(new Error("jsQR")); };
+        document.head.append(script);
+      });
+    }
+    return jsqr;
+  }
+  // Phone photos are big: look small first (fast), then larger.
+  async function readCode(file) {
+    const [decode, bitmap] = await Promise.all([loadJsQR(), createImageBitmap(file)]);
+    try {
+      for (const side of [1024, 2048]) {
+        const k = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+        const w = Math.max(1, Math.round(bitmap.width * k));
+        const h = Math.max(1, Math.round(bitmap.height * k));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const g = canvas.getContext("2d", { willReadFrequently: true });
+        g.drawImage(bitmap, 0, 0, w, h);
+        const found = decode(g.getImageData(0, 0, w, h).data, w, h);
+        if (found) return found.data;
+        if (k === 1) break;
+      }
+      return null;
+    } finally {
+      if (bitmap.close) bitmap.close();
+    }
+  }
+  // Pair with a scanned link. A code for another address (Symphony's
+  // computer moved) opens that address instead.
+  function pairFrom(text) {
+    let url, code, key;
+    try {
+      url = new URL(text);
+      const f = new URLSearchParams(url.hash.slice(1));
+      code = f.get("p");
+      key = f.get("k") && fromUrl(f.get("k"));
+    } catch (e) {
+      return false;
+    }
+    if (url.protocol !== "http:" || !code || !key || key.length !== 32) return false;
+    if (url.host !== location.host) {
+      location.replace(url.href);
+      return true;
+    }
+    pairing = { code, key };
+    clearTimeout(retry);
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+      ws = null;
+    }
+    connect();
+    return true;
+  }
+  $("scan").addEventListener("click", () => $("scan-input").click());
+  $("scan-input").addEventListener("change", async () => {
+    const file = $("scan-input").files[0];
+    $("scan-input").value = "";
+    if (!file) return;
+    help("Reading the code…");
+    let text = null;
+    try {
+      text = await readCode(file);
+    } catch (e) {
+      text = null;
+    }
+    if (!text) {
+      help("Couldn't find a code in that photo. Hold the phone so the code fills most of the picture, and try again.", true);
+    } else if (!pairFrom(text)) {
+      help("That isn't a Symphony pairing code. Scan the one in Preferences → Devices.", true);
+    }
+  });
+
   // ---- Connection ------------------------------------------------------
+
+  let retry = null;
 
   function connect() {
     if (!key()) {
       status("Not paired", "off");
-      help("In Symphony, open Preferences → Devices (or search “Connect device”) and scan the code with this phone's camera.");
+      help("In Symphony, open Preferences → Devices (or search “Connect device”), then scan its code here.", true);
       return;
     }
     status("Connecting…");
@@ -909,7 +1023,7 @@
         pairing = null;
         hidePanels();
         status("Pairing failed", "off");
-        help("That code has expired or was already used. Show a new code in Symphony and scan it again.");
+        help("That code has expired or was already used. Show a new code in Symphony and scan it again.", true);
         return;
       }
       if (opened && !welcomed) {
@@ -918,13 +1032,32 @@
         try { localStorage.removeItem(STORE); } catch (err) { /* nothing kept */ }
         hidePanels();
         status("Not paired", "off");
-        help("Symphony doesn't know this phone anymore. Show a new code in Preferences → Devices and scan it.");
+        help("Symphony doesn't know this phone anymore. Show a new code in Preferences → Devices and scan it.", true);
         return;
       }
       status("Reconnecting…", "off");
-      help("Symphony isn't answering. Check that it's open with Devices started and that both are on the same Wi-Fi.");
-      setTimeout(connect, 2000);
+      help("Symphony isn't answering. Check that it's open with Devices started and that both are on the same Wi-Fi. If its address changed, scan a new code.", true);
+      retry = setTimeout(connect, 2000);
     };
   }
   connect();
+
+  // Back from the background: phones pause the page and often leave its
+  // socket dead without closing it. After more than a moment away,
+  // connect afresh at once rather than wait to notice.
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      hiddenAt = Date.now();
+      return;
+    }
+    if (!key() || Date.now() - hiddenAt < 3000) return;
+    clearTimeout(retry);
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+      ws = null;
+    }
+    connect();
+  });
 })();

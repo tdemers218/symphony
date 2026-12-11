@@ -14,6 +14,7 @@ cargo build -q --release -p symphony-app
 rm -rf "${TMPDIR:-/tmp/}symphony-shot-state" "${OUT:?}/chrome"
 rm -f "${OUT:?}"/*.png "${OUT:?}/app.log" "${OUT:?}/log.txt"
 SYMPHONY_SHOT_SIZE=1280x800 SYMPHONY_SHOT_PREFS=Devices SYMPHONY_SHOT_TOOL=Brush \
+  SYMPHONY_SHOT_QR="$OUT/qr.png" \
   SYMPHONY_SHOT_DELAY="${DELAY:-25}" SYMPHONY_SCREENSHOT="$OUT/desktop.png" \
   ./target/release/symphony > "$OUT/app.log" 2>&1 &
 APP=$!

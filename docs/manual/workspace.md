@@ -144,7 +144,11 @@ browser: no app to install and no account.
 
 1. Open **Preferences → Devices** and click **Start**, or search
    **Connect device** (`Tab`).
-2. Scan the QR code with the phone's camera and open the link.
+2. Scan the QR code with the phone's camera and open the link. On a
+   page that isn't paired yet, such as a Home Screen icon, tap **Scan the
+   code…** instead: the phone takes a photo and reads the code from it,
+   on the phone. (Browsers only allow a live camera on secure pages,
+   which a page on your home network can't be.)
 3. The phone shows the **tool size** of the Brush, Pencil, Line or Eraser
    at the top, and a tab bar along the bottom of the screen with four
    panels:
@@ -180,6 +184,11 @@ this device's pairing (never the one-time code) and the icon keeps it.
 Tap **Done** to clear it from the address. The icon only connects while
 Devices is started in Symphony; until then the phone shows that it can't
 open the page.
+
+It behaves like an app: the top and tab bars stay put while the panels
+scroll under them, each panel keeps where you scrolled (tap its tab
+again to go back to the top), and when you come back to it from another
+app it reconnects at once.
 
 **Paired devices** stay paired: the next time Devices is started, the
 phone's page reconnects by itself. **Forget** disconnects a device and

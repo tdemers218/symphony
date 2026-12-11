@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#0e0f11">
 <title>Symphony</title>
 <!-- Added to the Home Screen, it opens as its own app, without the browser. -->
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -30,7 +30,11 @@
     --zoom: 1.35;
   }
   * { box-sizing: border-box; }
-  html { background: #000; }
+  /* Feels like an app, not a page: no bounce or pull-to-refresh, no
+     double-tap zoom, no long-press menus. */
+  html { background: #000; overscroll-behavior: none; }
+  body { overscroll-behavior: none; }
+  button, input, canvas, .preset, .swatch, .hit { touch-action: manipulation; }
   /* Scrolling something into view stops clear of the tab bar. */
   html.with-bar { scroll-padding-bottom: calc((50px + 12px) * var(--zoom) + env(safe-area-inset-bottom)); }
   body { margin: 0; background: #000; color: var(--text-primary); zoom: var(--zoom);
@@ -41,9 +45,12 @@
   .hidden, .hint:empty { display: none !important; }
 
   /* The top bar, like the app's: chrome glass, 40 high. */
-  header { height: 40px; background: var(--chrome); display: flex; align-items: center;
+  /* The bars stay put, as frosted chrome glass the panels scroll under. */
+  header { position: sticky; top: 0; z-index: 5; height: 40px; display: flex; align-items: center;
     justify-content: space-between; padding: 0 12px; padding-top: calc(env(safe-area-inset-top) / var(--zoom));
-    box-sizing: content-box; }
+    box-sizing: content-box; background: rgba(14, 15, 17, 0.8);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4);
+    box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.06); }
   .title { font-size: 13px; color: var(--text-primary); }
   .status { font-size: 11px; color: var(--text-secondary); display: flex; align-items: center; gap: 6px; }
   .dot { width: 6px; height: 6px; border-radius: 3px; background: var(--text-disabled); }
@@ -56,7 +63,8 @@
   /* The panels' tab bar along the bottom, as phones put their tabs: chrome
      glass, an icon over each name, the chosen one in the selection blue. */
   .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; justify-content: center;
-    background: var(--chrome); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.085);
+    background: rgba(14, 15, 17, 0.8); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.085);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4);
     padding-bottom: calc(env(safe-area-inset-bottom) / var(--zoom)); }
   .bar-item { flex: 1; max-width: 105px; height: 50px; padding: 0; border: 0; background: none;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
@@ -122,6 +130,8 @@
   .preset { position: relative; display: flex; align-items: center; height: 30px; width: 100%; padding: 0;
     background: none; border: 0; border-radius: var(--radius-control); text-align: left; }
   .preset.on { background: var(--accent-select-fill); color: var(--on-accent); }
+  /* Rows answer the touch at once, as native lists do. */
+  .preset:active:not(.on), .swatch:active:not(.on) { background: var(--bg-hover); }
   .preset canvas { width: 72px; height: 24px; margin: 3px 8px 3px 4px; border-radius: 3px; flex: none; }
   .preset span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .preset small { font-size: 11px; color: var(--text-secondary); padding-right: 6px; }
@@ -266,7 +276,11 @@
   <div class="row home-row hidden" id="home-offer"><button class="button" id="home-add">Add to Home Screen…</button></div>
 
   <section class="card hidden" id="help-card">
-    <div class="body" style="padding-top: var(--card-pad)"><div class="hint" id="help"></div></div>
+    <div class="body" style="padding-top: var(--card-pad)">
+      <div class="hint" id="help"></div>
+      <div class="row hidden" id="scan-row"><button class="button on" id="scan">Scan the code…</button></div>
+      <input type="file" id="scan-input" accept="image/*" capture="environment" hidden>
+    </div>
   </section>
 </main>
 <nav class="tabbar hidden" id="tabbar" aria-label="Panels">

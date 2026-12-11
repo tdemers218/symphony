@@ -59,6 +59,9 @@ fn page() -> &'static str {
 }
 pub const SCRIPT: &str = include_str!("app.js");
 pub const NACL: &str = include_str!("nacl.min.js");
+/// jsQR, to read a pairing code from a photo (jsqr-LICENSE.txt). Loaded
+/// only when the page scans: live camera needs HTTPS, a photo doesn't.
+pub const JSQR: &str = include_str!("jsqr.js");
 /// The Home Screen icon: the app's mark on its dark background, 180 px as
 /// iOS asks for (Android scales it).
 pub const ICON: &[u8] = include_bytes!("../../assets/phone-icon.png");
@@ -343,6 +346,12 @@ fn connection(mut stream: TcpStream, shared: Arc<Shared>, events: Events) {
             "text/javascript; charset=utf-8",
             NACL.as_bytes(),
             false,
+        ),
+        "/jsqr.js" => (
+            "200 OK",
+            "text/javascript; charset=utf-8",
+            JSQR.as_bytes(),
+            true,
         ),
         // The interface fonts, so the page looks like the app. Not secret:
         // the phone may keep them.

@@ -683,6 +683,25 @@ fn save_project(scene: &Scene, path: &std::path::Path, create: bool) -> Result<(
 
 /// A QR code for `text`, dark on white with a quiet margin, as a texture.
 fn qr_texture(ctx: &egui::Context, text: &str) -> egui::TextureHandle {
+    // Nearest: modules stay crisp when scaled up.
+    ctx.load_texture("pairing-qr", qr_image(text), egui::TextureOptions::NEAREST)
+}
+
+/// The pairing QR code as a PNG, 8 pixels a module, for the phone test's
+/// "scan the code" step (`SYMPHONY_SHOT_QR`, scripts/remote-browser.sh).
+fn save_qr(text: &str, path: &std::path::Path) -> Result<(), String> {
+    const SCALE: u32 = 8;
+    let qr = qr_image(text);
+    let [w, h] = qr.size.map(|v| v as u32);
+    let png = image::GrayImage::from_fn(w * SCALE, h * SCALE, |x, y| {
+        let c = qr.pixels[(y / SCALE * w + x / SCALE) as usize];
+        image::Luma([c.r()])
+    });
+    png.save(path).map_err(|e| e.to_string())
+}
+
+/// A QR code for `text`, dark on white with a quiet margin.
+fn qr_image(text: &str) -> egui::ColorImage {
     let code = qrcode::QrCode::new(text.as_bytes())
         .unwrap_or_else(|_| qrcode::QrCode::new(b"symphony").expect("a short text fits"));
     let width = code.width();
@@ -696,13 +715,11 @@ fn qr_texture(ctx: &egui::Context, text: &str) -> egui::TextureHandle {
             pixels[y * side + x] = egui::Color32::BLACK;
         }
     }
-    let image = egui::ColorImage {
+    egui::ColorImage {
         size: [side, side],
         pixels,
         ..Default::default()
-    };
-    // Nearest: modules stay crisp when scaled up.
-    ctx.load_texture("pairing-qr", image, egui::TextureOptions::NEAREST)
+    }
 }
 
 /// Record a made-up time-lapse of `s` being drawn, for screenshots.
@@ -3148,6 +3165,11 @@ impl SymphonyApp {
             // Screenshot runs print it, so a browser on this computer can
             // pair without a camera (the test in docs/plans/remote-workspace.md).
             if self.shot.is_some() {
+                if let Some(path) = std::env::var_os("SYMPHONY_SHOT_QR") {
+                    if let Err(e) = save_qr(&link, std::path::Path::new(&path)) {
+                        eprintln!("Couldn't save the pairing code: {e}");
+                    }
+                }
                 println!("Pairing link: {link}");
             }
             let texture = qr_texture(ctx, &link);

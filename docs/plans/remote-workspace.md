@@ -185,6 +185,8 @@ All are small, pure Rust and GPL-compatible:
 - `qrcode` (MIT/Apache; drawn as an egui texture)
 - `crypto_secretbox` (MIT/Apache)
 - TweetNaCl-js 1.0.3 (public domain), bundled in the page.
+- Later: jsQR 1.4.0 (Apache-2.0), bundled and loaded only when the page
+  scans a code from a photo.
 
 ## Milestone 1 as built (2026-11-29)
 
@@ -276,3 +278,22 @@ icon saves that address, and opened as a web app the page reads it and
 tidies the address. There's no manifest on purpose: a manifest's
 `start_url` replaces the address iOS saves. Not yet checked on a real
 iPhone: that iOS keeps the fragment in the icon's address.
+
+### Scanning from the page, and a native feel (2026-12-11)
+
+An unpaired page (a Home Screen icon whose pairing iOS dropped, a
+forgotten phone, a computer that moved) offers **Scan the code…**.
+`getUserMedia` only exists in secure contexts, so there's no live camera
+on a LAN page; a file input with `capture="environment"` opens the
+camera for one photo instead, and jsQR reads it on the phone
+(`createImageBitmap`, looked at 1024 px wide first, then 2048). A code
+for another address opens that address. `SYMPHONY_SHOT_QR` saves the
+pairing QR as a PNG, and the browser test pairs by "photographing" it.
+
+Native feel: sticky frosted header and tab bar, no overscroll or
+double-tap zoom or long-press menus, `maximum-scale=1` so focusing the
+search field doesn't zoom, press states on rows, per-tab scroll memory
+(tap the open tab for its top), an 8 ms vibration on choices where
+supported (Android, after a real tap), and a fresh connection when the
+page comes back after 3 s or more in the background, since phones leave
+suspended sockets dead without closing them.
