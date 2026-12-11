@@ -7,7 +7,7 @@ node-based compositing.
 [Manual](https://tdemers218.github.io/symphony/manual/) ·
 [Preview builds](https://github.com/tdemers218/symphony/releases)
 
-> **Preview 4 needs testing.** It's checked by automated tests, but much
+> **Preview 5 needs testing.** It's checked by automated tests, but much
 > of it hasn't been tried by hand yet. Please
 > [report anything that feels off](https://github.com/tdemers218/symphony/issues).
 

@@ -5434,7 +5434,7 @@ dependencies = [
 
 [[package]]
 name = "symphony-app"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -5479,7 +5479,7 @@ dependencies = [
 
 [[package]]
 name = "symphony-assist"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -5489,7 +5489,7 @@ dependencies = [
 
 [[package]]
 name = "symphony-brushes"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -5503,7 +5503,7 @@ dependencies = [
 
 [[package]]
 name = "symphony-core"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -5511,7 +5511,7 @@ dependencies = [
 
 [[package]]
 name = "symphony-io"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "roxmltree 0.21.2",
  "serde",
@@ -5521,7 +5521,7 @@ dependencies = [
 
 [[package]]
 name = "symphony-launcher"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "dirs",
  "eframe",
@@ -5540,14 +5540,14 @@ dependencies = [
 
 [[package]]
 name = "symphony-manual"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "pulldown-cmark",
 ]
 
 [[package]]
 name = "symphony-pen"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
@@ -5563,7 +5563,7 @@ dependencies = [
 
 [[package]]
 name = "symphony-pentest"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "softbuffer",
  "symphony-pen",
@@ -5573,7 +5573,7 @@ dependencies = [
 
 [[package]]
 name = "symphony-render"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "gif",
  "image",
@@ -5589,7 +5589,7 @@ dependencies = [
 
 [[package]]
 name = "symphony-ui"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "egui",
  "egui_dock",
@@ -5597,7 +5597,7 @@ dependencies = [
 
 [[package]]
 name = "symphony-vector"
-version = "0.1.0-preview.4"
+version = "0.1.0-preview.5"
 dependencies = [
  "earcutr",
  "i_overlay",
