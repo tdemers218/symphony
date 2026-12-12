@@ -1902,7 +1902,7 @@ fn extra_facts(ui: &mut egui::Ui, kind: &str, approved: bool, uses_ai: bool, fro
             ui.colored_label(theme::STATE_OK, "Approved");
         } else {
             ui.colored_label(theme::TEXT_SECONDARY, "Not reviewed").on_hover_text(
-                "Symphony hasn't checked this one. Node groups are data only, so they can't run code.",
+                "Symphony hasn't checked this one. Node groups are data only, and code nodes can only change pixels, but check where it comes from.",
             );
         }
     });
@@ -2042,13 +2042,7 @@ pub fn prefs_extras(
                         ui.label(egui::RichText::new(&listing.repo).strong());
                         hint(ui, &format!("★ {}", listing.stars));
                     });
-                    extra_facts(
-                        ui,
-                        "Node group",
-                        listing.approved.is_some(),
-                        false,
-                        "GitHub",
-                    );
+                    extra_facts(ui, "Extra", listing.approved.is_some(), false, "GitHub");
                     if !listing.description.is_empty() {
                         ui.label(&listing.description);
                     }
