@@ -5960,7 +5960,18 @@ impl SymphonyApp {
                                             }
                                         });
                                     }
-                                    PrefsPage::Drawing => panels::prefs_drawing(ui, &mut self.s),
+                                    PrefsPage::Drawing => {
+                                        panels::prefs_drawing(ui, &mut self.s);
+                                        // The one switch for every AI part
+                                        // (P7, AI-POLICY.md).
+                                        symphony_ui::form::heading(ui, "Assisted tools");
+                                        symphony_ui::form::toggle(
+                                            ui,
+                                            &mut self.use_no_ai,
+                                            "Use no AI",
+                                            Some("Symphony has no generative AI: it never makes art, colours or poses for you. With this on, every tool or extra that uses AI does nothing."),
+                                        );
+                                    }
                                     PrefsPage::Canvas => panels::prefs_canvas(ui, &mut self.s),
                                     PrefsPage::Workflow => {
                                         panels::prefs_workflow(ui, &mut self.profile)
@@ -5969,7 +5980,7 @@ impl SymphonyApp {
                                     PrefsPage::Devices => self.prefs_devices(ui),
                                     PrefsPage::Ai => panels::prefs_extras(
                                         ui,
-                                        &mut self.use_no_ai,
+                                        self.use_no_ai,
                                         &mut self.models,
                                         &mut self.extras_browser,
                                         &mut self.extras,

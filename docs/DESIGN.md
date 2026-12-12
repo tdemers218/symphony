@@ -825,7 +825,7 @@ The full policy for artists is in [AI-POLICY.md](AI-POLICY.md).
   images, drawings, colours, poses, in-betweens or text. This rule can't be
   overridden by a profile, a setting or a plugin shipped with Symphony.
 - **D16.2 Assisted tools are opt-in.** A tool that uses a trained model is
-  off until the artist turns it on, and **Preferences → AI → Use no AI** (on
+  off until the artist turns it on, and **Preferences → Drawing → Use no AI** (on
   by default) disables all of them at once.
 - **D16.3 Always labelled.** An assisted tool carries an "Assisted" tag in
   its tooltip, its Tool Properties header and its menu item, and is listed

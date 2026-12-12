@@ -2,9 +2,11 @@
 
 Anyone can make and share additions to Symphony: node groups, new nodes,
 and later plugins. They're published on GitHub and found from inside
-Symphony, under **Preferences → Extra tools**. That page replaces the old
-AI-free page. Symphony's own optional AI models live there too, because
-they follow the same rule.
+Symphony, under **Preferences → Extra tools**: a browser that lists them
+when it opens, with a filter, All / Installed, Download and Remove.
+Symphony's own optional models (Height Map's Estimate) are listed there
+too, like any other extra. The **Use no AI** switch lives in
+Preferences → Drawing.
 
 ## The rule
 
@@ -78,10 +80,10 @@ a pull request to that file.
 
 ## Finding and installing
 
-- **Look on GitHub** searches the `symphony-extra` topic. Nothing is
-  sent until you press it, and only the search itself goes to GitHub.
-- Results show the three facts. Installing a **Not reviewed** extra
-  says so on the button.
+- Opening the page searches the `symphony-extra` topic (once per
+  session; **Refresh** looks again). Only the search goes to GitHub.
+- Each card shows its kind, where it comes from, Approved or Not
+  reviewed, and Uses AI when it does.
 - Installed extras are kept in Symphony's folder (`extras/`), not in
   projects. A scene that used a node group keeps its nodes: the extra
   isn't needed to open it.

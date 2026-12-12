@@ -1385,7 +1385,7 @@ fn height_form(ui: &mut egui::Ui, hm: &mut symphony_core::height::HeightMap) {
             let model = depth_model();
             // Assisted tools are marked wherever they appear (AI-POLICY).
             let state = if !enabled() {
-                "Assisted: off while Use no AI is on (Preferences → Extra tools). Shows \
+                "Assisted: off while Use no AI is on (Preferences → Drawing). Shows \
                  Inflate until then."
             } else if !installed(model) {
                 "Assisted: download the depth model in Preferences → Extra tools. Shows \

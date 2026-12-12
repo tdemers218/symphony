@@ -17,7 +17,7 @@ exactly where AI is and isn't used, so you never have to guess.
   - is **off until you turn it on**,
   - is clearly marked wherever it appears,
   - is listed on this page with what it does and how.
-- One switch, **Preferences → Extra tools → Use no AI**, turns off every assisted
+- One switch, **Preferences → Drawing → Use no AI**, turns off every assisted
   tool at once. It's on by default.
 - Each scene records whether any assisted tool was ever used on it. If
   none were, the status bar shows **No AI used**, and that record goes

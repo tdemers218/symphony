@@ -242,43 +242,40 @@ pair on networks you trust.
 | Page | Settings |
 | --- | --- |
 | Interface | Wallpaper, **Interface effects** (blur, glass and shadows; turn off on slow computers), interface animations, search history |
-| Drawing | Stroke detail, pen pressure response, brush size cursor, whether brush size follows zoom, protected colours, Overlay and Underlay art layers |
+| Drawing | Stroke detail, pen pressure response, brush size cursor, whether brush size follows zoom, protected colours, Overlay and Underlay art layers, **Use no AI** |
 | Canvas | Stage, surround and onion-skin colours |
 | Workflow and shortcuts | The shortcut profile, and every shortcut, with a filter |
 | Video | Whether movie export uses the OpenH264 codec, and downloading or removing it; **Record time-lapses** (see [Time-lapse](projects.md#time-lapse)) |
 | Devices | Phones and tablets as extra panels: start, pair, forget (see [Phones and tablets](#phones-and-tablets)) |
-| Extra tools | The **Use no AI** switch, extras you've installed, Symphony's optional AI models, and extras other people share on GitHub (see [Extra tools](#extra-tools)) |
+| Extra tools | Browse, download and remove plugins and tools made for Symphony (see [Extra tools](#extra-tools)) |
 
 ## Extra tools
 
-Symphony includes only what it has reviewed, with no AI in it. Everything
-else is an **extra**: a separate download you choose, see labelled, and
-can remove any time. **Preferences → Extra tools** lists them:
+**Preferences → Extra tools** is a browser for plugins and tools made for
+Symphony, by Symphony and by other people. It shows what's available as
+soon as you open it: find one by name, switch to **Installed** to see
+yours, click **Download** to add one and **Remove** to take it away.
+Each one says where it comes from and whether Symphony has **Approved**
+it (checked at that exact version) or it's **Not reviewed**.
 
-- **Installed**: your extras, each with **Remove**. A scene that used a
-  node group keeps its nodes after you remove the extra.
-- **From Symphony**: optional models for assisted tools (below).
-- **Find on GitHub**: node groups other people share. **Look on GitHub**
-  searches for them; nothing is sent to GitHub until you press it. Each
-  shows whether Symphony has **Approved** it (reviewed at that exact
-  version) or it's **Not reviewed**, and whether it **Uses AI**. Shared
-  node groups are data only (built-in nodes and their settings), so they
-  can't run code. **Add from a folder…** installs one from your computer.
-- **Make your own**: in the Node view, right-click a group and choose
-  **Save as extra…**. Put the folder it makes on GitHub as its own
-  repository and add the topic `symphony-extra`; it then shows up for
-  everyone under Find on GitHub. To have it marked Approved, open a pull
-  request adding it to `extras/approved.json` in Symphony's repository.
+Today you can share and download **node groups**: built-in nodes with
+their settings, keys and connections, so they can't run code. Downloaded
+ones are in **Insert → Extra tools** and in Search ("Add" and the name).
+A scene that used one keeps its nodes after you remove it. Your own
+nodes and plugins are planned.
 
-Installed node groups are in **Insert → Extra tools** and in Search
-("Add" and the group's name). New kinds of extras (your own nodes, and
-plugins that run safely in a sandbox) are planned.
+**Make your own**: in the Node view, right-click a group and choose
+**Save as extra…**. Put the folder it makes on GitHub as its own
+repository with the topic `symphony-extra`, and it shows up in everyone's
+Extra tools. To have it marked Approved, open a pull request adding it to
+`extras/approved.json` in Symphony's repository. **Add from a folder…**
+installs one from your computer, to try yours before you publish it.
 
 Symphony has no generative AI: it never makes art, colours or poses for
 you. It has one optional **assisted tool**, Height Map's **Estimate**,
 which uses a model to guess height from a picture. The model isn't
-included: download one from Extra tools → From Symphony if you want it,
-and remove it any time. It runs on your computer and never sends your work
+included: download one from **Extra tools** if you want it, and remove
+it any time. It runs on your computer and never sends your work
 anywhere.
 
 There are three sizes. **Small** (99 MB) is free for any use. **Base**

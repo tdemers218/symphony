@@ -4,7 +4,7 @@
 //! - runs here, on the processor, and never sends anything anywhere;
 //! - is downloaded only when the artist asks, from its own publisher,
 //!   checked against a pinned SHA-256, and can be removed again;
-//! - does nothing while Preferences → Extra tools → **Use no AI** is on
+//! - does nothing while Preferences → Drawing → **Use no AI** is on
 //!   (`set_enabled(false)`), which is the default.
 //!
 //! Symphony ships no model files. The app tells this crate where models
@@ -301,7 +301,7 @@ impl DepthMap {
 /// processor: call it from a worker thread.
 pub fn estimate_depth(rgb: &[u8], w: usize, h: usize) -> Result<DepthMap, String> {
     if !enabled() {
-        return Err("AI is off (Preferences → Extra tools → Use no AI).".into());
+        return Err("AI is off (Preferences → Drawing → Use no AI).".into());
     }
     if w == 0 || h == 0 || rgb.len() < w * h * 3 {
         return Err("The picture is empty.".into());
