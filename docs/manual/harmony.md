@@ -84,8 +84,8 @@ and shows where they are.
 - **Smart rigs**: Locked anchors that keep feet planted, Aim targets,
   two-bone smart joints and stretchy bones. See [Rigs](rigging.md).
 - **Motions on pegs**: Shake, Orbit, Bounce with squash, Pendulum, Spin, Spring
-  follow-through, Follow and Look at, keyable and combined, and **Bake to
-  keys**. See
+  follow-through, Follow, Look at and your own written in code, keyable
+  and combined, and **Bake to keys**. See
   [Motions](animating.md#motions).
 - **Code nodes**: write your own effect in a GLSL-like language, with
   keyable settings, a panel laid out by its comments and handles on the

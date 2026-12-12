@@ -87,6 +87,26 @@ These react to the rest of the scene (only in **Add motion**):
 
 A target can't be a peg this one carries, which would chase its own tail.
 
+#### Code motions
+
+**Add motion → Code…** writes your own motion in the same small language
+as [code nodes](nodes.md#code-nodes), and opens its code. Instead of
+`pixel`, a motion has any of these, each run once a frame:
+
+- `vec2 position()`: a move in pixels (y down), added to the peg's.
+- `float angle()`: degrees, around the pivot.
+- `vec2 scale()`: times the peg's scale, around the pivot (1 is
+  unchanged).
+- `float depth()`: added to its depth.
+
+`frame` counts frames from 1. Each `uniform` is a setting in the motion's
+section, which you can key like any other; the code's `@name` names the
+section. **Start from** has a few to begin with: Figure eight, Float,
+Heartbeat and Sway. Everything in the code editor works here too,
+including **Other tools** and the folder; `symphony code check` on a
+motion prints where it moves on a few frames. While the code has a
+mistake, the motion holds still.
+
 **Offset** shifts a cycle by some frames, so copies of one motion don't
 move together. **On** holds a motion still and keeps its settings. Key
 a motion's size (Width, Height, Angle, Speed, Amount) to start and stop

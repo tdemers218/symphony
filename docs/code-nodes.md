@@ -167,7 +167,8 @@ Symphony app's command line (the folder's AGENTS.md names the app's exact
 path):
 
 - `symphony code check node.glsl`: prints `Runs` and the settings, or
-  `node.glsl:LINE:COLUMN: message`. Exits 1 on a mistake.
+  `node.glsl:LINE:COLUMN: message`. Exits 1 on a mistake. For a motion,
+  it also prints where it moves on a few frames.
 - `symphony code render node.glsl in.png out.png [--frame 12] [--set
   name=value …] [--input2 other.png]`: runs the node on a picture and
   saves the result, to look at.
@@ -319,5 +320,101 @@ vec4 pixel(vec2 uv) {
     float light = 1.0 - smoothstep(radius * (1.0 - softness), radius, length(d));
     c.rgb *= mix(vec3(1.0 - darkness), tint, light);
     return c;
+}
+```
+
+## Motions on pegs
+
+The same language also writes a **motion**: movement a peg makes by
+itself, on top of its keys (Add motion → Code in the peg's Node
+Properties). Instead of `pixel`, a motion has any of these functions, each
+run once a frame, with no arguments:
+
+| Function | Returns | Added to the peg's |
+| --- | --- | --- |
+| `vec2 position()` | a move in stage pixels; y points down | position |
+| `float angle()` | degrees; positive turns clockwise on screen | angle, around its pivot |
+| `vec2 scale()` | 1 is unchanged | scale (multiplied), around its pivot |
+| `float depth()` | positive moves away from the camera | depth |
+
+Leave out any it doesn't need; it needs at least one. `frame` counts
+frames from 1; `time` counts seconds at 24 frames a second, so use
+`frame` for timing that must land on exact frames. There's no picture:
+`sample`, `uv`, `pos` and `size` don't apply. Settings (uniforms) work as
+in a code node, and the artist can key them.
+
+The artist can **Bake** a motion to plain keys, so keep it the same for
+the same frame: no state carried from one frame to the next.
+
+### Example motions
+
+#### Figure eight
+
+```glsl
+// @name Figure eight
+// @about Loops along a figure of eight.
+uniform float width = 80.0; // 0..400 @label Width
+uniform float period = 72.0; // 8..240 @label Frames per loop
+
+const float TAU = 6.2832;
+
+vec2 position() {
+    float a = frame / period * TAU;
+    return vec2(sin(a), sin(a * 2.0) * 0.5) * width;
+}
+```
+
+#### Float
+
+```glsl
+// @name Float
+// @about Bobs up and down and rocks a little, like something on water.
+uniform float height = 12.0; // 0..100 @label Height
+uniform float rock = 4.0; // 0..30 @label Rock @angle
+uniform float period = 60.0; // 8..240 @label Frames per bob
+
+const float TAU = 6.2832;
+
+vec2 position() {
+    return vec2(0.0, sin(frame / period * TAU) * height);
+}
+
+float angle() {
+    // A quarter cycle behind the bob, as a floating thing tips.
+    return sin(frame / period * TAU - 1.5708) * rock;
+}
+```
+
+#### Heartbeat
+
+```glsl
+// @name Heartbeat
+// @about Two quick beats, then a rest.
+uniform float strength = 0.15; // 0..0.5 @label Strength
+uniform float period = 24.0; // 8..96 @label Frames per beat
+
+float beat(float t) {
+    // A quick swell that fades.
+    return exp(-t * 18.0) * (1.0 - exp(-t * 60.0));
+}
+
+vec2 scale() {
+    float t = fract(frame / period);
+    float b = beat(t) + 0.6 * beat(max(t - 0.22, 0.0));
+    return vec2(1.0 + b * strength * 2.0);
+}
+```
+
+#### Sway
+
+```glsl
+// @name Sway
+// @about Sways like a plant in the wind, never quite repeating.
+uniform float amount = 8.0; // 0..45 @label Amount @angle
+uniform float speed = 1.0; // 0.1..4 @label Speed
+
+float angle() {
+    float t = frame * speed * 0.05;
+    return (sin(t) + 0.5 * sin(t * 2.3 + 1.0) + 0.25 * sin(t * 5.1 + 2.0)) / 1.75 * amount;
 }
 ```

@@ -5515,6 +5515,7 @@ version = "0.1.0-preview.5"
 dependencies = [
  "serde",
  "serde_json",
+ "symphony-code",
 ]
 
 [[package]]

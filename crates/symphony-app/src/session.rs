@@ -584,8 +584,16 @@ pub struct Session {
     /// A panel's "?" asked for the manual at this page and section; the
     /// app opens it on the next frame.
     pub manual_request: Option<(&'static str, Option<String>)>,
-    /// The code node whose code editor is open.
-    pub code_editor: Option<symphony_core::graph::NodeId>,
+    /// Whose code the code editor has open.
+    pub code_editor: Option<CodeTarget>,
+}
+
+/// Code the code editor can open: a code node's, or a peg's Code motion
+/// (the peg, and which of its motions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CodeTarget {
+    Node(symphony_core::graph::NodeId),
+    Motion(symphony_core::graph::NodeId, usize),
 }
 
 fn new_key() -> String {

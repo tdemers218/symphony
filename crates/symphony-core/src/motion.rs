@@ -13,8 +13,11 @@
 //! around its pivot. That is exactly what changing the peg's own X, Y,
 //! Rotation and Scale would do, so a baked motion matches the live one.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
 use crate::anim::Value;
-use crate::graph::NodeId;
+use crate::graph::{CodeNode, NodeId};
 use crate::math::Affine;
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +87,9 @@ pub enum MotionKind {
         /// Frames behind the target.
         delay: u32,
     },
+    /// Movement written in code (symphony_code's motion functions), with
+    /// settings set and keyed like a code node's.
+    Code(Box<CodeNode>),
     /// Turns to face another peg's pivot.
     LookAt {
         target: Option<NodeId>,
@@ -205,6 +211,14 @@ impl Motion {
         ]
     }
 
+    /// A Code motion that starts from the template.
+    pub fn code() -> Motion {
+        Motion::new(MotionKind::Code(Box::new(CodeNode {
+            source: symphony_code::MOTION_TEMPLATE.to_owned(),
+            ..CodeNode::default()
+        })))
+    }
+
     /// The motion's name, as menus show it.
     pub fn name(&self) -> &'static str {
         match self.kind {
@@ -216,6 +230,7 @@ impl Motion {
             MotionKind::Spring { .. } => "Spring",
             MotionKind::Follow { .. } => "Follow",
             MotionKind::LookAt { .. } => "Look at",
+            MotionKind::Code(_) => "Code",
         }
     }
 
@@ -299,6 +314,17 @@ impl Motion {
                     keys => (0..frame).map(|f| keys.at(f)).sum(),
                 } % 360.0;
             }
+            MotionKind::Code(code) => {
+                if let Ok(p) = compiled(&code.source) {
+                    let values = p.uniform_values(&|name| code.value_at(name, frame));
+                    // The graph doesn't know the scene's frame rate:
+                    // `time` counts at 24 (the guide says so).
+                    let m = p.run_motion(&values, frame as f32, 24.0);
+                    out.position = [m.position[0], m.position[1], m.depth];
+                    out.angle = m.angle;
+                    out.scale = m.scale;
+                }
+            }
             MotionKind::Spring { .. } | MotionKind::Follow { .. } | MotionKind::LookAt { .. } => {}
         }
         out
@@ -323,8 +349,29 @@ impl Motion {
             MotionKind::Spin { speed } => vec![speed],
             MotionKind::Spring { .. } => Vec::new(),
             MotionKind::Follow { amount, .. } | MotionKind::LookAt { amount, .. } => vec![amount],
+            MotionKind::Code(code) => code.keys.values().flatten().collect(),
         }
     }
+}
+
+/// A motion's code, compiled once and kept: motions run every frame.
+pub type Compiled = Result<Arc<symphony_code::Program>, symphony_code::Error>;
+
+pub fn compiled(source: &str) -> Compiled {
+    static CACHE: OnceLock<Mutex<HashMap<String, Compiled>>> = OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(found) = cache.get(source) {
+        return found.clone();
+    }
+    if cache.len() > 64 {
+        cache.clear();
+    }
+    let result = symphony_code::compile_motion(source).map(Arc::new);
+    cache.insert(source.to_owned(), result.clone());
+    result
 }
 
 /// Frames a spring replays to know where it is, from rest: each frame is
@@ -466,6 +513,35 @@ mod tests {
         }
         assert!(lagged && past, "lags, then overshoots");
         assert!((p[0] - 100.0).abs() < 0.01, "settles: {p:?}");
+    }
+
+    #[test]
+    fn a_code_motion_matches_its_built_in_twin() {
+        let pendulum = kind(2);
+        let code = Motion::new(MotionKind::Code(Box::new(CodeNode {
+            source: "uniform float swing = 20.0; // 0..90
+                     uniform float period = 36.0; // 4..240
+                     float angle() { return swing * sin(frame / period * 6.2831853); }"
+                .into(),
+            ..CodeNode::default()
+        })));
+        for f in 0..40 {
+            let (a, b) = (pendulum.offset(f).angle, code.offset(f).angle);
+            assert!((a - b).abs() < 1e-3, "frame {f}: {a} vs {b}");
+        }
+        // A keyed setting animates it.
+        let mut keyed = code.clone();
+        if let MotionKind::Code(c) = &mut keyed.kind {
+            c.set("swing", [0.0; 4], 9, true);
+        }
+        assert!(keyed.has_key(9));
+        assert_eq!(keyed.offset(9).angle, 0.0);
+        // Code with a mistake stands still.
+        let broken = Motion::new(MotionKind::Code(Box::new(CodeNode {
+            source: "float angle() { return nope; }".into(),
+            ..CodeNode::default()
+        })));
+        assert_eq!(broken.offset(5), Offset::default());
     }
 
     #[test]

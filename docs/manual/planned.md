@@ -51,10 +51,9 @@ Static colours stay the default; everything below is optional.
 
 ## Animation and rigs
 
-- **More motions on pegs**: your own motion written in code like a
-  [code node](nodes.md#code-nodes), and an expression on any function.
-  ([Orbit, Bounce, Pendulum, Spin, Spring, Follow, Look at and Bake are
-  in](animating.md#motions).)
+- **Expressions** on any peg function: a one-line formula instead of
+  keys, like Harmony's expression columns. ([Motions, including your own
+  in code, are in](animating.md#motions).)
 - **Library**: templates and symbols, and drawing substitution by role
   (mouth shapes, hands).
 - **Curve, Envelope and other deformers**.

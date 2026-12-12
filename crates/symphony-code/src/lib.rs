@@ -253,7 +253,53 @@ struct FnDef {
 pub struct Program {
     pub uniforms: Vec<Uniform>,
     pub meta: Meta,
-    pixel: Arc<FnDef>,
+    /// A code node's `pixel`; None in a peg motion.
+    pixel: Option<Arc<FnDef>>,
+    /// A peg motion's functions, as in [`MOTION`]: position, angle,
+    /// scale, depth.
+    moves: [Option<Arc<FnDef>>; 4],
+}
+
+/// What code is for: a code node (a `pixel` function) or a motion on a
+/// peg (any of [`MOTION`]'s functions).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Pixel,
+    Motion,
+}
+
+/// A peg motion's functions: name, what it returns, and the line that
+/// shows how it's written. Each is optional; a motion needs one.
+pub const MOTION: [(&str, Ty, &str); 4] = [
+    ("position", Ty::Vec2, "vec2 position()"),
+    ("angle", Ty::Float, "float angle()"),
+    ("scale", Ty::Vec2, "vec2 scale()"),
+    ("depth", Ty::Float, "float depth()"),
+];
+
+/// What a motion's code gives on one frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moved {
+    /// Added to the peg's position, in stage pixels (y down).
+    pub position: [f32; 2],
+    /// Added to its angle, in degrees (positive turns clockwise on
+    /// screen).
+    pub angle: f32,
+    /// Times its scale.
+    pub scale: [f32; 2],
+    /// Added to its depth.
+    pub depth: f32,
+}
+
+impl Default for Moved {
+    fn default() -> Self {
+        Moved {
+            position: [0.0; 2],
+            angle: 0.0,
+            scale: [1.0; 2],
+            depth: 0.0,
+        }
+    }
 }
 
 // ---- Lexer ------------------------------------------------------------------
@@ -655,7 +701,7 @@ impl<'s> Compiler<'s> {
 
     // ---- Top level ----
 
-    fn program(mut self) -> R<Program> {
+    fn program(mut self, entry: Option<Entry>) -> R<Program> {
         while *self.peek() != Tok::End {
             if matches!(self.peek(), Tok::Id(s) if s == "uniform" || s == "const") {
                 self.uniform()?;
@@ -663,28 +709,55 @@ impl<'s> Compiler<'s> {
                 self.function()?;
             }
         }
-        let pixel = self
-            .funcs
-            .iter()
-            .find(|f| f.name == "pixel")
-            .cloned()
-            .ok_or(Error {
-                line: 1,
-                column: 1,
-                message: "The code needs a pixel function: vec4 pixel(vec2 uv) { … }".into(),
-            })?;
-        if pixel.ret != Ty::Vec4 || !(pixel.params.is_empty() || pixel.params == [Ty::Vec2]) {
-            return Err(Error {
-                line: 1,
-                column: 1,
-                message: "pixel must be written vec4 pixel(vec2 uv).".into(),
-            });
-        }
+        let at_start = |message: String| Error {
+            line: 1,
+            column: 1,
+            message,
+        };
+        let find = |name: &str| self.funcs.iter().find(|f| f.name == name).cloned();
+        let pixel = find("pixel");
+        let moves = MOTION.map(|(name, ..)| find(name));
+        // Either kind: whichever the code has.
+        let entry = entry.unwrap_or(if pixel.is_none() && moves.iter().any(Option::is_some) {
+            Entry::Motion
+        } else {
+            Entry::Pixel
+        });
+        let (pixel, moves) = match entry {
+            Entry::Pixel => {
+                let pixel = pixel.ok_or_else(|| {
+                    at_start("The code needs a pixel function: vec4 pixel(vec2 uv) { … }".into())
+                })?;
+                if pixel.ret != Ty::Vec4 || !(pixel.params.is_empty() || pixel.params == [Ty::Vec2])
+                {
+                    return Err(at_start(
+                        "pixel must be written vec4 pixel(vec2 uv).".into(),
+                    ));
+                }
+                (Some(pixel), Default::default())
+            }
+            Entry::Motion => {
+                if moves.iter().all(Option::is_none) {
+                    return Err(at_start(
+                        "A motion needs at least one of: vec2 position(), float angle(), \
+                         vec2 scale(), float depth()."
+                            .into(),
+                    ));
+                }
+                for (f, (_, ty, written)) in moves.iter().zip(MOTION) {
+                    if let Some(f) = f.as_ref().filter(|f| f.ret != ty || !f.params.is_empty()) {
+                        return Err(at_start(format!("{} must be written {written}.", f.name)));
+                    }
+                }
+                (None, moves)
+            }
+        };
         let (meta, _) = read_meta(self.src);
         Ok(Program {
             uniforms: self.uniforms,
             meta,
             pixel,
+            moves,
         })
     }
 
@@ -1790,8 +1863,19 @@ fn parse_range(comment: &str) -> Option<(f32, f32)> {
     (lo < hi).then_some((lo, hi))
 }
 
-/// Check and compile code. The error points at the line to fix.
+/// Check and compile a code node. The error points at the line to fix.
 pub fn compile(source: &str) -> Result<Program, Error> {
+    compile_as(source, Some(Entry::Pixel))
+}
+
+/// Check and compile a motion on a peg.
+pub fn compile_motion(source: &str) -> Result<Program, Error> {
+    compile_as(source, Some(Entry::Motion))
+}
+
+/// Check and compile `source` as `entry`, or as whichever kind it is
+/// (a motion when it has motion functions and no `pixel`).
+pub fn compile_as(source: &str, entry: Option<Entry>) -> Result<Program, Error> {
     let toks = lex(source)?;
     Compiler {
         src: source,
@@ -1803,7 +1887,7 @@ pub fn compile(source: &str) -> Result<Program, Error> {
         locals: 0,
         ret: Ty::Vec4,
     }
-    .program()
+    .program(entry)
 }
 
 impl Program {
@@ -1827,10 +1911,50 @@ impl Program {
             .collect()
     }
 
+    /// Is it a motion on a peg (not a code node)?
+    pub fn is_motion(&self) -> bool {
+        self.pixel.is_none()
+    }
+
+    /// A motion's offsets on `frame`. Values that aren't finite count as
+    /// none. `time` counts seconds at `fps`.
+    pub fn run_motion(&self, uniforms: &[V], frame: f32, fps: f32) -> Moved {
+        let mut env = empty_env();
+        env.uniforms = uniforms;
+        env.frame = frame;
+        env.time = (frame - 1.0) / if fps > 0.0 { fps } else { 24.0 };
+        let mut run = |i: usize| {
+            self.moves[i].as_ref().map(|f| {
+                env.steps = 0;
+                env.locals.clear();
+                env.base = 0;
+                call_fn(f, &[], &mut env)
+            })
+        };
+        let ok = |v: f32, or: f32| if v.is_finite() { v } else { or };
+        let mut out = Moved::default();
+        if let Some(v) = run(0) {
+            out.position = [ok(v[0], 0.0), ok(v[1], 0.0)];
+        }
+        if let Some(v) = run(1) {
+            out.angle = ok(v[0], 0.0);
+        }
+        if let Some(v) = run(2) {
+            out.scale = [ok(v[0], 1.0), ok(v[1], 1.0)];
+        }
+        if let Some(v) = run(3) {
+            out.depth = ok(v[0], 0.0);
+        }
+        out
+    }
+
     /// Run the code for every pixel of `inputs.image` into `out`
-    /// (premultiplied RGBA, the same size).
+    /// (premultiplied RGBA, the same size). A motion does nothing here.
     pub fn run(&self, inputs: &Inputs, uniforms: &[V], out: &mut [u8]) {
         use rayon::prelude::*;
+        let Some(pixel) = &self.pixel else {
+            return;
+        };
         let (w, h) = (inputs.image.width as usize, inputs.image.height as usize);
         if out.len() < w * h * 4 || w == 0 {
             return;
@@ -1863,7 +1987,7 @@ impl Program {
                     env.locals.clear();
                     env.base = 0;
                     let uv = env.uv;
-                    let c = call_fn(&self.pixel, &[Box::new(move |_: &mut Env| uv)], &mut env);
+                    let c = call_fn(pixel, &[Box::new(move |_: &mut Env| uv)], &mut env);
                     let a = if c[3].is_finite() {
                         c[3].clamp(0.0, 1.0)
                     } else {
@@ -2037,9 +2161,142 @@ vec4 pixel(vec2 uv) {
     ),
 ];
 
+/// Code a new motion starts with: a gentle float, to show the shape.
+pub const MOTION_TEMPLATE: &str =
+    "// A motion on a peg. Each function runs once a frame and is added
+// to the peg's own position, angle, scale and depth. Leave out any you
+// don't need. frame counts frames from 1.
+uniform float height = 20.0; // 0..200 @label Height
+uniform float period = 48.0; // 4..240 @label Frames per cycle
+
+const float TAU = 6.2832;
+
+vec2 position() {
+    return vec2(0.0, sin(frame / period * TAU) * height);
+}
+";
+
+/// Working motions, for **Start from** and the guide.
+pub const MOTION_EXAMPLES: [(&str, &str); 4] = [
+    (
+        "Figure eight",
+        "// @name Figure eight
+// @about Loops along a figure of eight.
+uniform float width = 80.0; // 0..400 @label Width
+uniform float period = 72.0; // 8..240 @label Frames per loop
+
+const float TAU = 6.2832;
+
+vec2 position() {
+    float a = frame / period * TAU;
+    return vec2(sin(a), sin(a * 2.0) * 0.5) * width;
+}
+",
+    ),
+    (
+        "Float",
+        "// @name Float
+// @about Bobs up and down and rocks a little, like something on water.
+uniform float height = 12.0; // 0..100 @label Height
+uniform float rock = 4.0; // 0..30 @label Rock @angle
+uniform float period = 60.0; // 8..240 @label Frames per bob
+
+const float TAU = 6.2832;
+
+vec2 position() {
+    return vec2(0.0, sin(frame / period * TAU) * height);
+}
+
+float angle() {
+    // A quarter cycle behind the bob, as a floating thing tips.
+    return sin(frame / period * TAU - 1.5708) * rock;
+}
+",
+    ),
+    (
+        "Heartbeat",
+        "// @name Heartbeat
+// @about Two quick beats, then a rest.
+uniform float strength = 0.15; // 0..0.5 @label Strength
+uniform float period = 24.0; // 8..96 @label Frames per beat
+
+float beat(float t) {
+    // A quick swell that fades.
+    return exp(-t * 18.0) * (1.0 - exp(-t * 60.0));
+}
+
+vec2 scale() {
+    float t = fract(frame / period);
+    float b = beat(t) + 0.6 * beat(max(t - 0.22, 0.0));
+    return vec2(1.0 + b * strength * 2.0);
+}
+",
+    ),
+    (
+        "Sway",
+        "// @name Sway
+// @about Sways like a plant in the wind, never quite repeating.
+uniform float amount = 8.0; // 0..45 @label Amount @angle
+uniform float speed = 1.0; // 0.1..4 @label Speed
+
+float angle() {
+    float t = frame * speed * 0.05;
+    return (sin(t) + 0.5 * sin(t * 2.3 + 1.0) + 0.25 * sin(t * 5.1 + 2.0)) / 1.75 * amount;
+}
+",
+    ),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_motion_runs_its_functions_and_leaves_out_the_rest() {
+        let p = compile_motion(
+            "uniform float h = 10.0; // 0..100
+             vec2 position() { return vec2(frame, -h); }
+             float depth() { return 2.0; }",
+        )
+        .expect("a motion");
+        assert!(p.is_motion());
+        let values = p.uniform_values(&|_| None);
+        let m = p.run_motion(&values, 3.0, 24.0);
+        assert_eq!(m.position, [3.0, -10.0]);
+        assert_eq!((m.angle, m.scale, m.depth), (0.0, [1.0, 1.0], 2.0));
+        // Either kind finds it's a motion; as a code node it isn't one.
+        assert!(compile_as("float angle() { return 1.0; }", None)
+            .unwrap()
+            .is_motion());
+        assert!(compile("float angle() { return 1.0; }").is_err());
+    }
+
+    #[test]
+    fn a_motion_says_what_it_needs() {
+        let e = compile_motion("float wobble() { return 1.0; }")
+            .err()
+            .unwrap();
+        assert!(e.message.contains("at least one of"), "{e}");
+        let e = compile_motion("float position() { return 1.0; }")
+            .err()
+            .unwrap();
+        assert!(e.message.contains("vec2 position()"), "{e}");
+    }
+
+    #[test]
+    fn every_motion_example_runs() {
+        let examples = [("Template", MOTION_TEMPLATE)]
+            .into_iter()
+            .chain(MOTION_EXAMPLES);
+        for (name, src) in examples {
+            let p = compile_motion(src).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let values = p.uniform_values(&|_| None);
+            let moved: Vec<Moved> = (1..48)
+                .map(|f| p.run_motion(&values, f as f32, 24.0))
+                .collect();
+            assert!(moved.windows(2).any(|w| w[0] != w[1]), "{name} moves");
+        }
+    }
 
     fn run_one(src: &str, input: [u8; 4]) -> [u8; 4] {
         let p = compile(src).unwrap_or_else(|e| panic!("{e}"));

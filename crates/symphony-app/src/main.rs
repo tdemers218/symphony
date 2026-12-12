@@ -1073,7 +1073,7 @@ impl SymphonyApp {
                         s.fit_tool_to_context();
                     }
                     if mode != "spotlight" {
-                        s.code_editor = Some(code);
+                        s.code_editor = Some(session::CodeTarget::Node(code));
                     }
                 }
             }
@@ -1086,8 +1086,16 @@ impl SymphonyApp {
                     let linked = std::env::var("SYMPHONY_SHOT_MOTION").is_ok_and(|v| v == "linked");
                     if let symphony_core::graph::NodeKind::Peg(p) = &mut kind {
                         use symphony_core::motion::Motion;
+                        let mode = std::env::var("SYMPHONY_SHOT_MOTION").unwrap_or_default();
+                        // =code: the Float example as a Code motion, its code open.
+                        if mode == "code" {
+                            let mut m = Motion::code();
+                            if let symphony_core::motion::MotionKind::Code(c) = &mut m.kind {
+                                c.source = symphony_code::MOTION_EXAMPLES[1].1.to_owned();
+                            }
+                            p.motions = vec![m];
                         // =shake: a Shake and a Bounce.
-                        if std::env::var("SYMPHONY_SHOT_MOTION").is_ok_and(|v| v == "shake") {
+                        } else if mode == "shake" {
                             p.motions.insert(0, Motion::defaults()[0].clone());
                         } else if linked {
                             let [spring, _, look] = Motion::linked_defaults();
@@ -1099,6 +1107,9 @@ impl SymphonyApp {
                     views::node::insert_near(&mut s, node, kind);
                     if let Some(peg) = s.doc.graph.input(node, 0) {
                         s.select_graph_node(peg, false);
+                        if std::env::var("SYMPHONY_SHOT_MOTION").is_ok_and(|v| v == "code") {
+                            s.code_editor = Some(session::CodeTarget::Motion(peg, 0));
+                        }
                     }
                     s.frame = 5;
                 }
@@ -3849,7 +3860,7 @@ impl SymphonyApp {
                     "node create insert effect time posterize twos threes hold step stutter \
                      offset delay retime"
                 }
-                NodeKind::Peg(p) if p.motions.first().is_some_and(|m| !m.is_linked()) => {
+                NodeKind::Peg(p) if !p.motions.is_empty() && name != "Peg" => {
                     use symphony_core::motion::MotionKind;
                     match p.motions[0].kind {
                         MotionKind::Shake(_) => {

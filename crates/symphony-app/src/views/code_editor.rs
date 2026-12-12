@@ -16,11 +16,12 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, text::LayoutJob, text_selection::CCursorRange, Key, Modifiers};
 use symphony_code::tools::{self, Kind};
-use symphony_core::graph::{NodeId, NodeKind};
+use symphony_core::graph::NodeKind;
 use symphony_core::history::Edit;
+use symphony_core::motion::MotionKind;
 use symphony_ui::theme;
 
-use crate::session::Session;
+use crate::session::{CodeTarget, Session};
 
 /// Code reads best a little larger than the interface's small text.
 fn font() -> egui::FontId {
@@ -288,17 +289,39 @@ fn signature(ui: &egui::Ui, sig: &str, arg: Option<usize>) -> LayoutJob {
     job
 }
 
+/// The node's name and the code `target` has now; None when it's gone.
+fn source_of(s: &Session, target: CodeTarget) -> Option<(String, String)> {
+    match target {
+        CodeTarget::Node(id) => s.doc.graph.node(id).and_then(|n| match &n.kind {
+            NodeKind::Code(code) => Some((n.name.clone(), code.source.clone())),
+            _ => None,
+        }),
+        CodeTarget::Motion(id, i) => s.doc.graph.node(id).and_then(|n| match &n.kind {
+            NodeKind::Peg(p) | NodeKind::Skeleton(p) => match &p.motions.get(i)?.kind {
+                MotionKind::Code(code) => Some((n.name.clone(), code.source.clone())),
+                _ => None,
+            },
+            _ => None,
+        }),
+    }
+}
+
+/// `text` compiled as what `target` runs: a code node or a motion.
+fn check(target: CodeTarget, text: &str) -> symphony_core::motion::Compiled {
+    match target {
+        CodeTarget::Node(_) => symphony_render::code::compiled(text),
+        CodeTarget::Motion(..) => symphony_core::motion::compiled(text),
+    }
+}
+
 pub fn show(ctx: &egui::Context, s: &mut Session) {
-    let Some(id) = s.code_editor else { return };
-    let Some((name, source)) = s.doc.graph.node(id).and_then(|n| match &n.kind {
-        NodeKind::Code(code) => Some((n.name.clone(), code.source.clone())),
-        _ => None,
-    }) else {
+    let Some(target) = s.code_editor else { return };
+    let Some((name, source)) = source_of(s, target) else {
         s.code_editor = None;
         return;
     };
-    let key = egui::Id::unique("code-editor").with(id);
-    let edit_id = egui::Id::unique("code-editor-text").with(id);
+    let key = egui::Id::unique("code-editor").with(target);
+    let edit_id = egui::Id::unique("code-editor-text").with(target);
     let mut ed: EditorText = ctx.data(|d| d.get_temp(key)).unwrap_or_default();
     if ed.synced != source {
         // Opened, undone or changed elsewhere: show what the node has.
@@ -321,14 +344,18 @@ pub fn show(ctx: &egui::Context, s: &mut Session) {
         ed.note = Some("Took the new node.glsl from the folder.".into());
     }
     keys(ctx, edit_id, &mut ed, now);
-    let compiled = symphony_render::code::compiled(&ed.text);
+    let compiled = check(target, &ed.text);
     let mistake = compiled
         .as_ref()
         .err()
         .map(|e| (e.clone(), error_at(&ed.text, e)));
     let mut open = true;
     let mut manual = false;
-    egui::Window::new(format!("{name} · code"))
+    let title = match target {
+        CodeTarget::Node(_) => format!("{name} · code"),
+        CodeTarget::Motion(..) => format!("{name} · motion code"),
+    };
+    egui::Window::new(title)
         .id(egui::Id::unique("code-editor-window"))
         .open(&mut open)
         .collapsible(false)
@@ -337,7 +364,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session) {
         .default_pos(ctx.content_rect().center())
         .default_size([600.0, 520.0])
         .show(ctx, |ui| {
-            toolbar(ui, s, id, edit_id, &mut ed, now, &mut manual);
+            toolbar(ui, s, target, edit_id, &mut ed, now, &mut manual);
             if let Some(note) = &ed.note {
                 ui.label(
                     egui::RichText::new(note)
@@ -391,8 +418,8 @@ pub fn show(ctx: &egui::Context, s: &mut Session) {
     if let Some(at) = ed.edited_at {
         if now - at >= 0.4 {
             ed.edited_at = None;
-            if ed.text != ed.synced && symphony_render::code::compiled(&ed.text).is_ok() {
-                apply_code(s, id, &ed.synced, &ed.text);
+            if ed.text != ed.synced && check(target, &ed.text).is_ok() {
+                apply_code(s, target, &ed.synced, &ed.text);
                 ed.synced = ed.text.clone();
                 if let Some(f) = &ed.folder {
                     write_in_background(f.file(), ed.text.clone());
@@ -403,7 +430,10 @@ pub fn show(ctx: &egui::Context, s: &mut Session) {
         }
     }
     if manual {
-        s.manual_request = Some(("nodes", Some(symphony_manual::anchor("Code nodes"))));
+        s.manual_request = Some(match target {
+            CodeTarget::Node(_) => ("nodes", Some(symphony_manual::anchor("Code nodes"))),
+            CodeTarget::Motion(..) => ("animating", Some(symphony_manual::anchor("Code motions"))),
+        });
     }
     if open {
         ctx.data_mut(|d| d.insert_temp(key, ed));
@@ -416,12 +446,32 @@ pub fn show(ctx: &egui::Context, s: &mut Session) {
     }
 }
 
-/// Put working code on the node as one undo step. A node still named
-/// "Code", or after the old code's `@name`, takes the new code's name.
-fn apply_code(s: &mut Session, id: NodeId, old: &str, new: &str) {
+/// Put working code on the node as one undo step. A code node still
+/// named "Code", or after the old code's `@name`, takes the new code's
+/// name.
+fn apply_code(s: &mut Session, target: CodeTarget, old: &str, new: &str) {
+    let id = match target {
+        CodeTarget::Node(id) | CodeTarget::Motion(id, _) => id,
+    };
     let Some(before) = s.doc.graph.node(id).cloned() else {
         return;
     };
+    if let CodeTarget::Motion(_, i) = target {
+        let mut after = before.clone();
+        if let NodeKind::Peg(p) | NodeKind::Skeleton(p) = &mut after.kind {
+            if let Some(MotionKind::Code(code)) = p.motions.get_mut(i).map(|m| &mut m.kind) {
+                code.source = new.to_owned();
+            }
+        }
+        if after != before {
+            s.history.apply(
+                &mut s.doc,
+                "Edit motion code",
+                vec![Edit::SetNodeProperties { id, before, after }],
+            );
+        }
+        return;
+    }
     let name_of = |src: &str| {
         symphony_render::code::compiled(src)
             .ok()
@@ -456,14 +506,14 @@ fn write_in_background(path: PathBuf, text: String) {
 
 /// What an agent finds in the folder: what it is, how to check and try
 /// the code, then the whole language.
-fn agents_md() -> String {
+fn agents_md(motion: bool) -> String {
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "symphony".into());
     format!(
-        "# A Symphony code node
+        "# A Symphony {what}
 
-This folder holds one code node for an artist using Symphony. Edit
+This folder holds one {what} for an artist using Symphony. Edit
 `node.glsl`: Symphony reloads it each time it's saved, and the artist sees
 the result straight away. Keep the whole node in that one file, and talk
 to the artist in plain words: they may not code.
@@ -476,7 +526,12 @@ to the artist in plain words: they may not code.
 The language is below. Use only what it lists.
 
 {}",
-        symphony_code::guide::guide()
+        symphony_code::guide::guide(),
+        what = if motion {
+            "motion on a peg"
+        } else {
+            "code node"
+        },
     )
 }
 
@@ -484,10 +539,14 @@ The language is below. Use only what it lists.
 fn open_folder(
     ctx: &egui::Context,
     s: &Session,
-    id: NodeId,
+    target: CodeTarget,
     name: &str,
     code: &str,
 ) -> Result<Folder, String> {
+    let (id, motion) = match target {
+        CodeTarget::Node(id) => (id, None),
+        CodeTarget::Motion(id, i) => (id, Some(i)),
+    };
     let base = dirs::data_dir()
         .ok_or("There's no folder for Symphony's data on this computer.")?
         .join("Symphony")
@@ -502,17 +561,30 @@ fn open_folder(
             }
         })
         .collect();
-    let path = base.join(format!("{} {}", clean.trim(), id.0));
+    let path = base.join(match motion {
+        None => format!("{} {}", clean.trim(), id.0),
+        Some(i) => format!("{} {} motion {}", clean.trim(), id.0, i + 1),
+    });
     std::fs::create_dir_all(&path).map_err(|e| format!("Couldn't make {}: {e}", path.display()))?;
     let write = |file: &str, text: &str| {
         std::fs::write(path.join(file), text).map_err(|e| format!("Couldn't write {file}: {e}"))
     };
     write("node.glsl", code)?;
-    write("AGENTS.md", &agents_md())?;
+    write("AGENTS.md", &agents_md(motion.is_some()))?;
     // Claude Code reads CLAUDE.md; it points at the same guide.
     write("CLAUDE.md", "@AGENTS.md\n")?;
     // The picture the node gets now, rendered off the UI thread: the scene
-    // with this node switched off, so the agent sees its input.
+    // with this node switched off, so the agent sees its input. A motion
+    // has no picture.
+    if motion.is_some() {
+        let folder = Folder {
+            path,
+            incoming: Arc::new(Mutex::new(None)),
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        watch(ctx.clone(), &folder);
+        return Ok(folder);
+    }
     let mut doc = s.doc.clone();
     if let Some(n) = doc.graph.node_mut(id) {
         n.enabled = false;
@@ -574,7 +646,7 @@ fn reveal(path: &Path) {
 fn other_tools_menu(
     ui: &mut egui::Ui,
     s: &Session,
-    id: NodeId,
+    target: CodeTarget,
     edit_id: egui::Id,
     ed: &mut EditorText,
     now: f64,
@@ -588,7 +660,7 @@ fn other_tools_menu(
             )
             .clicked()
         {
-            let mistake = symphony_code::compile(&ed.text).err();
+            let mistake = check(target, &ed.text).err();
             ctx.copy_text(symphony_code::guide::request(&ed.text, mistake.as_ref()));
             ed.note = Some("Copied the code, with the guide to the language.".into());
             ui.close();
@@ -601,7 +673,7 @@ fn other_tools_menu(
             match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
                 Ok(answer) if !answer.trim().is_empty() => {
                     let code = symphony_code::guide::extract(&answer);
-                    ed.note = Some(match symphony_code::compile(&code) {
+                    ed.note = Some(match check(target, &code) {
                         Ok(_) => "Took the pasted code. Undo brings the old code back.".into(),
                         Err(e) => format!(
                             "Took the pasted code, but it has a mistake ({e})."
@@ -631,8 +703,8 @@ fn other_tools_menu(
                     )
                     .clicked()
                 {
-                    let name = s.doc.graph.node(id).map_or("Code".into(), |n| n.name.clone());
-                    match open_folder(&ctx, s, id, &name, &ed.text) {
+                    let name = source_of(s, target).map_or("Code".into(), |(n, _)| n);
+                    match open_folder(&ctx, s, target, &name, &ed.text) {
                         Ok(folder) => {
                             reveal(&folder.path);
                             ed.note = Some(format!(
@@ -679,7 +751,7 @@ fn other_tools_menu(
 fn toolbar(
     ui: &mut egui::Ui,
     s: &Session,
-    id: NodeId,
+    target: CodeTarget,
     edit_id: egui::Id,
     ed: &mut EditorText,
     now: f64,
@@ -687,14 +759,28 @@ fn toolbar(
 ) {
     let ctx = ui.ctx().clone();
     ui.horizontal(|ui| {
+        let motion = matches!(target, CodeTarget::Motion(..));
         ui.menu_button("Start from", |ui| {
-            if ui.button("Empty node").clicked() {
-                ed.text = symphony_code::TEMPLATE.to_owned();
+            let (empty, template, examples): (_, _, &[(&str, &str)]) = if motion {
+                (
+                    "Empty motion",
+                    symphony_code::MOTION_TEMPLATE,
+                    &symphony_code::MOTION_EXAMPLES,
+                )
+            } else {
+                (
+                    "Empty node",
+                    symphony_code::TEMPLATE,
+                    &symphony_code::EXAMPLES,
+                )
+            };
+            if ui.button(empty).clicked() {
+                ed.text = template.to_owned();
                 ed.edited_at = Some(now);
                 ui.close();
             }
             ui.separator();
-            for (example, src) in symphony_code::EXAMPLES {
+            for &(example, src) in examples {
                 if ui.button(example).clicked() {
                     ed.text = src.to_owned();
                     ed.edited_at = Some(now);
@@ -755,11 +841,15 @@ fn toolbar(
                 );
             }
         }
-        other_tools_menu(ui, s, id, edit_id, ed, now);
+        other_tools_menu(ui, s, target, edit_id, ed, now);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             *manual = ui
                 .small_button("?")
-                .on_hover_text("Open the manual at Code nodes")
+                .on_hover_text(if motion {
+                    "Open the manual at Code motions"
+                } else {
+                    "Open the manual at Code nodes"
+                })
                 .clicked();
         });
     });
@@ -1011,18 +1101,44 @@ mod tests {
             crate::views::node::code_node(symphony_code::TEMPLATE),
         );
         let spot = symphony_code::EXAMPLES[7].1;
-        apply_code(&mut s, id, symphony_code::TEMPLATE, spot);
+        apply_code(&mut s, CodeTarget::Node(id), symphony_code::TEMPLATE, spot);
         assert_eq!(s.doc.graph.node(id).unwrap().name, "Spotlight");
         s.history.undo(&mut s.doc);
         assert_eq!(s.doc.graph.node(id).unwrap().name, "Code");
         if let Some(n) = s.doc.graph.node_mut(id) {
             n.name = "Moonlight".into();
         }
-        apply_code(&mut s, id, symphony_code::TEMPLATE, spot);
+        apply_code(&mut s, CodeTarget::Node(id), symphony_code::TEMPLATE, spot);
         assert_eq!(s.doc.graph.node(id).unwrap().name, "Moonlight");
     }
 
     /// What an agent saves in the folder comes back to the editor.
+    /// A peg's Code motion is edited in place, one undo step, and the
+    /// editor checks it as a motion, not a code node.
+    #[test]
+    fn a_code_motion_takes_new_code() {
+        let mut s = Session::new_scene();
+        let mut peg = symphony_core::graph::PegParams::default();
+        peg.motions.push(symphony_core::motion::Motion::code());
+        let id = s.doc.graph.add("Peg", NodeKind::Peg(peg));
+        let target = CodeTarget::Motion(id, 0);
+        let float = symphony_code::MOTION_EXAMPLES[1].1;
+        assert!(check(target, float).is_ok());
+        assert!(check(CodeTarget::Node(id), float).is_err());
+        apply_code(&mut s, target, symphony_code::MOTION_TEMPLATE, float);
+        assert_eq!(source_of(&s, target).unwrap().1, float);
+        assert_eq!(
+            s.doc.graph.node(id).unwrap().name,
+            "Peg",
+            "a peg keeps its name"
+        );
+        s.history.undo(&mut s.doc);
+        assert_eq!(
+            source_of(&s, target).unwrap().1,
+            symphony_code::MOTION_TEMPLATE
+        );
+    }
+
     #[test]
     fn a_watched_folder_brings_saved_code_back() {
         let dir = std::env::temp_dir().join(format!("symphony-watch-{}", std::process::id()));
@@ -1047,7 +1163,8 @@ mod tests {
         }
         folder.stop.store(true, Ordering::Relaxed);
         assert_eq!(got.as_deref(), Some("new"));
-        assert!(agents_md().contains("code check node.glsl"));
+        assert!(agents_md(false).contains("code check node.glsl"));
+        assert!(agents_md(true).contains("motion on a peg"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

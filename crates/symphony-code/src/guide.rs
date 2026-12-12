@@ -11,7 +11,7 @@
 //! a folder made for an agent gets it as AGENTS.md.
 
 use crate::tools::{Group, Kind, HELP};
-use crate::{Error, EXAMPLES, MAX_INPUTS};
+use crate::{Error, EXAMPLES, MAX_INPUTS, MOTION_EXAMPLES};
 
 /// Where the guide is published.
 pub const GUIDE_URL: &str = "https://tdemers218.github.io/symphony/code-nodes.md";
@@ -117,7 +117,8 @@ Symphony app's command line (the folder's AGENTS.md names the app's exact
 path):
 
 - `symphony code check node.glsl`: prints `Runs` and the settings, or
-  `node.glsl:LINE:COLUMN: message`. Exits 1 on a mistake.
+  `node.glsl:LINE:COLUMN: message`. Exits 1 on a mistake. For a motion,
+  it also prints where it moves on a few frames.
 - `symphony code render node.glsl in.png out.png [--frame 12] [--set
   name=value …] [--input2 other.png]`: runs the node on a picture and
   saves the result, to look at.
@@ -125,6 +126,30 @@ path):
 
 Symphony reloads node.glsl whenever it changes, so the artist sees each
 version as soon as it's saved.
+";
+
+const MOTIONS: &str = "## Motions on pegs
+
+The same language also writes a **motion**: movement a peg makes by
+itself, on top of its keys (Add motion → Code in the peg's Node
+Properties). Instead of `pixel`, a motion has any of these functions, each
+run once a frame, with no arguments:
+
+| Function | Returns | Added to the peg's |
+| --- | --- | --- |
+| `vec2 position()` | a move in stage pixels; y points down | position |
+| `float angle()` | degrees; positive turns clockwise on screen | angle, around its pivot |
+| `vec2 scale()` | 1 is unchanged | scale (multiplied), around its pivot |
+| `float depth()` | positive moves away from the camera | depth |
+
+Leave out any it doesn't need; it needs at least one. `frame` counts
+frames from 1; `time` counts seconds at 24 frames a second, so use
+`frame` for timing that must land on exact frames. There's no picture:
+`sample`, `uv`, `pos` and `size` don't apply. Settings (uniforms) work as
+in a code node, and the artist can key them.
+
+The artist can **Bake** a motion to plain keys, so keep it the same for
+the same frame: no state carried from one frame to the next.
 ";
 
 /// The whole language, for an assistant: rules, every built-in, the
@@ -153,6 +178,15 @@ pub fn guide() -> String {
     for (name, src) in EXAMPLES {
         out.push_str(&format!(
             "\n### {name}\n\n```glsl\n{}\n```\n",
+            src.trim_end()
+        ));
+    }
+    out.push('\n');
+    out.push_str(MOTIONS);
+    out.push_str("\n### Example motions\n");
+    for (name, src) in MOTION_EXAMPLES {
+        out.push_str(&format!(
+            "\n#### {name}\n\n```glsl\n{}\n```\n",
             src.trim_end()
         ));
     }
@@ -229,6 +263,10 @@ mod tests {
         for (name, src) in EXAMPLES {
             assert!(g.contains(&format!("### {name}")));
             crate::compile(src).expect(name);
+        }
+        for (name, src) in MOTION_EXAMPLES {
+            assert!(g.contains(&format!("#### {name}")));
+            crate::compile_motion(src).expect(name);
         }
         // The node in the guide's opening runs.
         let first = extract(INTRO);

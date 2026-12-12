@@ -46,7 +46,10 @@ Spring, Follow, Look at and Bake are in (`symphony-core/src/motion.rs`,
 too (`MotionKind::Shake`); scenes that kept it in the peg's old `shake`
 field load it as the first motion (`PegFile`). Wiggle is Shake. A spring replays
 the last 72 frames from rest, with springs above it left out of the
-replay, so chains stay linear in cost. Next: Code motions, expressions.
+replay, so chains stay linear in cost. Code motions are in too:
+`symphony_code::compile_motion` with `position/angle/scale/depth`
+functions, `MotionKind::Code(CodeNode)`, and the code editor opens a
+`CodeTarget::Motion`. Next: expressions; sharing motions as extras.
 
 Pegs already are Symphony's motion nodes: they move what's under them,
 stack, key, follow Smart Charts and shake. So motion grows inside the
