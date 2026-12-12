@@ -35,6 +35,9 @@ node by name, such as **Add Peg** or **Add Blur**.
 reference of Harmony 27's nodes, so you can see what a Harmony node does
 and whether Symphony has it yet.
 
+The **Insert** menu adds the same nodes, in the same groups as the
+library.
+
 ## Connect nodes
 
 Outputs are at the bottom of a node, inputs at the top.
@@ -60,8 +63,8 @@ scene has a chart.
   one of them to move them all. Nearby nodes slide out of the way.
 - Hold `Shift` while moving a connected node to line its ports up with
   the nodes above and below.
-- **Arrange nodes** (`A` in the Symphony profile, or **View → Arrange
-  Nodes**) lays the graph out by signal flow. Undo restores the old
+- **Arrange nodes** (`A` in the Symphony profile, or **Edit → Arrange
+  nodes**) lays the graph out by signal flow. Undo restores the old
   positions.
 - Scroll to zoom around the pointer; drag empty space to pan. A minimap
   appears when the graph is bigger than the view. **Reset Node view**

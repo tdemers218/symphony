@@ -51,8 +51,8 @@ to pick up importer improvements.
 
 ## Harmony scenes
 
-**File → Import Harmony scene structure…** reads a standalone `.xstage`
-file and makes a new scene from it. Save it as a new Symphony project.
+**File → Import…** reads a standalone Harmony `.xstage` file and makes a
+new scene from it (save or close the current scene first). Save it as a new Symphony project.
 
 It brings in the scene's resolution, frame rate and length, the drawing
 layers and their exposures, and the order of drawings connected straight

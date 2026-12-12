@@ -118,6 +118,9 @@ pub struct Entry {
     pub key: String,
     /// Shortcut text to show, if any.
     pub shortcut: String,
+    /// Where it lives in the menus, such as "Edit → Group", so finding it
+    /// once teaches where it is (docs/DESIGN.md D3.23).
+    pub place: String,
 }
 
 impl Entry {
@@ -130,6 +133,7 @@ impl Entry {
             command,
             key: key.to_owned(),
             shortcut: String::new(),
+            place: String::new(),
         }
     }
 

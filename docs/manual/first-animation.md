@@ -69,14 +69,14 @@ even:
 
 - Redraw a pose: go to its frame and draw over it, or erase and redraw.
 - Add a drawing between two others: put the playhead on the first and
-  choose **Timing → Insert in-betweens**. The new frames come after the
+  choose **Scene → Insert in-betweens**. The new frames come after the
   playhead and the later drawings move along. See [Timing](timing.md).
 
 ## Save and export
 
 1. `Ctrl+S` saves. Symphony also autosaves every two minutes in case it
    closes unexpectedly.
-2. Choose **File → Export → Animated GIF...**.
+2. Choose **File → Export → Animated GIF…**.
 3. Click **Browse...** to choose where the file goes, check the **Export
    range** and **Resolution**, and click **Export**.
 

@@ -13,7 +13,7 @@ Name.symphony/
 ```
 
 Keep the folder together: copy, move or back up the whole `.symphony`
-folder. Open it with **File → Open...** or from **Recent projects** on
+folder. Open it with **File → Open…** or from **Recent projects** on
 the welcome screen.
 
 Projects record their format version. When the format changes, newer
@@ -51,7 +51,7 @@ autosaved; **Discard** throws it away.
 ## Undo
 
 Undo (`Ctrl+Z`) and redo (`Ctrl+Shift+Z`) cover drawing, timing, node and
-property edits. The **Edit** menu names what will be undone. **Edit → Undo
+property edits. The **Edit** menu names what will be undone. **Windows → Undo
 History** opens a list of this session's edits: click one to go back to
 that point, and click a later one to go forward again. The history
 starts fresh each time you open a scene.

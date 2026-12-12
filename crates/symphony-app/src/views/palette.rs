@@ -508,6 +508,13 @@ pub fn ui(
                             };
                             let right = rect.right() - 8.0;
                             let shortcut_w = if e.shortcut.is_empty() { 0.0 } else { 90.0 };
+                            // Where it lives in the menus when it has a
+                            // menu home (D3.23), else what kind it is.
+                            let (place, place_w) = if e.place.is_empty() {
+                                (e.kind.label(), 90.0)
+                            } else {
+                                (e.place.as_str(), 160.0)
+                            };
                             widgets::fitted_text(
                                 ui,
                                 p,
@@ -516,14 +523,17 @@ pub fn ui(
                                 &e.title,
                                 theme::body(),
                                 fg,
-                                rect.width() - 90.0 - shortcut_w,
+                                rect.width() - place_w - shortcut_w,
                             );
-                            p.text(
+                            widgets::fitted_text(
+                                ui,
+                                p,
                                 Pos2::new(right - shortcut_w, rect.center().y),
                                 Align2::RIGHT_CENTER,
-                                e.kind.label(),
+                                place,
                                 theme::dense(),
                                 fg2,
+                                place_w - 12.0,
                             );
                             if !e.shortcut.is_empty() {
                                 p.text(

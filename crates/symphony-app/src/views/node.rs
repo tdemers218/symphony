@@ -6127,6 +6127,35 @@ fn add_library_item(
     }
 }
 
+/// The Node Library's headings, in order. Insert shows the same groups in
+/// the same order (docs/DESIGN.md D3.22).
+pub const LIBRARY_GROUPS: [&str; 10] = [
+    "Artwork",
+    "Rigging",
+    "Motion",
+    "Compositing",
+    "Effects",
+    "Colour",
+    "Light and Detail",
+    "Matte",
+    "Stylize",
+    "Output",
+];
+
+/// The Node Library heading `kind` is under.
+pub fn library_group(kind: &NodeKind) -> &'static str {
+    library_details(kind).0
+}
+
+/// The nodes Insert offers under `group`, in the library's order. The
+/// drawing layer has its own line (Insert → Add drawing layer).
+pub fn insertable(group: &str) -> Vec<NodeKind> {
+    addable_nodes()
+        .chain([smart_chart()])
+        .filter(|kind| library_group(kind) == group)
+        .collect()
+}
+
 fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
     match kind {
         NodeKind::Drawing { .. } => (
@@ -6213,18 +6242,7 @@ pub fn library(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                 column: symphony_core::id::Id(0),
             };
             egui::ScrollArea::vertical().show(ui, |ui| {
-                for group in [
-                    "Artwork",
-                    "Rigging",
-                    "Motion",
-                    "Compositing",
-                    "Effects",
-                    "Colour",
-                    "Light and Detail",
-                    "Matte",
-                    "Stylize",
-                    "Output",
-                ] {
+                for group in LIBRARY_GROUPS {
                     let items: Vec<_> = std::iter::once(drawing.clone())
                         .chain(addable_nodes())
                         .chain([smart_chart()])

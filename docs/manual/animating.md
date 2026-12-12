@@ -75,7 +75,7 @@ A key stores a value on a frame. Between keys, Symphony interpolates.
   Timeline. On a frame that already has a key on that track, the button
   removes it.
 - **Auto-key** (`A` over the Timeline in the Symphony profile, or
-  **Timing → Toggle auto-key**): every change you make is keyed on the
+  **Animation → Toggle auto-key**): every change you make is keyed on the
   current frame. With it off, a setting that isn't animated stays the same
   on every frame until you set a key.
 - **Delete a key**: `Shift+K` over the Timeline (Symphony profile), or

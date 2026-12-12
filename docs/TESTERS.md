@@ -63,7 +63,7 @@ cable edit, composite input order controls stacking in the graph.
 Scroll in the Node view to zoom around the pointer. Drag empty space
 to pan. Hold Shift while moving a connected node to line up nearby
 ports vertically. A two-rectangle minimap appears when nodes extend
-beyond the viewport. Use **View → Arrange Nodes** or find **Arrange
+beyond the viewport. Use **Edit → Arrange nodes** or find **Arrange
 Nodes** in Tab search to lay the graph out by signal flow. Undo restores
 the previous positions.
 
@@ -327,8 +327,7 @@ The drawing renders only in matte branches while converted. Choose
 
 ## Harmony scene structure
 
-Choose **File → Import Harmony scene structure** and select a standalone
-`.xstage` file. Save the result as a new Symphony project. The importer
+Choose **File → Import…** and select a standalone `.xstage` file. Save the result as a new Symphony project. The importer
 reads scene resolution, frame rate, frame count, drawing layers and exposure
 ranges. Direct drawing inputs to the display composite follow source port
 order. Cells are editable empty drawings with the source drawing names.
@@ -342,10 +341,10 @@ conversion. The reference list describes Harmony’s catalogue.
 ## Scene and movie timing
 
 Choose 12, 24, 30 or 48 fps in the welcome screen. Change the scene rate
-later in the Timeline or the Timing menu. The rate changes how fast scene
+later in the Timeline or **Scene → Frame rate**. The rate changes how fast scene
 frames play.
 
-**Timing → Insert in-betweens** inserts frames after the playhead at any
+**Scene → Insert in-betweens** inserts frames after the playhead at any
 scene rate. Existing drawings hold through the new frames and later
 exposures and peg keys move together. Use **Create Empty Drawing** to
 start a fresh drawing in one of those frames. Undo restores the previous

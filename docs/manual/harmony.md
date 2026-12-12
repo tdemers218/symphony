@@ -47,6 +47,21 @@ on the view under the pointer.
 | Shift and Trace | **Align onion skins**: move or rotate the onion-skin ghosts to trace over them |
 | Contour Editor, Pencil Editor, Smooth Editor | **Line Editor** (`N`): select points and move them, or push, smooth, thicken and thin lines with a soft brush |
 
+## Different places
+
+The menu bar has Harmony's menus in Harmony's order. A few commands sit
+in another menu, so that each menu holds one kind of thing (see
+[Menus](workspace.md#menus)). Search finds them by their Harmony names
+and shows where they are.
+
+| Harmony | Symphony |
+| --- | --- |
+| Edit → Clone: Drawings Only | **Drawing → Clone Drawing**, with the other ways to make a drawing |
+| Insert → Keyframe | **Animation → Set Keyframe**, beside Delete Keyframe |
+| Animation → Cell → Increase or Decrease Exposure | **Animation → Increase exposure** and **Decrease exposure** |
+| Scene → Frame → Add Frames After Selection | **Scene → Insert in-betweens** |
+| Separate import commands for each kind of file | One **File → Import…** for every kind, Harmony `.xstage` scenes included |
+
 ## Only in Symphony
 
 - **Search** (`Tab`) for every action, node, layer, colour and preset,

@@ -40,7 +40,7 @@ the rest of the layer one frame earlier).
 
 ## Add drawings to a layer
 
-From the Timeline's **Frames** menu, the **Timing** menu, or search:
+From the Timeline's **Frames** menu, the **Drawing** menu, or search:
 
 | Action | Symphony key (over Timeline/Xsheet) | Does |
 | --- | --- | --- |
@@ -76,7 +76,7 @@ Timeline or Xsheet; in the Harmony profile they work anywhere.
 
 ## Insert in-betweens across the scene
 
-**Timing → Insert in-betweens** inserts frames after the playhead on
+**Scene → Insert in-betweens** inserts frames after the playhead on
 every layer at once. Choose how many and click **Insert after playhead**.
 
 - Current drawings hold through the new frames.
@@ -92,7 +92,7 @@ new frame starts a fresh one.
 - **Set Keyframe**: `K` over the Timeline, or the diamond button. On a
   frame that already has a key on that track, the button removes it.
 - **Delete Keyframe**: `Shift+K` (Symphony profile).
-- **Auto-key** (`A` over the Timeline, or **Timing → Toggle auto-key**)
+- **Auto-key** (`A` over the Timeline, or **Animation → Toggle auto-key**)
   records changes as keys at the current frame. With it off, a setting
   that isn't animated stays the same on every frame until you set a key.
 
@@ -128,7 +128,7 @@ Scrubbing sound is **Planned**.
 ## Frame rate
 
 The scene's frame rate is set when you create it (12, 24, 30 or 48 fps are
-the presets). Change it in **Timing → Scene frame rate**. Changing it
+the presets). Change it in **Scene → Frame rate**. Changing it
 changes how fast frames play, not how many there are.
 
 To deliver at another rate, choose a **Movie frame rate** when you

@@ -3,6 +3,29 @@
 The window is made of **views**: panels you can dock, stack as tabs, or
 float. A **workspace** is a saved arrangement of views.
 
+## Menus
+
+Each menu holds one kind of thing, so you can tell where a command is by
+asking what it changes:
+
+| Menu | Holds |
+| --- | --- |
+| File | The scene as a file: new, open, save, import, export, time-lapse |
+| Edit | Undo, the clipboard, selecting, grouping and arranging nodes, hiding or deleting the selected layer, Preferences |
+| View | How you look at the scene, never the scene itself: onion skin, what's shown, zoom, rotate, mirror |
+| Play | Playback: play, step frames, the playback range, loop |
+| Insert | New layers and nodes, in the same groups as the Node Library |
+| Scene | The whole scene: inserting frames, the frame rate |
+| Drawing | The drawings and their artwork: tools, new and copied drawings, art layers, flipping, colour protection |
+| Animation | Change over time: auto-key, keyframes, exposures, Smart Charts |
+| Windows | Views and workspaces |
+| Help | Search, this manual, shortcuts, licences, updates |
+
+Every command has one place in these menus. Right-click menus, view
+toolbars and the phone show the same commands under the same names. The
+menus follow Harmony's where Harmony's place is clear; where Symphony
+moved something, Search still finds it by its Harmony name.
+
 ## Views
 
 Open any view from the **Windows** menu.
@@ -118,6 +141,8 @@ Press `Tab` anywhere (both profiles). Type a few words and press `Enter`.
 - Some actions take a number: "insert 3 frames".
 - Search understands everyday words, so "shadow" finds the Multiply blend
   mode. That comes from a hand-written word list.
+- Each result shows where it lives in the menus (for example **Edit →
+  Group**), so after finding something once you know where it is.
 - Right-click an action in the results to change its shortcut. If the
   keys are taken, Symphony tells you which action loses them.
 

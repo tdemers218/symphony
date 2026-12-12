@@ -16,6 +16,7 @@ mod keymap;
 mod layered;
 #[cfg(test)]
 mod manual_shortcuts;
+mod menu;
 mod paint_links;
 mod perf;
 mod presets;
@@ -271,7 +272,6 @@ fn yes() -> bool {
 /// Something waiting on "Save changes?".
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pending {
-    ImportHarmony,
     Update,
     Quit,
     New,
@@ -1472,8 +1472,7 @@ impl SymphonyApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Pending::New => self.welcome = Some(welcome::Welcome::new(true)),
-            Pending::Open => self.open_dialog(false, ctx),
-            Pending::ImportHarmony => self.open_dialog(true, ctx),
+            Pending::Open => self.open_dialog(ctx),
         }
     }
 
@@ -1505,20 +1504,14 @@ impl SymphonyApp {
         self.drawing.reset_view();
     }
 
-    fn open_dialog(&mut self, harmony: bool, ctx: &egui::Context) {
-        let dialog = rfd::FileDialog::new();
-        let path = if harmony {
-            dialog
-                .set_title("Import Harmony scene structure")
-                .add_filter("Harmony scene", &["xstage"])
-                .pick_file()
-        } else {
-            dialog
-                .set_title("Open a Symphony project (.symphony folder)")
-                .pick_folder()
-        };
+    /// File → Open…: a Symphony project. Harmony scenes come in through
+    /// File → Import…, which takes every kind of file (D3.24).
+    fn open_dialog(&mut self, ctx: &egui::Context) {
+        let path = rfd::FileDialog::new()
+            .set_title("Open a Symphony project (.symphony folder)")
+            .pick_folder();
         let Some(path) = path else { return };
-        self.open_path(path, harmony, ctx);
+        self.open_path(path, false, ctx);
     }
 
     fn open_path(&mut self, path: PathBuf, harmony: bool, ctx: &egui::Context) {
@@ -2276,10 +2269,6 @@ impl SymphonyApp {
     // ---- Chrome ------------------------------------------------------------
 
     /// Menu item that shows its shortcut (D8.7).
-    fn menu_action(&mut self, ui: &mut egui::Ui, action: Action) {
-        self.menu_item(ui, action, action.name().to_owned());
-    }
-
     fn menu_item(&mut self, ui: &mut egui::Ui, action: Action, label: String) {
         let btn = egui::Button::new(label).shortcut_text(keymap::label(self.profile, action));
         if ui.add(btn).clicked() {
@@ -2301,236 +2290,216 @@ impl SymphonyApp {
         }
     }
 
+    /// The menu bar, drawn from `menu::BAR` (docs/DESIGN.md §3.4).
     fn menus(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("File", |ui| {
-            self.menu_item(ui, Action::NewScene, "New scene".into());
-            self.menu_item(ui, Action::Open, "Open...".into());
-            if ui
-                .button("Import Harmony scene structure…")
-                .on_hover_text(
-                    "Import scene settings, drawing layers and exposures from an .xstage file",
-                )
-                .clicked()
-            {
-                ui.close();
-                self.guard(ui.ctx(), Pending::ImportHarmony);
-            }
-            ui.separator();
-            self.menu_action(ui, Action::Save);
-            self.menu_item(ui, Action::SaveAs, "Save as...".into());
-            ui.separator();
-            self.menu_item(ui, Action::Import, "Import…".into());
-            ui.separator();
-            ui.menu_button("Export", |ui| {
-                if ui.button("Animated GIF...").clicked() {
-                    self.export
-                        .open(symphony_render::Format::AnimatedGif, &self.s);
-                    ui.close();
-                }
-                if ui.button("Image Sequence (PNG)...").clicked() {
-                    self.export
-                        .open(symphony_render::Format::PngSequence, &self.s);
-                    ui.close();
-                }
-                if ui.button("Movie (H.264 MP4)...").clicked() {
-                    self.export.open(symphony_render::Format::Mp4Movie, &self.s);
-                    ui.close();
-                }
-            });
-            if ui
-                .button("Time-lapse…")
-                .on_hover_text("Replay how this scene was made, and export it as a movie")
-                .clicked()
-            {
-                self.timelapse.open = true;
-                ui.close();
-            }
-            ui.separator();
-            if ui.button("Quit Symphony").clicked() {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        });
-        ui.menu_button("Edit", |ui| {
-            let undo = self
-                .s
-                .history
-                .undo_name()
-                .map_or("Undo".into(), |n| format!("Undo {n}"));
-            let redo = self
-                .s
-                .history
-                .redo_name()
-                .map_or("Redo".into(), |n| format!("Redo {n}"));
-            self.menu_item(ui, Action::Undo, undo);
-            self.menu_item(ui, Action::Redo, redo);
-            if ui.button("Undo History").clicked() {
-                self.maximised = None;
-                self.show_view(View::UndoHistory);
-                ui.close();
-            }
+        for (title, items) in menu::BAR {
+            ui.menu_button(*title, |ui| self.menu_items(ui, items));
+        }
+    }
 
-            ui.separator();
-            self.menu_action(ui, Action::Cut);
-            self.menu_action(ui, Action::Copy);
-            self.menu_action(ui, Action::Paste);
-            self.menu_action(ui, Action::Delete);
-            ui.separator();
-            self.menu_action(ui, Action::SelectAll);
-            self.menu_action(ui, Action::DeselectAll);
-            ui.separator();
-            self.menu_action(ui, Action::FlipHorizontal);
-            self.menu_action(ui, Action::FlipVertical);
-            ui.separator();
-            if ui.button("Preferences").clicked() {
-                self.show_preferences = true;
-                ui.close();
+    fn menu_items(&mut self, ui: &mut egui::Ui, items: &[menu::Item]) {
+        for item in items {
+            match *item {
+                menu::Item::Sep => {
+                    ui.separator();
+                }
+                menu::Item::Sub(title, inner) => {
+                    ui.menu_button(title, |ui| self.menu_items(ui, inner));
+                }
+                menu::Item::Do(action) => self.menu_do(ui, action),
+                menu::Item::Special(special) => self.menu_special(ui, special),
             }
-        });
-        ui.menu_button("Drawing", |ui| {
-            self.menu_action(ui, Action::CreateColourArt);
-            ui.separator();
-            self.menu_action(ui, Action::SwitchLineColourArt);
-            if self.s.overlay_underlay {
-                self.menu_action(ui, Action::SwitchOverlayUnderlay);
+        }
+    }
+
+    /// The tick a setting shows in its menu (D3.21), or `None` for a command.
+    fn menu_tick(&self, action: Action) -> Option<bool> {
+        Some(match action {
+            Action::ToggleOnionSkin => self.s.onion.on,
+            Action::ShowStrokes => self.s.show_strokes,
+            Action::ToggleSelectedPoints => self.s.show_selected_points,
+            Action::PreviewArtLayers => self.s.art_preview,
+            Action::ToggleCameraEffects => self.camera.render_effects,
+            Action::RespectProtectedColours => self.s.respect_protected,
+            Action::ToggleAutoKey => self.s.animate,
+            Action::ToggleLoop => self.s.loop_playback,
+            _ => return None,
+        })
+    }
+
+    fn menu_do(&mut self, ui: &mut egui::Ui, action: Action) {
+        match action {
+            Action::Undo | Action::Redo => {
+                let history = &self.s.history;
+                let (word, name) = if action == Action::Undo {
+                    ("Undo", history.undo_name())
+                } else {
+                    ("Redo", history.redo_name())
+                };
+                let label = name.map_or(word.into(), |n| format!("{word} {n}"));
+                self.menu_item(ui, action, label);
             }
-            let on = self.s.art_preview;
-            self.menu_toggle(ui, Action::PreviewArtLayers, on);
-            ui.separator();
-            ui.menu_button("Colour Protection", |ui| {
-                let on = self.s.respect_protected;
-                self.menu_toggle(ui, Action::RespectProtectedColours, on);
-            });
-        });
-        ui.menu_button("Timing", |ui| {
-            // A submenu, not a combo box: a menu closes on any click inside
-            // it, so a combo box in a menu never opens.
-            let fps = self.s.doc.settings.fps;
-            ui.menu_button(format!("Scene frame rate ({fps} fps)"), |ui| {
-                for rate in symphony_ui::widgets::FRAME_RATES {
-                    let item = egui::Button::new(format!("{rate:.0} fps")).selected(fps == rate);
-                    if ui.add(item).clicked() {
-                        self.s.set_frame_rate(rate);
+            // Hidden only while its feature is off in Preferences (D3.21).
+            Action::SwitchOverlayUnderlay if !self.s.overlay_underlay => {}
+            // Disabled when there's nothing for it to act on.
+            Action::Timeline(t) => t.menu(ui, &mut self.s, self.profile),
+            _ => match self.menu_tick(action) {
+                Some(on) => self.menu_toggle(ui, action, on),
+                None => self.menu_item(ui, action, menu::label(action)),
+            },
+        }
+    }
+
+    fn menu_special(&mut self, ui: &mut egui::Ui, special: menu::Special) {
+        use menu::Special as M;
+        match special {
+            M::ExportGif | M::ExportPng | M::ExportMovie => {
+                let (label, format) = match special {
+                    M::ExportGif => ("Animated GIF…", symphony_render::Format::AnimatedGif),
+                    M::ExportPng => (
+                        "Image sequence (PNG)…",
+                        symphony_render::Format::PngSequence,
+                    ),
+                    _ => ("Movie (H.264 MP4)…", symphony_render::Format::Mp4Movie),
+                };
+                if ui.button(label).clicked() {
+                    self.export.open(format, &self.s);
+                    ui.close();
+                }
+            }
+            M::TimeLapse => {
+                if ui
+                    .button("Time-lapse…")
+                    .on_hover_text("Replay how this scene was made, and export it as a movie")
+                    .clicked()
+                {
+                    self.timelapse.open = true;
+                    ui.close();
+                }
+            }
+            M::Quit => {
+                if ui.button("Quit Symphony").clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            M::Preferences => {
+                if ui.button("Preferences…").clicked() {
+                    self.show_preferences = true;
+                    ui.close();
+                }
+            }
+            M::NodeGroups => {
+                for group in views::node::LIBRARY_GROUPS {
+                    let kinds = views::node::insertable(group);
+                    if kinds.is_empty() {
+                        continue;
+                    }
+                    ui.menu_button(group, |ui| {
+                        for kind in kinds {
+                            if ui.button(views::node::kind_label(&kind)).clicked() {
+                                let ctx = ui.ctx().clone();
+                                ui.close();
+                                self.run_command(&ctx, search::Command::AddNode(kind));
+                            }
+                        }
+                    });
+                }
+            }
+            M::InsertFrames => {
+                ui.menu_button("Insert in-betweens", |ui| {
+                    let remaining = 100_000u32.saturating_sub(self.s.length());
+                    ui.add_enabled(
+                        remaining > 0,
+                        egui::DragValue::new(&mut self.inbetween_count)
+                            .range(1..=remaining.max(1))
+                            .suffix(" frames"),
+                    );
+                    if symphony_ui::widgets::primary_button(
+                        ui,
+                        "Insert after playhead",
+                        remaining > 0,
+                    )
+                    .clicked()
+                    {
+                        self.s
+                            .insert_inbetweens(self.inbetween_count.min(remaining));
+                        ui.close();
+                    }
+                });
+            }
+            M::FrameRate => {
+                // A submenu, not a combo box: a menu closes on any click
+                // inside it, so a combo box in a menu never opens.
+                let fps = self.s.doc.settings.fps;
+                ui.menu_button(format!("Frame rate ({fps} fps)"), |ui| {
+                    for rate in symphony_ui::widgets::FRAME_RATES {
+                        let item =
+                            egui::Button::new(format!("{rate:.0} fps")).selected(fps == rate);
+                        if ui.add(item).clicked() {
+                            self.s.set_frame_rate(rate);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+            M::Views => {
+                for v in View::ALL {
+                    if ui.button(v.title()).clicked() {
+                        self.show_floating(ui.ctx(), v);
                         ui.close();
                     }
                 }
-            });
-            ui.menu_button("Insert in-betweens", |ui| {
-                let remaining = 100_000u32.saturating_sub(self.s.length());
-                ui.add_enabled(
-                    remaining > 0,
-                    egui::DragValue::new(&mut self.inbetween_count)
-                        .range(1..=remaining.max(1))
-                        .suffix(" frames"),
-                );
-                if symphony_ui::widgets::primary_button(ui, "Insert after playhead", remaining > 0)
+            }
+            M::Manual => {
+                if ui
+                    .button("Manual")
+                    .on_hover_text(
+                        "How to use Symphony, also at tdemers218.github.io/symphony/manual",
+                    )
                     .clicked()
                 {
-                    self.s
-                        .insert_inbetweens(self.inbetween_count.min(remaining));
-                    ui.close();
-                }
-            });
-            ui.separator();
-            views::timing::TimelineAction::SetKey.menu(ui, &mut self.s, self.profile);
-            views::timing::TimelineAction::Duplicate.menu(ui, &mut self.s, self.profile);
-            views::timing::TimelineAction::InsertNew.menu(ui, &mut self.s, self.profile);
-            views::timing::TimelineAction::Extend.menu(ui, &mut self.s, self.profile);
-            self.menu_toggle(ui, Action::ToggleAutoKey, self.s.animate);
-            self.menu_action(ui, Action::DecreaseExposure);
-            ui.separator();
-            self.menu_action(ui, Action::SubstitutePrevious);
-            self.menu_action(ui, Action::SubstituteNext);
-            self.menu_action(ui, Action::GoToPreviousDrawing);
-            self.menu_action(ui, Action::GoToNextDrawing);
-            ui.separator();
-            self.menu_action(ui, Action::CreateEmptyDrawing);
-            self.menu_action(ui, Action::AddLayer);
-        });
-        ui.menu_button("Play", |ui| {
-            self.menu_action(ui, Action::PlayPause);
-            ui.separator();
-            self.menu_action(ui, Action::SetPlayStart);
-            self.menu_action(ui, Action::SetPlayEnd);
-            self.menu_action(ui, Action::ClearPlayRange);
-            self.menu_action(ui, Action::ToggleLoop);
-            self.menu_action(ui, Action::PrevFrame);
-            self.menu_action(ui, Action::NextFrame);
-            self.menu_action(ui, Action::FirstFrame);
-            self.menu_action(ui, Action::LastFrame);
-        });
-        ui.menu_button("View", |ui| {
-            self.menu_action(ui, Action::ToggleOnionSkin);
-            let on = self.s.show_strokes;
-            self.menu_toggle(ui, Action::ShowStrokes, on);
-            self.menu_toggle(ui, Action::ToggleCameraEffects, self.camera.render_effects);
-            ui.separator();
-            self.menu_action(ui, Action::ZoomIn);
-            self.menu_action(ui, Action::ZoomOut);
-            self.menu_action(ui, Action::RotateCw);
-            self.menu_action(ui, Action::RotateCcw);
-            ui.separator();
-            self.menu_action(ui, Action::ResetZoom);
-            self.menu_action(ui, Action::ResetRotation);
-            self.menu_action(ui, Action::ResetPan);
-            self.menu_action(ui, Action::ResetView);
-            self.menu_action(ui, Action::MirrorView);
-            ui.separator();
-            self.menu_action(ui, Action::ArrangeNodes);
-            self.menu_action(ui, Action::GroupNodes);
-            self.menu_action(ui, Action::UngroupNodes);
-            self.menu_action(ui, Action::EnterGroup);
-            self.menu_action(ui, Action::ExitGroup);
-        });
-        ui.menu_button("Windows", |ui| {
-            for v in View::ALL {
-                if ui.button(v.title()).clicked() {
-                    self.show_floating(ui.ctx(), v);
+                    self.show_manual(ui.ctx());
                     ui.close();
                 }
             }
-            ui.separator();
-            self.menu_action(ui, Action::MaximiseView);
-        });
-        ui.menu_button("Help", |ui| {
-            if ui
-                .button("Manual")
-                .on_hover_text("How to use Symphony, also at tdemers218.github.io/symphony/manual")
-                .clicked()
-            {
-                self.show_manual(ui.ctx());
-                ui.close();
+            M::Shortcuts => {
+                if ui.button("Keyboard shortcuts").clicked() {
+                    self.manual.open("shortcuts", None);
+                    self.show_manual(ui.ctx());
+                    ui.close();
+                }
             }
-            if ui.button("Keyboard shortcuts").clicked() {
-                self.manual.open("shortcuts", None);
-                self.show_manual(ui.ctx());
-                ui.close();
+            M::Licences => {
+                if ui.button("Licences").clicked() {
+                    self.show_licences = true;
+                    ui.close();
+                }
             }
-            ui.separator();
-            if ui.button("Licences").clicked() {
-                self.show_licences = true;
-                ui.close();
+            M::IconSheet => {
+                // A developer tool, only in debug builds.
+                if cfg!(debug_assertions) && ui.button("Icon sheet").clicked() {
+                    self.show_icon_sheet = true;
+                    ui.close();
+                }
             }
-            // A developer tool, only in debug builds.
-            if cfg!(debug_assertions) && ui.button("Icon sheet").clicked() {
-                self.show_icon_sheet = true;
-                ui.close();
+            M::Update => {
+                if ui
+                    .button("Update Symphony…")
+                    .on_hover_text("Check for a newer Symphony and install it")
+                    .clicked()
+                {
+                    ui.close();
+                    self.guard(ui.ctx(), Pending::Update);
+                }
             }
-            ui.separator();
-            if ui
-                .button("Update Symphony…")
-                .on_hover_text("Check for a newer Symphony and install it")
-                .clicked()
-            {
-                ui.close();
-                self.guard(ui.ctx(), Pending::Update);
+            M::Version => {
+                ui.label(format!(
+                    "v{} ({})",
+                    env!("CARGO_PKG_VERSION"),
+                    env!("SYMPHONY_BUILD")
+                ));
             }
-            ui.separator();
-            ui.label(format!(
-                "v{} ({})",
-                env!("CARGO_PKG_VERSION"),
-                env!("SYMPHONY_BUILD")
-            ));
-        });
+        }
     }
 
     /// D3.1: menus left, scene name centred, workspace right. On macOS this
@@ -4220,8 +4189,16 @@ impl SymphonyApp {
             }
         }
         for entry in &mut out {
-            if let Command::Action(action) = entry.command {
-                entry.shortcut = keymap::label(self.profile, action);
+            match &entry.command {
+                Command::Action(action) => {
+                    entry.shortcut = keymap::label(self.profile, *action);
+                    entry.place = menu::path(*action).unwrap_or_default();
+                }
+                Command::AddNode(kind) => {
+                    entry.place = format!("Insert → {}", views::node::library_group(kind));
+                }
+                Command::AddDrawingNode => entry.place = "Insert".into(),
+                _ => {}
             }
         }
         out
@@ -5628,7 +5605,7 @@ impl SymphonyApp {
                     self.opening.is_some(),
                     &|rect| self.wallpaper.glass_rounded(rect, theme::HERO_RADIUS),
                 ) {
-                    Some(welcome::Action::Open) => self.open_dialog(false, &ctx),
+                    Some(welcome::Action::Open) => self.open_dialog(&ctx),
                     Some(welcome::Action::Recent(path)) => self.open_path(path, false, &ctx),
                     Some(welcome::Action::Cancel) => self.welcome = None,
                     Some(welcome::Action::Created(scene, path)) => {
