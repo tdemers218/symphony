@@ -23,6 +23,9 @@ preview build. Anything that isn't built yet is marked **Planned**, and
 | Rig a character with bones | [Rigs and deformers](rigging.md) |
 | Plan motion with timing charts | [Smart Charts](smart-charts.md) |
 | Add effects or build the node graph | [Node view and effects](nodes.md) |
+| Write your own effect, or have an assistant write it | [Code nodes](nodes.md#code-nodes) |
+| Find and share node groups and tools | [Extra tools](workspace.md#extra-tools) |
+| See what Symphony has that Harmony doesn't | [Only in Symphony](harmony.md#only-in-symphony) |
 | Bring files in or render a movie | [Import and export](import-export.md) |
 | Look up a key | [Keyboard shortcuts](shortcuts.md) |
 | Switch from Harmony | [Coming from Harmony](harmony.md) |
@@ -45,9 +48,9 @@ preview build. Anything that isn't built yet is marked **Planned**, and
 
 ## Platforms
 
-Symphony runs on macOS, Windows and Linux. Pen pressure and tilt work on
-macOS today. On Windows and Linux a tablet works as a mouse for now;
-pressure support there is **Planned** (see [Pens and tablets](tablets.md)).
+Symphony runs on macOS, Windows and Linux, with pen pressure and tilt on
+all three: through the tablet driver on macOS, Windows Ink on Windows,
+and Wayland or X11 on Linux. See [Pens and tablets](tablets.md).
 
 ## Help and feedback
 

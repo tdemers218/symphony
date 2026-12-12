@@ -46,6 +46,10 @@ Static colours stay the default; everything below is optional.
 
 ## Animation and rigs
 
+- **Pegs, expanded**: motions stacked on a peg (Wiggle, Orbit, Bounce,
+  Pendulum, Spin, Spring, Follow, Look at), your own motion written in
+  code like a [code node](nodes.md#code-nodes), an expression on any
+  function, and **Bake** to plain keys.
 - **Library**: templates and symbols, and drawing substitution by role
   (mouth shapes, hands).
 - **Curve, Envelope and other deformers**.
@@ -71,6 +75,10 @@ Smart Charts are the base for all of Symphony's tracking. Next:
 - More effect nodes, towards Harmony's set.
 - **Bundles**: groups you can reuse, with their own named controls,
   and groups in the Timeline's layer list.
+- **Plugins**: tools with their own pointer logic, panels with buttons,
+  nodes that make or change drawings, importers and exporters, from
+  [Extra tools](workspace.md#extra-tools). WebAssembly in a sandbox, with
+  permissions you grant (read the scene, change it, files, network).
 - **Performance view**: how long each node takes, to find what slows a
   scene down.
 - **Adaptive preview quality**: lighter previews while you work, full
@@ -107,7 +115,8 @@ network, through a web browser: no app, no account, no cloud.
 - **Diagnostics**: one report for missing files, broken connections and
   slow nodes.
 - Full **Harmony scene conversion**: artwork, palettes, rigs and effects.
-- **Scripting**, with an API close to Harmony's.
+- **Scripting**, with an API close to Harmony's. (Your own effects can
+  already be written as [code nodes](nodes.md#code-nodes).)
 - **Scanned drawings**: import and register paper animation.
 - A shared multi-user database like Harmony Server: last, and optional.
 
@@ -115,7 +124,8 @@ network, through a web browser: no app, no account, no cloud.
 
 - **Wintab** on Windows, for tablets whose drivers don't offer Windows
   Ink. Windows Ink, Linux (Wayland and X11) and macOS already work.
-- Code-signed downloads, so the first-launch warning goes away.
+- A code-signed Windows download, so the first-launch warning goes away
+  there too (the Mac build is signed and notarized).
 
 ## AI
 

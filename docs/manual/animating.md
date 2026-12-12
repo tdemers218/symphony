@@ -87,7 +87,9 @@ Keys appear on the node's track in the Timeline.
 
 ## The Function view
 
-The **Function** view shows the selected layer's animation curves.
+The **Function** view shows the selected layer's animation curves. With
+a [code node](nodes.md#code-nodes) selected, it shows that node's
+settings instead, each part of a colour or point as its own curve.
 
 1. Tick a function on the left, such as **Position X**, to show its curve.
 2. Click a key to select it. Drag it to change its frame or value.
