@@ -188,6 +188,8 @@ struct Saved {
     #[serde(default = "yes")]
     interface_effects: bool,
     workspace: Workspace,
+    #[serde(default)]
+    layers_view: bool,
     layouts: Vec<(Workspace, DockState<View>)>,
     #[serde(default)]
     profile: Profile,
@@ -804,6 +806,7 @@ impl SymphonyApp {
         let saved: Option<Saved> = cc
             .storage
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY));
+        let layers_view = saved.as_ref().is_some_and(|saved| saved.layers_view);
         let wallpaper_blur = saved.as_ref().map_or(0, |saved| saved.wallpaper_blur);
         let mut wallpaper_choice = saved
             .as_ref()
@@ -1369,7 +1372,11 @@ impl SymphonyApp {
             hovered_view: None,
             shot_search_opened: false,
             search_uses,
-            node_view: Default::default(),
+            node_view: {
+                let mut view = node::NodeViewState::default();
+                view.layers_view = layers_view;
+                view
+            },
             manual: Default::default(),
             colour_lab: Default::default(),
             reference: Default::default(),
@@ -5559,6 +5566,7 @@ impl eframe::App for SymphonyApp {
             interface_animations: self.interface_animations,
             interface_effects: self.interface_effects,
             workspace: self.workspace,
+            layers_view: self.node_view.layers_view,
             layouts: self.layouts.clone(),
             profile: self.profile,
             use_no_ai: self.use_no_ai,

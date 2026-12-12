@@ -40,6 +40,8 @@ enum Drag {
 
 #[derive(Default)]
 pub struct NodeViewState {
+    pub layers_view: bool,
+    layer_drag: Option<NodeId>,
     pan: Vec2,
     selection: BTreeSet<NodeId>,
     selection_scene: String,
@@ -2054,6 +2056,13 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
     }
     let mut add = None;
     ui.horizontal_wrapped(|ui| {
+        widgets::segmented(
+            ui,
+            "node-presentation",
+            &mut state.layers_view,
+            &[(false, "Nodes"), (true, "Layers")],
+            false,
+        );
         // The same list as Insert and the Node Library, in the same
         // groups (D3.22).
         ui.menu_button("Add node", |ui| {
@@ -2080,10 +2089,11 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                 });
             }
         });
-        if ui
-            .button("Arrange")
-            .on_hover_text("Arrange rigs, drawings, and effects by signal flow")
-            .clicked()
+        if !state.layers_view
+            && ui
+                .button("Arrange")
+                .on_hover_text("Arrange rigs, drawings, and effects by signal flow")
+                .clicked()
         {
             arrange(s, state);
         }
@@ -2097,6 +2107,13 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
             show_render_preview(state);
         }
     });
+    if state.layers_view {
+        if let Some(kind) = add {
+            add_from_search(s, state, kind);
+        }
+        layer_stack(ui, s, state);
+        return;
+    }
     canvas(ui, s, state, add);
     // Navigation at the bottom, as in the Camera view (D3.22).
     egui::Frame::new()
@@ -2123,6 +2140,126 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                 });
             });
         });
+}
+
+fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
+    use symphony_ui::icons::{self, Icon};
+    let released = ui.input(|input| input.pointer.primary_released());
+    let pointer = ui.ctx().pointer_hover_pos();
+    let can_restack = !s.doc.custom_wiring;
+    let mut move_to = None;
+    let mut remove = None;
+    egui::ScrollArea::vertical().id_salt("scene-layer-stack").show(ui, |ui| {
+        for index in 0..s.layer_count() {
+            let node = s.doc.layers[index].node;
+            let selected = s.selected == index;
+            let visible = s.layer_visible(index);
+            ui.push_id(node.0, |ui| {
+                let row = ui.horizontal(|ui| {
+                    if icons::button(ui, if visible { Icon::Eye } else { Icon::EyeOff }, false, true,
+                        if visible { "Hide layer" } else { "Show layer" }).clicked() {
+                        s.toggle_visible(index);
+                    }
+                    let label = ui.add_sized(
+                        [ui.available_width(), 29.0],
+                        egui::Button::selectable(selected, s.layer_name(index))
+                            .sense(egui::Sense::click_and_drag()),
+                    );
+                    if label.clicked() || label.drag_started_by(egui::PointerButton::Primary) {
+                        s.select_graph_node(node, true);
+                        select_nodes(state, &[node]);
+                    }
+                    if can_restack && label.drag_started_by(egui::PointerButton::Primary) {
+                        state.layer_drag = Some(node);
+                    }
+                    if label.double_clicked() {
+                        show_selected_properties(s, state);
+                    }
+                    label.context_menu(|ui| {
+                        if ui.button("Properties").clicked() {
+                            s.select_graph_node(node, true);
+                            select_nodes(state, &[node]);
+                            show_selected_properties(s, state);
+                            ui.close();
+                        }
+                        for (enabled, title, target) in [
+                            (index > 0, "Move up", index.saturating_sub(1)),
+                            (index + 1 < s.layer_count(), "Move down", index + 1),
+                        ] {
+                            let item = ui.add_enabled(can_restack && enabled, egui::Button::new(title));
+                            if !can_restack {
+                                item.clone().on_disabled_hover_text("Composite cables determine stacking in this graph. Switch to Nodes to change them.");
+                            }
+                            if item.clicked() {
+                                move_to = Some((node, target));
+                                ui.close();
+                            }
+                        }
+                        if ui.add_enabled(s.layer_count() > 1, egui::Button::new("Delete layer")).clicked() {
+                            remove = Some(index);
+                            ui.close();
+                        }
+                    });
+                }).response;
+                if let Some(source) = state.layer_drag.filter(|source| *source != node)
+                    .filter(|_| pointer.is_some_and(|p| row.rect.intersect(ui.clip_rect()).contains(p)))
+                {
+                    let from = s.doc.layers.iter().position(|layer| layer.node == source);
+                    let y = if from.is_some_and(|from| from < index) { row.rect.bottom() } else { row.rect.top() };
+                    ui.painter().hline(row.rect.x_range(), y, Stroke::new(2.0, theme::ACCENT_SELECT));
+                    if released {
+                        move_to = Some((source, index));
+                    }
+                }
+                if selected {
+                    let graph = &s.doc.graph;
+                    let driver = graph.input(node, 0);
+                    let mut related: Vec<_> = driver.into_iter().collect();
+                    let mut source = node;
+                    // Show the straight image chain inline. Branches and
+                    // composites stay visible in the Nodes presentation.
+                    loop {
+                        let mut links = graph.links().iter().filter(|link| link.from == source);
+                        let Some(link) = links.next().filter(|link| link.port == 0) else { break };
+                        if links.next().is_some() || related.contains(&link.to)
+                            || !graph.node(link.to).is_some_and(|node| matches!(node.kind,
+                                NodeKind::Effect(_) | NodeKind::Code(_)))
+                        {
+                            break;
+                        }
+                        related.push(link.to);
+                        source = link.to;
+                    }
+                    for id in related {
+                        let Some(name) = s.doc.graph.node(id).map(|node| node.name.clone()) else { continue };
+                        ui.indent(("layer-node", id.0), |ui| {
+                            let row = ui.selectable_label(s.selected_node == Some(id), name);
+                            if row.clicked() || row.double_clicked() {
+                                s.select_graph_node(id, true);
+                                select_nodes(state, &[id]);
+                            }
+                            if row.double_clicked() {
+                                show_selected_properties(s, state);
+                            }
+                        });
+                    }
+                }
+            });
+        }
+    });
+    if released || !ui.input(|input| input.pointer.primary_down()) {
+        state.layer_drag = None;
+    }
+    if let Some((node, to)) = move_to {
+        if let Some(from) = s.doc.layers.iter().position(|layer| layer.node == node) {
+            s.move_layer(from, to);
+            s.select_graph_node(node, true);
+            select_nodes(state, &[node]);
+        }
+    }
+    if let Some(index) = remove {
+        s.delete_layer(index);
+    }
 }
 
 pub fn windows(ctx: &egui::Context, s: &mut Session, state: &mut NodeViewState) {
