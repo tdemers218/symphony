@@ -17,6 +17,7 @@ use crate::workspace::View;
 pub enum Command {
     Action(Action),
     ShowView(View),
+    SwitchWorkspace(crate::workspace::Workspace),
     OpenPreferences,
     LineSculpt(crate::session::LineSculpt),
     /// The Line tool, drawing this shape.

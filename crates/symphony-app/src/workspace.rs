@@ -76,13 +76,21 @@ pub enum Workspace {
     Default,
     HandDrawn,
     Compositing,
+    Rough,
+    Clean,
+    Colour,
+    Drawing,
 }
 
 impl Workspace {
-    pub const ALL: [Workspace; 3] = [
+    pub const ALL: [Workspace; 7] = [
         Workspace::Default,
         Workspace::HandDrawn,
         Workspace::Compositing,
+        Workspace::Rough,
+        Workspace::Clean,
+        Workspace::Colour,
+        Workspace::Drawing,
     ];
 
     pub fn title(self) -> &'static str {
@@ -90,6 +98,23 @@ impl Workspace {
             Workspace::Default => "Default",
             Workspace::HandDrawn => "Hand-Drawn Animation",
             Workspace::Compositing => "Compositing",
+            Workspace::Rough => "Rough",
+            Workspace::Clean => "Clean",
+            Workspace::Colour => "Colour",
+            Workspace::Drawing => "Drawing",
+        }
+    }
+
+    pub const PRODUCTION_LAYOUTS: [Self; 4] =
+        [Self::Rough, Self::Clean, Self::Colour, Self::Drawing];
+
+    pub fn preferred_art(self) -> Option<symphony_core::stroke::ArtLayer> {
+        use symphony_core::stroke::ArtLayer;
+        match self {
+            Self::Rough => Some(ArtLayer::Sketch),
+            Self::Clean => Some(ArtLayer::LineArt),
+            Self::Colour => Some(ArtLayer::ColourArt),
+            _ => None,
         }
     }
 
@@ -124,6 +149,44 @@ impl Workspace {
                 let [_, _timeline] = s.split_below(cam, 0.65, vec![Timeline]);
                 d
             }
+            Workspace::Rough | Workspace::Clean | Workspace::Colour | Workspace::Drawing => {
+                let single = self == Workspace::Drawing;
+                let mut d = DockState::new(if single {
+                    vec![Drawing]
+                } else {
+                    vec![Drawing, Camera]
+                });
+                let s = d.main_surface_mut();
+                let (upper, lower) = if self == Workspace::Colour {
+                    (Colour, ToolProperties)
+                } else {
+                    (ToolProperties, Colour)
+                };
+                let [main, right] = s.split_right(NodeIndex::root(), 0.76, vec![upper]);
+                s.split_below(right, 0.58, vec![lower]);
+                if !single {
+                    s.split_below(main, 0.74, vec![Timeline]);
+                }
+                d
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn production_presets_keep_timing_in_shot_workspaces() {
+        for workspace in Workspace::PRODUCTION_LAYOUTS {
+            let layout = workspace.preset();
+            assert!(layout.find_tab(&View::Drawing).is_some());
+            assert_eq!(
+                layout.find_tab(&View::Timeline).is_some(),
+                workspace != Workspace::Drawing
+            );
+            assert!(layout.find_tab(&View::Xsheet).is_none());
         }
     }
 }

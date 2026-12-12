@@ -909,6 +909,9 @@ impl SymphonyApp {
         if std::env::var_os("SYMPHONY_PERF_PLAY").is_some() {
             s.playing = true;
         }
+        if let Some(art) = workspace.preferred_art() {
+            s.set_art(art);
+        }
         if let Some(g) = gamma {
             s.pressure_gamma = g;
         }
@@ -1523,6 +1526,9 @@ impl SymphonyApp {
         let (brush, pencil, eraser) = (self.s.brush, self.s.pencil, self.s.eraser);
         let eraser_tip = self.s.eraser_tip;
         self.s = next;
+        if let Some(art) = self.workspace.preferred_art() {
+            self.s.set_art(art);
+        }
         self.s.pressure_gamma = gamma;
         self.s.brush_size_cursor = cursor;
         self.s.overlay_underlay = layers;
@@ -2626,8 +2632,7 @@ impl SymphonyApp {
                             }
                         });
                     if ws != self.workspace {
-                        self.workspace = ws;
-                        self.maximised = None;
+                        self.switch_workspace(ws);
                     }
                     ui.colored_label(theme::TEXT_SECONDARY, "Workspace");
                     let space = ui
@@ -3559,11 +3564,30 @@ impl SymphonyApp {
     /// Brush presets; while files hover, say what dropping will do.
     /// Everything search can find, built fresh when it opens or the query
     /// changes (it's small).
+    fn switch_workspace(&mut self, workspace: Workspace) {
+        if self.workspace != workspace {
+            self.workspace = workspace;
+            self.maximised = None;
+            if let Some(art) = workspace.preferred_art() {
+                self.s.set_art(art);
+            }
+        }
+    }
+
     fn search_entries(&self) -> Vec<search::Entry> {
         use search::{Command, Entry, Kind, Setting};
         use symphony_core::stroke::ArtLayer;
         let canvas = [View::Camera, View::Drawing];
         let mut out: Vec<Entry> = Vec::new();
+        for workspace in Workspace::PRODUCTION_LAYOUTS {
+            out.push(Entry::new(
+                &format!("Switch to {} workspace", workspace.title()),
+                Kind::Action,
+                Command::SwitchWorkspace(workspace),
+                &format!("workspace.{}", workspace.title()),
+            ));
+        }
+
         out.push(
             Entry::new(
                 "Align onion skins",
@@ -4386,6 +4410,7 @@ impl SymphonyApp {
             }
 
             Command::Action(a) => self.run(ctx, a),
+            Command::SwitchWorkspace(workspace) => self.switch_workspace(workspace),
             Command::ShowView(v) => {
                 self.maximised = None;
                 self.show_floating(ctx, v);
@@ -5059,6 +5084,9 @@ impl SymphonyApp {
                     next.saved_version = next.doc.version.wrapping_sub(1);
                     self.welcome = None;
                     self.s = next;
+                    if let Some(art) = self.workspace.preferred_art() {
+                        self.s.set_art(art);
+                    }
                     self.autosaved_version = self.s.doc.version;
                 }
                 if let Some(r) = &self.recovery {
