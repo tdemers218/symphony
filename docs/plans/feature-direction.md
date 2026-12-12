@@ -23,6 +23,8 @@ portable, with frontends handling input and presentation.
 
 ## B. Nodes and performance
 
+See the [Layers view plan](layers-view.md) for the alternate scene graph presentation.
+
 | Proposal | Status and existing foundation | Next milestone and acceptance check |
 |---|---|---|
 | Folders, groups and bundles | New. Graph layout, selection, Node Properties and the node Library already exist. | Start with folders that leave evaluation untouched. Then implement nested groups with typed exposed ports and internal graph editing. Package groups with named, ranged controls, defaults, dependencies and compatibility metadata. Test ungrouping, cycles and bundle round trips. |

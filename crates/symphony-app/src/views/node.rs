@@ -43,6 +43,7 @@ enum Drag {
 pub struct NodeViewState {
     pub layers_view: bool,
     layer_drag: Option<NodeId>,
+    layer_filter: String,
     layer_rename: Option<(NodeId, String)>,
     layer_thumb_scene: String,
     layer_thumbs: BTreeMap<NodeId, LayerThumbnail>,
@@ -2182,7 +2183,18 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
     use symphony_ui::icons::{self, Icon};
     let released = ui.input(|input| input.pointer.primary_released());
     let pointer = ui.ctx().pointer_hover_pos();
-    let can_restack = !s.doc.custom_wiring;
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut state.layer_filter)
+                .desired_width((ui.available_width() - 30.0).max(48.0))
+                .hint_text("Filter layers and nodes"),
+        );
+        if !state.layer_filter.is_empty() && ui.button("Clear").clicked() {
+            state.layer_filter.clear();
+        }
+    });
+    let filter = state.layer_filter.trim().to_lowercase();
+    let can_restack = !s.doc.custom_wiring && filter.is_empty();
     let mut move_to = None;
     let mut remove = None;
     let mut rename = None;
@@ -2194,180 +2206,298 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
     }
     let mut thumbnail_budget = !s.playing && !ui.input(|i| i.pointer.any_down());
     let stack_height = (ui.available_height() - 34.0).max(0.0);
-    egui::ScrollArea::vertical().id_salt("scene-layer-stack").max_height(stack_height)
-        .auto_shrink([false, false]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 3.0;
-        for index in 0..s.layer_count() {
-            let layer = s.doc.layers[index];
-            let node = layer.node;
-            let selected = s.selected == index;
-            let visible = s.layer_visible(index);
-            ui.push_id(node.0, |ui| {
-                let row = ui.horizontal(|ui| {
-                    if icons::button(ui, if visible { Icon::Eye } else { Icon::EyeOff }, false, true,
-                        if visible { "Hide layer" } else { "Show layer" }).clicked() {
-                        s.toggle_visible(index);
-                    }
-                    if let Some((_, text)) = state.layer_rename.as_mut().filter(|(id, _)| *id == node) {
-                        let field = ui.add_sized([ui.available_width(), 42.0], egui::TextEdit::singleline(text));
-                        let focus = field.id.with("rename-focus");
-                        if !ui.data(|data| data.get_temp::<bool>(focus).unwrap_or(false)) {
-                            field.request_focus();
-                            ui.data_mut(|data| data.insert_temp(focus, true));
-                        }
-                        let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
-                        if enter || escape || field.lost_focus() {
-                            if !escape {
-                                rename = Some((index, std::mem::take(text)));
-                            }
-                            ui.data_mut(|data| data.remove::<bool>(focus));
-                            state.layer_rename = None;
-                        }
-                        return;
-                    }
-                    let name = s.layer_name(index);
-                    let (rect, label) = ui.allocate_exact_size(
-                        Vec2::new(ui.available_width(), 42.0), Sense::click_and_drag(),
-                    );
-                    label.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
-                    if ui.is_rect_visible(rect) {
-                        let painter = ui.painter().with_clip_rect(rect);
-                        if selected || label.hovered() {
-                            painter.rect_filled(rect, theme::RADIUS_CONTROL,
-                                if selected { theme::ACCENT_SELECT_FILL } else { theme::BG_HOVER });
-                        }
-                        let thumb = Rect::from_center_size(
-                            rect.left_center() + Vec2::new(21.0, 0.0), Vec2::splat(32.0));
-                        let drawing = s.doc.exposed(index, s.frame);
-                        painter.rect_filled(thumb, 4.0, theme::BG_RAISED);
-                        if let Some(drawing) = drawing {
-                            let stale = state.layer_thumbs.get(&node).is_none_or(|cached|
-                                cached.drawing != drawing || cached.version != s.doc.version || cached.frame != s.frame);
-                            if stale && thumbnail_budget {
-                                thumbnail_budget = false;
-                                let texture = symphony_render::render_drawing_thumbnail(
-                                    &s.doc, node, layer.column, drawing, s.frame, 40,
-                                ).map(|pix| ui.ctx().load_texture(
-                                    "layer-thumbnail",
-                                    egui::ColorImage::from_rgba_premultiplied(
-                                        [pix.width() as usize, pix.height() as usize], pix.data()),
-                                    egui::TextureOptions::LINEAR,
-                                ));
-                                state.layer_thumbs.insert(node, LayerThumbnail {
-                                    drawing, version: s.doc.version, frame: s.frame, texture,
-                                });
-                                ui.ctx().request_repaint();
-                            }
-                            if let Some(texture) = state.layer_thumbs.get(&node)
-                                .filter(|cached| cached.drawing == drawing)
-                                .and_then(|cached| cached.texture.as_ref())
+    egui::ScrollArea::vertical()
+        .id_salt("scene-layer-stack")
+        .max_height(stack_height)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            let mut shown = 0;
+            for index in 0..s.layer_count() {
+                let layer = s.doc.layers[index];
+                let node = layer.node;
+                let group = layer_group_path(s, node);
+                if !layer_matches(&filter, s.layer_name(index), "Drawing layer", &group) {
+                    continue;
+                }
+                shown += 1;
+                let selected = selected_node(s) == Some(node);
+                let visible = s.layer_visible(index);
+                ui.push_id(node.0, |ui| {
+                    let row = ui
+                        .horizontal(|ui| {
+                            if icons::button(
+                                ui,
+                                if visible { Icon::Eye } else { Icon::EyeOff },
+                                false,
+                                true,
+                                if visible { "Hide layer" } else { "Show layer" },
+                            )
+                            .clicked()
                             {
-                                painter.image(texture.id(), thumb.shrink(1.0),
-                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                    egui::Color32::WHITE.gamma_multiply(if visible { 1.0 } else { 0.45 }));
+                                s.toggle_visible(index);
                             }
-                        }
-                        painter.rect_stroke(thumb, 4.0, Stroke::new(1.0, theme::LINE_SUBTLE), StrokeKind::Inside);
-                        painter.text(rect.left_center() + Vec2::new(46.0, 0.0), Align2::LEFT_CENTER,
-                            name, theme::body(), if visible { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY });
-                    }
-                    let label = label.on_hover_text(name);
-                    if label.clicked() || label.drag_started_by(egui::PointerButton::Primary) {
-                        s.select_graph_node(node, true);
-                        select_nodes(state, &[node]);
-                    }
-                    if can_restack && label.drag_started_by(egui::PointerButton::Primary) {
-                        state.layer_drag = Some(node);
-                    }
-                    if label.double_clicked() {
-                        state.layer_rename = Some((node, s.layer_name(index).to_owned()));
-                    }
-                    label.context_menu(|ui| {
-                        if ui.button("Rename layer").clicked() {
-                            state.layer_rename = Some((node, s.layer_name(index).to_owned()));
-                            ui.close();
-                        }
-                        if ui.button("Properties").clicked() {
-                            s.select_graph_node(node, true);
-                            select_nodes(state, &[node]);
-                            show_selected_properties(s, state);
-                            ui.close();
-                        }
-                        layer_connections_menu(ui, s, node);
-                        for (enabled, title, target) in [
-                            (index > 0, "Move up", index.saturating_sub(1)),
-                            (index + 1 < s.layer_count(), "Move down", index + 1),
-                        ] {
-                            let item = ui.add_enabled(can_restack && enabled, egui::Button::new(title));
-                            if !can_restack {
-                                item.clone().on_disabled_hover_text("Composite connections determine stacking. Open the Composite’s Inputs menu to change them.");
+                            if let Some((_, text)) =
+                                state.layer_rename.as_mut().filter(|(id, _)| *id == node)
+                            {
+                                let field = ui.add_sized(
+                                    [ui.available_width(), 42.0],
+                                    egui::TextEdit::singleline(text),
+                                );
+                                let focus = field.id.with("rename-focus");
+                                if !ui.data(|data| data.get_temp::<bool>(focus).unwrap_or(false)) {
+                                    field.request_focus();
+                                    ui.data_mut(|data| data.insert_temp(focus, true));
+                                }
+                                let (enter, escape) = ui.input(|i| {
+                                    (
+                                        i.key_pressed(egui::Key::Enter),
+                                        i.key_pressed(egui::Key::Escape),
+                                    )
+                                });
+                                if enter || escape || field.lost_focus() {
+                                    if !escape {
+                                        rename = Some((index, std::mem::take(text)));
+                                    }
+                                    ui.data_mut(|data| data.remove::<bool>(focus));
+                                    state.layer_rename = None;
+                                }
+                                return;
                             }
-                            if item.clicked() {
-                                move_to = Some((node, target));
-                                ui.close();
+                            let name = s.layer_name(index);
+                            let (rect, label) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 42.0),
+                                Sense::click_and_drag(),
+                            );
+                            label.widget_info(|| {
+                                egui::WidgetInfo::selected(egui::Role::Button, true, selected, name)
+                            });
+                            if ui.is_rect_visible(rect) {
+                                let painter = ui.painter().with_clip_rect(rect);
+                                if selected || label.hovered() {
+                                    painter.rect_filled(
+                                        rect,
+                                        theme::RADIUS_CONTROL,
+                                        if selected {
+                                            theme::ACCENT_SELECT_FILL
+                                        } else {
+                                            theme::BG_HOVER
+                                        },
+                                    );
+                                }
+                                let thumb = Rect::from_center_size(
+                                    rect.left_center() + Vec2::new(21.0, 0.0),
+                                    Vec2::splat(32.0),
+                                );
+                                let drawing = s.doc.exposed(index, s.frame);
+                                painter.rect_filled(thumb, 4.0, theme::BG_RAISED);
+                                if let Some(drawing) = drawing {
+                                    let stale =
+                                        state.layer_thumbs.get(&node).is_none_or(|cached| {
+                                            cached.drawing != drawing
+                                                || cached.version != s.doc.version
+                                                || cached.frame != s.frame
+                                        });
+                                    if stale && thumbnail_budget {
+                                        thumbnail_budget = false;
+                                        let texture = symphony_render::render_drawing_thumbnail(
+                                            &s.doc,
+                                            node,
+                                            layer.column,
+                                            drawing,
+                                            s.frame,
+                                            40,
+                                        )
+                                        .map(|pix| {
+                                            ui.ctx().load_texture(
+                                                "layer-thumbnail",
+                                                egui::ColorImage::from_rgba_premultiplied(
+                                                    [pix.width() as usize, pix.height() as usize],
+                                                    pix.data(),
+                                                ),
+                                                egui::TextureOptions::LINEAR,
+                                            )
+                                        });
+                                        state.layer_thumbs.insert(
+                                            node,
+                                            LayerThumbnail {
+                                                drawing,
+                                                version: s.doc.version,
+                                                frame: s.frame,
+                                                texture,
+                                            },
+                                        );
+                                        ui.ctx().request_repaint();
+                                    }
+                                    if let Some(texture) = state
+                                        .layer_thumbs
+                                        .get(&node)
+                                        .filter(|cached| cached.drawing == drawing)
+                                        .and_then(|cached| cached.texture.as_ref())
+                                    {
+                                        painter.image(
+                                            texture.id(),
+                                            thumb.shrink(1.0),
+                                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                            egui::Color32::WHITE.gamma_multiply(if visible {
+                                                1.0
+                                            } else {
+                                                0.45
+                                            }),
+                                        );
+                                    }
+                                }
+                                painter.rect_stroke(
+                                    thumb,
+                                    4.0,
+                                    Stroke::new(1.0, theme::LINE_SUBTLE),
+                                    StrokeKind::Inside,
+                                );
+                                painter.text(
+                                    rect.left_center() + Vec2::new(46.0, 0.0),
+                                    Align2::LEFT_CENTER,
+                                    name,
+                                    theme::body(),
+                                    if visible {
+                                        theme::TEXT_PRIMARY
+                                    } else {
+                                        theme::TEXT_SECONDARY
+                                    },
+                                );
                             }
+                            let label = label.on_hover_text(name);
+                            if label.clicked()
+                                || label.drag_started_by(egui::PointerButton::Primary)
+                            {
+                                s.select_graph_node(node, true);
+                                select_nodes(state, &[node]);
+                            }
+                            if can_restack && label.drag_started_by(egui::PointerButton::Primary) {
+                                state.layer_drag = Some(node);
+                            }
+                            if label.double_clicked() {
+                                state.layer_rename = Some((node, s.layer_name(index).to_owned()));
+                            }
+                            label.context_menu(|ui| {
+                                if ui.button("Rename layer").clicked() {
+                                    state.layer_rename =
+                                        Some((node, s.layer_name(index).to_owned()));
+                                    ui.close();
+                                }
+                                if ui.button("Properties").clicked() {
+                                    s.select_graph_node(node, true);
+                                    select_nodes(state, &[node]);
+                                    show_selected_properties(s, state);
+                                    ui.close();
+                                }
+                                layer_connections_menu(ui, s, node);
+                                for (enabled, title, target) in [
+                                    (index > 0, "Move up", index.saturating_sub(1)),
+                                    (index + 1 < s.layer_count(), "Move down", index + 1),
+                                ] {
+                                    let item = ui.add_enabled(
+                                        can_restack && enabled,
+                                        egui::Button::new(title),
+                                    );
+                                    if !can_restack {
+                                        item.clone().on_disabled_hover_text(if filter.is_empty() {
+                                            "Composite inputs determine stacking in this graph."
+                                        } else {
+                                            "Clear the filter to reorder layers."
+                                        });
+                                    }
+                                    if item.clicked() {
+                                        move_to = Some((node, target));
+                                        ui.close();
+                                    }
+                                }
+                                if ui
+                                    .add_enabled(
+                                        s.layer_count() > 1,
+                                        egui::Button::new("Delete layer"),
+                                    )
+                                    .clicked()
+                                {
+                                    remove = Some(index);
+                                    ui.close();
+                                }
+                            });
+                        })
+                        .response;
+                    if let Some(source) =
+                        state
+                            .layer_drag
+                            .filter(|source| *source != node)
+                            .filter(|_| {
+                                pointer
+                                    .is_some_and(|p| row.rect.intersect(ui.clip_rect()).contains(p))
+                            })
+                    {
+                        let from = s.doc.layers.iter().position(|layer| layer.node == source);
+                        let y = if from.is_some_and(|from| from < index) {
+                            row.rect.bottom()
+                        } else {
+                            row.rect.top()
+                        };
+                        ui.painter().hline(
+                            row.rect.x_range(),
+                            y,
+                            Stroke::new(2.0, theme::ACCENT_SELECT),
+                        );
+                        if released {
+                            move_to = Some((source, index));
                         }
-                        if ui.add_enabled(s.layer_count() > 1, egui::Button::new("Delete layer")).clicked() {
-                            remove = Some(index);
-                            ui.close();
-                        }
-                    });
-                }).response;
-                if let Some(source) = state.layer_drag.filter(|source| *source != node)
-                    .filter(|_| pointer.is_some_and(|p| row.rect.intersect(ui.clip_rect()).contains(p)))
-                {
-                    let from = s.doc.layers.iter().position(|layer| layer.node == source);
-                    let y = if from.is_some_and(|from| from < index) { row.rect.bottom() } else { row.rect.top() };
-                    ui.painter().hline(row.rect.x_range(), y, Stroke::new(2.0, theme::ACCENT_SELECT));
-                    if released {
-                        move_to = Some((source, index));
                     }
-                }
-            });
-        }
-        let layer_ids: BTreeSet<_> = s.doc.layers.iter().map(|layer| layer.node).collect();
-        let scene_nodes: Vec<_> = s.doc.graph.nodes()
-            .filter(|(id, _)| !layer_ids.contains(id))
-            .map(|(id, node)| {
-                let groups = &s.doc.node_groups;
-                let path = groups.chain(groups.group_of(id)).into_iter().rev()
-                    .filter_map(|group| groups.get(group).map(|group| group.name.as_str()))
-                    .collect::<Vec<_>>().join(" / ");
-                (id, node_name(node).to_owned(), kind_label(&node.kind), path)
-            }).collect();
-        if !scene_nodes.is_empty() {
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new("Scene nodes").font(theme::dense()).color(theme::TEXT_SECONDARY));
-        }
-        for (id, name, kind, group) in scene_nodes {
-            ui.push_id(id.0, |ui| {
-                let description = if group.is_empty() { kind.to_owned() } else { format!("{kind} · {group}") };
-                let row = ui.add_sized([ui.available_width(), 28.0],
-                    egui::Button::selectable(s.selected_node == Some(id), &name).truncate()
-                ).on_hover_text(format!("{name}\n{description}"));
-                if row.clicked() || row.secondary_clicked() || row.double_clicked() {
-                    s.select_graph_node(id, true);
-                    select_nodes(state, &[id]);
-                }
-                if row.double_clicked() {
-                    show_selected_properties(s, state);
-                }
-                row.context_menu(|ui| {
-                    if ui.button("Properties").clicked() {
-                        s.select_graph_node(id, true);
-                        select_nodes(state, &[id]);
-                        show_selected_properties(s, state);
-                        ui.close();
-                    }
-                    layer_connections_menu(ui, s, id);
-                    if ui.add_enabled(undeletable(s, id).is_none(), egui::Button::new("Delete node")).clicked() {
-                        delete_nodes(s, &[id]);
-                        ui.close();
+                    if selected {
+                        layer_relationships(ui, s, state, node);
                     }
                 });
-            });
-        }
-    });
+            }
+            let layer_ids: BTreeSet<_> = s.doc.layers.iter().map(|layer| layer.node).collect();
+            let mut sections: BTreeMap<String, Vec<_>> = BTreeMap::new();
+            for (id, node) in s
+                .doc
+                .graph
+                .nodes()
+                .filter(|(id, _)| !layer_ids.contains(id))
+            {
+                let name = node_name(node);
+                let kind = kind_label(&node.kind);
+                let group = layer_group_path(s, id);
+                if layer_matches(&filter, name, kind, &group) {
+                    sections
+                        .entry(group)
+                        .or_default()
+                        .push((id, name.to_owned(), kind));
+                    shown += 1;
+                }
+            }
+            for (group, rows) in sections {
+                let title = if group.is_empty() {
+                    "Scene nodes"
+                } else {
+                    &group
+                };
+                if filter.is_empty() {
+                    egui::CollapsingHeader::new(title)
+                        .id_salt(("layers-group", &group))
+                        .default_open(group.is_empty())
+                        .show(ui, |ui| {
+                            for (id, name, kind) in rows {
+                                layer_scene_node_row(ui, s, state, id, &name, kind);
+                            }
+                        });
+                } else {
+                    ui.label(egui::RichText::new(title).color(theme::TEXT_SECONDARY));
+                    for (id, name, kind) in rows {
+                        layer_scene_node_row(ui, s, state, id, &name, kind);
+                    }
+                }
+            }
+            if shown == 0 {
+                ui.label("No matching layers or nodes");
+            }
+        });
     if released || !ui.input(|input| input.pointer.primary_down()) {
         state.layer_drag = None;
     }
@@ -2407,6 +2537,138 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
         }
         s.delete_layer(index);
     }
+}
+
+fn layer_group_path(s: &Session, id: NodeId) -> String {
+    let groups = &s.doc.node_groups;
+    groups
+        .chain(groups.group_of(id))
+        .into_iter()
+        .rev()
+        .filter_map(|id| groups.get(id).map(|group| group.name.as_str()))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+fn layer_matches(query: &str, name: &str, kind: &str, group: &str) -> bool {
+    query.is_empty() || {
+        let text = format!("{name} {kind} {group}").to_lowercase();
+        query.split_whitespace().all(|term| text.contains(term))
+    }
+}
+
+fn layer_scene_node_row(
+    ui: &mut egui::Ui,
+    s: &mut Session,
+    state: &mut NodeViewState,
+    id: NodeId,
+    name: &str,
+    kind: &str,
+) {
+    ui.push_id(id.0, |ui| {
+        let selected = s.selected_node == Some(id);
+        let (rect, row) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
+        row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
+        if selected || row.hovered() {
+            ui.painter().rect_filled(
+                rect,
+                theme::RADIUS_CONTROL,
+                if selected {
+                    theme::ACCENT_SELECT_FILL
+                } else {
+                    theme::BG_HOVER
+                },
+            );
+        }
+        let painter = ui.painter().with_clip_rect(rect);
+        let kind = painter.layout_no_wrap(kind.to_owned(), theme::dense(), theme::TEXT_SECONDARY);
+        let left = rect.left() + 8.0;
+        let right = rect.right() - 8.0;
+        let name_end = if rect.width() > 150.0 {
+            painter.galley(
+                Pos2::new(right - kind.size().x, rect.center().y - kind.size().y * 0.5),
+                kind.clone(),
+                theme::TEXT_SECONDARY,
+            );
+            right - kind.size().x - 8.0
+        } else {
+            right
+        };
+        if name_end > left {
+            painter
+                .with_clip_rect(Rect::from_min_max(
+                    Pos2::new(left, rect.top()),
+                    Pos2::new(name_end, rect.bottom()),
+                ))
+                .text(
+                    Pos2::new(left, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    name,
+                    theme::body(),
+                    theme::TEXT_PRIMARY,
+                );
+        }
+        let row = row.on_hover_text(name);
+        if row.clicked() || row.secondary_clicked() || row.double_clicked() {
+            s.select_graph_node(id, true);
+            select_nodes(state, &[id]);
+        }
+        if row.double_clicked() {
+            show_selected_properties(s, state);
+        }
+        row.context_menu(|ui| {
+            if ui.button("Properties").clicked() {
+                s.select_graph_node(id, true);
+                select_nodes(state, &[id]);
+                show_selected_properties(s, state);
+                ui.close();
+            }
+            layer_connections_menu(ui, s, id);
+            if ui
+                .add_enabled(
+                    undeletable(s, id).is_none(),
+                    egui::Button::new("Delete node"),
+                )
+                .clicked()
+            {
+                delete_nodes(s, &[id]);
+                ui.close();
+            }
+        });
+        if selected {
+            layer_relationships(ui, s, state, id);
+        }
+    });
+}
+
+fn layer_relationships(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, id: NodeId) {
+    ui.indent("layer-relationships", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            layer_connections_menu(ui, s, id);
+            let outputs: Vec<_> = s
+                .doc
+                .graph
+                .links()
+                .iter()
+                .filter(|link| link.from == id)
+                .filter_map(|link| {
+                    Some((link.to, node_name(s.doc.graph.node(link.to)?).to_owned()))
+                })
+                .collect();
+            if !outputs.is_empty() {
+                ui.menu_button("Outputs", |ui| {
+                    for (target, name) in outputs {
+                        if ui.button(name).clicked() {
+                            s.select_graph_node(target, true);
+                            select_nodes(state, &[target]);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        });
+    });
 }
 
 /// A list presentation of the graph's typed input ports. The same
@@ -7949,6 +8211,9 @@ mod tests {
             );
         harness.run_steps(2);
         assert!(harness.query_by_label("Composite").is_some());
+        harness.state_mut().1.layer_filter = "blur".into();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Composite").is_none());
         harness.get_by_label("Unconnected blur").click();
         harness.run_steps(2);
         assert_eq!(harness.state().0.selected_node, Some(loose));
