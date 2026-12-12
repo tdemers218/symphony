@@ -341,7 +341,7 @@ conversion. The reference list describes Harmony’s catalogue.
 ## Scene and movie timing
 
 Choose 12, 24, 30 or 48 fps in the welcome screen. Change the scene rate
-later in the Timeline or **Scene → Frame rate**. The rate changes how fast scene
+later in **Scene → Frame rate**. The rate changes how fast scene
 frames play.
 
 **Scene → Insert in-betweens** inserts frames after the playhead at any

@@ -21,12 +21,7 @@ fn padded<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 }
 
 fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(4.0);
-    ui.label(
-        egui::RichText::new(title)
-            .font(theme::body())
-            .color(theme::TEXT_PRIMARY),
-    );
+    form::heading(ui, title);
     ui.add_space(2.0);
 }
 
@@ -1281,30 +1276,33 @@ pub fn colour(ui: &mut egui::Ui, s: &mut Session) {
         // between sessions.
         let mode = egui::Id::unique("colour-view-swatch-mode");
         let mut tiles = ui.data_mut(|d| *d.get_persisted_mut_or_default::<bool>(mode));
+        // The palette's name heads the view (D3.25); below it the list's
+        // own bar: how it shows on the left, add and remove at the right
+        // (D3.22).
+        if form::header(ui, &s.doc.palette.name, true) {
+            s.manual_request = Some(("colour", Some(symphony_manual::anchor("The palette"))));
+        }
         ui.horizontal(|ui| {
-            if icons::button(ui, Icon::Plus, false, true, "Add colour").clicked() {
-                s.add_swatch();
-                ui.data_mut(|d| d.insert_temp(rename, (s.swatch, String::from("New colour"))));
-            }
-            let options = &s.doc.palette.swatches;
-            if icons::button(ui, Icon::Minus, false, options.len() > 1, "Remove colour").clicked() {
-                if let Some(other) = options.iter().find(|sw| sw.id != s.swatch) {
-                    ui.data_mut(|d| d.insert_temp(removal, (s.swatch, other.id)));
-                }
-            }
+            widgets::segmented(
+                ui,
+                "colour-mode",
+                &mut tiles,
+                &[(false, "List"), (true, "Swatches")],
+                false,
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Right to left, so listed last to first.
-                widgets::segmented(
-                    ui,
-                    "colour-mode",
-                    &mut tiles,
-                    &[(true, "Swatches"), (false, "List")],
-                    false,
-                );
-                // The palette's name takes what's left, cut short if need be.
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(&s.doc.palette.name).truncate());
-                });
+                let options = &s.doc.palette.swatches;
+                let can_remove = options.len() > 1;
+                if icons::button(ui, Icon::Minus, false, can_remove, "Remove colour").clicked() {
+                    if let Some(other) = options.iter().find(|sw| sw.id != s.swatch) {
+                        ui.data_mut(|d| d.insert_temp(removal, (s.swatch, other.id)));
+                    }
+                }
+                if icons::button(ui, Icon::Plus, false, true, "Add colour").clicked() {
+                    s.add_swatch();
+                    ui.data_mut(|d| d.insert_temp(rename, (s.swatch, String::from("New colour"))));
+                }
             });
         });
         ui.data_mut(|d| d.insert_persisted(mode, tiles));
@@ -1683,11 +1681,10 @@ fn swatch_tiles(
 /// Preferences > Drawing.
 pub fn prefs_drawing(ui: &mut egui::Ui, s: &mut Session) {
     section(ui, "Lines");
-    hint(ui, "Stroke detail");
-    // Past a point a longer track only adds travel: wide panels stop it.
-    ui.spacing_mut().slider_width = (ui.available_width() - 72.0).clamp(80.0, 420.0);
-    widgets::precise_slider(
+    form::slider_row(
         ui,
+        "Stroke detail",
+        Some("How many of a line's pen points to keep. Lines are always drawn as smooth curves; lower detail makes them lighter and steadier, 100% keeps every point."),
         egui::Slider::new(&mut s.stroke_detail, 0.1..=1.0)
             .step_by(0.01)
             .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
@@ -1699,42 +1696,32 @@ pub fn prefs_drawing(ui: &mut egui::Ui, s: &mut Session) {
                     .map(|v| v / 100.0)
             }),
     );
-    hint(
+    form::slider(
         ui,
-        "How many of a line's pen points to keep. Lines are always drawn as smooth curves; lower detail makes them lighter and steadier, 100% keeps every point.",
-    );
-    slider(
-        ui,
-        "Pen pressure response",
+        "Pressure response",
+        Some("Lower makes light strokes heavier. 1.0 is linear."),
         &mut s.pressure_gamma,
         0.3..=3.0,
+        true,
     );
-    hint(ui, "Lower makes light strokes heavier. 1.0 is linear.");
     ui.add_space(8.0);
     section(ui, "Tools");
-    widgets::checkbox(ui, &mut s.brush_size_cursor, "Brush size cursor");
-    hint(
+    form::toggle(
         ui,
-        "Shows the brush size as a circle around the cursor, as in Harmony.",
+        &mut s.brush_size_cursor,
+        "Brush size cursor",
+        Some("Shows the brush size as a circle around the cursor, as in Harmony."),
     );
-    widgets::checkbox(ui, &mut s.size_follows_zoom, "Brush size follows zoom");
-    hint(
+    form::toggle(ui, &mut s.size_follows_zoom, "Brush size follows zoom", Some("On: a brush is the same size on screen at any zoom, so zoomed-in lines are finer. Off (default): sizes belong to the drawing, so zooming in makes the brush look bigger."));
+    form::toggle(
         ui,
-        "On: a brush is the same size on screen at any zoom, so zoomed-in lines are finer. Off (default): sizes belong to the drawing, so zooming in makes the brush look bigger.",
+        &mut s.respect_protected,
+        "Respect protected colours",
+        Some("Painting leaves protected colours alone (Shift+S)."),
     );
-    widgets::checkbox(ui, &mut s.respect_protected, "Respect protected colours");
-    hint(ui, "Painting leaves protected colours alone (Shift+S).");
     ui.add_space(8.0);
     section(ui, "Art layers");
-    widgets::checkbox(
-        ui,
-        &mut s.overlay_underlay,
-        "Support Overlay and Underlay Arts",
-    );
-    hint(
-        ui,
-        "Adds the Overlay and Underlay art layers to Line Art and Colour Art, as in Harmony's Advanced preferences.",
-    );
+    form::toggle(ui, &mut s.overlay_underlay, "Support Overlay and Underlay Arts", Some("Adds the Overlay and Underlay art layers to Line Art and Colour Art, as in Harmony's Advanced preferences."));
 }
 
 /// Preferences > Canvas.
@@ -1768,33 +1755,28 @@ pub fn prefs_canvas(ui: &mut egui::Ui, s: &mut Session) {
             "Tint of later drawings.",
         ),
     ] {
-        ui.horizontal(|ui| {
+        form::row(ui, label, Some(tip), |ui| {
             super::colour_picker::rgb(ui, value).on_hover_text(tip);
-            ui.label(label);
             if *value != default && ui.small_button("Reset").clicked() {
                 *value = default;
             }
         });
     }
-    ui.add_space(8.0);
-    section(ui, "Display");
-    widgets::checkbox(ui, &mut s.show_strokes, "Show strokes");
-    hint(ui, "Shows the invisible lines that close paint areas (K).");
-    widgets::checkbox(ui, &mut s.art_preview, "Preview all art layers");
-    hint(
-        ui,
-        "The Drawing view shows the other art layers as reference (P).",
-    );
+    // Show strokes and Preview all art layers live in View → Show
+    // (one home, D3.30).
 }
 
 /// Preferences > Workflow and shortcuts. The list can be filtered.
 pub fn prefs_workflow(ui: &mut egui::Ui, profile: &mut Profile) {
     section(ui, "Shortcut profile");
-    for p in [Profile::Harmony, Profile::Symphony] {
-        widgets::radio_value(ui, profile, p, p.title());
-        hint(ui, p.blurb());
-        ui.add_space(4.0);
-    }
+    form::choice(
+        ui,
+        "Profile",
+        None,
+        profile,
+        &[Profile::Harmony, Profile::Symphony].map(|p| (p, p.title())),
+    );
+    hint(ui, profile.blurb());
     ui.add_space(8.0);
     section(ui, "Shortcuts");
     let id = ui.scope_id().with("shortcut-filter");
@@ -1894,8 +1876,7 @@ fn megabytes(bytes: u64) -> String {
 pub fn prefs_ai(ui: &mut egui::Ui, use_no_ai: &mut bool, models: &mut Models) {
     use std::sync::atomic::Ordering;
     models.collect();
-    widgets::checkbox(ui, use_no_ai, "Use no AI");
-    hint(ui, "Symphony has no generative AI: it never makes art, colours or poses for you. Search understands plain words with a hand-written word list, not AI. With this on, assisted tools do nothing.");
+    form::toggle(ui, use_no_ai, "Use no AI", Some("Symphony has no generative AI: it never makes art, colours or poses for you. Search understands plain words with a hand-written word list, not AI. With this on, assisted tools do nothing."));
     ui.add_space(12.0);
     ui.label(egui::RichText::new("Assisted tools").strong());
     hint(ui, "Small models that help with a chore, run on this computer and never send your work anywhere. Symphony doesn't include them: download one only if you want it, and remove it any time.");

@@ -2434,6 +2434,23 @@ impl SymphonyApp {
                     }
                 });
             }
+            M::SceneLength => {
+                let mut length = self.s.length();
+                ui.menu_button(format!("Scene length ({length} frames)"), |ui| {
+                    let response = ui.add(
+                        egui::DragValue::new(&mut length)
+                            .range(1..=100_000)
+                            .suffix(" frames"),
+                    );
+                    if response.changed() {
+                        self.s.set_length(length);
+                        self.s.frame = self.s.frame.min(length);
+                    }
+                    if response.drag_stopped() || response.lost_focus() {
+                        self.s.end_gesture();
+                    }
+                });
+            }
             M::FrameRate => {
                 // A submenu, not a combo box: a menu closes on any click
                 // inside it, so a combo box in a menu never opens.
@@ -5807,15 +5824,24 @@ impl SymphonyApp {
                         .show(ui, |ui| {
                             ui.vertical(|ui| {
                                 ui.set_width(420.0);
+                                // Every page starts with its name and a "?"
+                                // to the manual (D3.25).
+                                if symphony_ui::form::header(ui, self.prefs_page.title(), true) {
+                                    self.s.manual_request = Some((
+                                        "workspace",
+                                        Some(symphony_manual::anchor("Preferences")),
+                                    ));
+                                }
                                 match self.prefs_page {
                                     PrefsPage::Interface => {
+                                        symphony_ui::form::heading(ui, "Look");
                                         self.wallpaper.preferences(ui);
-                                        if symphony_ui::widgets::checkbox(
+                                        if symphony_ui::form::toggle(
                                             ui,
                                             &mut self.interface_effects,
                                             "Interface effects",
+                                            Some("Blur, glass, shadows and animations. Turn off on slower computers."),
                                         )
-                                        .on_hover_text("Blur, glass and shadows, and animations")
                                         .changed()
                                         {
                                             theme::set_effects(&ctx, self.interface_effects);
@@ -5824,18 +5850,12 @@ impl SymphonyApp {
                                                 self.interface_animations && self.interface_effects,
                                             );
                                         }
-                                        ui.label(
-                                            egui::RichText::new(
-                                                "Turn off on slower computers: no blur, glass, shadows or animations.",
-                                            )
-                                            .font(theme::dense())
-                                            .color(theme::TEXT_SECONDARY),
-                                        );
                                         ui.add_enabled_ui(self.interface_effects, |ui| {
-                                            if symphony_ui::widgets::checkbox(
+                                            if symphony_ui::form::toggle(
                                                 ui,
                                                 &mut self.interface_animations,
                                                 "Animate interface transitions",
+                                                None,
                                             )
                                             .changed()
                                             {
@@ -5845,23 +5865,21 @@ impl SymphonyApp {
                                                 );
                                             }
                                         });
-                                        ui.add_space(8.0);
-                                        ui.label(
-                                            egui::RichText::new(
-                                                "Search (Tab) ranks what you choose often first.",
-                                            )
-                                            .font(theme::dense())
-                                            .color(theme::TEXT_SECONDARY),
-                                        );
-                                        if ui
-                                            .add_enabled(
-                                                !self.search_uses.is_empty(),
-                                                egui::Button::new("Forget search history"),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.search_uses.clear();
-                                        }
+                                        symphony_ui::form::heading(ui, "Search");
+                                        symphony_ui::form::actions(ui, |ui| {
+                                            if ui
+                                                .add_enabled(
+                                                    !self.search_uses.is_empty(),
+                                                    egui::Button::new("Forget search history"),
+                                                )
+                                                .on_hover_text(
+                                                    "Search (Tab) ranks what you choose often first.",
+                                                )
+                                                .clicked()
+                                            {
+                                                self.search_uses.clear();
+                                            }
+                                        });
                                     }
                                     PrefsPage::Drawing => panels::prefs_drawing(ui, &mut self.s),
                                     PrefsPage::Canvas => panels::prefs_canvas(ui, &mut self.s),

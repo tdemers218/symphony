@@ -45,6 +45,17 @@ pub fn how(ui: &mut egui::Ui, text: &str) {
     ui.add_space(4.0);
 }
 
+/// A section heading that doesn't fold, for a panel's essentials (D3.29).
+/// It looks the same as a folding section's.
+pub fn heading(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new(title)
+            .font(theme::body())
+            .color(theme::TEXT_PRIMARY),
+    );
+}
+
 /// A section with a heading that folds (D3.29). Egui remembers whether it's
 /// open by `id`, so a folded section stays folded.
 pub fn section<R>(
@@ -226,9 +237,15 @@ pub fn actions<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R 
     .inner
 }
 
-/// A read-only value: label and text, laid out like any row.
+/// A read-only value: always one line, the label on the left and the
+/// value at the right end, so it never reads as a heading.
 pub fn value(ui: &mut egui::Ui, label: &str, text: &str) {
-    row(ui, label, None, |ui| {
-        ui.add(egui::Label::new(egui::RichText::new(text).color(theme::TEXT_PRIMARY)).truncate());
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(label).color(theme::TEXT_SECONDARY));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add(
+                egui::Label::new(egui::RichText::new(text).color(theme::TEXT_PRIMARY)).truncate(),
+            );
+        });
     });
 }

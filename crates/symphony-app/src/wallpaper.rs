@@ -400,8 +400,7 @@ impl Wallpaper {
     }
 
     pub fn preferences(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Wallpaper");
+        symphony_ui::form::row(ui, "Wallpaper", None, |ui| {
             egui::ComboBox::from_id_salt("wallpaper")
                 .selected_text(self.choice.label())
                 .show_ui(ui, |ui| {
@@ -431,11 +430,11 @@ impl Wallpaper {
                 });
         });
         if matches!(self.choice, Choice::Custom(_) | Choice::Camera) {
-            symphony_ui::widgets::precise_slider(
+            symphony_ui::form::slider_row(
                 ui,
-                egui::Slider::new(&mut self.blur, 0..=100)
-                    .text("Wallpaper blur")
-                    .suffix("%"),
+                "Blur",
+                None,
+                egui::Slider::new(&mut self.blur, 0..=100).suffix("%"),
             );
         }
         if self.pending.is_some() && self.textures.is_empty() {

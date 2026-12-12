@@ -21,8 +21,8 @@ Words used on this page:
 Click a frame to move the playhead. `.` and `,` step one frame; `Shift+.`
 and `Shift+,` jump to the last and first frames.
 
-Selecting a node in the Node view shows its track in the Timeline. **Show
-all node tracks** shows the tracks of nodes that aren't animated too.
+Selecting a node in the Node view shows its track in the Timeline. **Show →
+All node tracks** shows the tracks of nodes that aren't animated too.
 
 The Timeline follows how nodes are connected, as in Harmony: a peg's row
 holds the pegs and layers connected under it, indented, and a layer holds
@@ -32,6 +32,8 @@ the effects after it. Layers that share a peg sit together under it.
   `Option`/`Alt`-click folds or opens every row inside it too. The same
   choices are in the row's right-click menu (**Collapse**, **Expand**,
   **Collapse all inside**, **Expand all inside**).
+- **Show → Collapse all rows** and **Expand all rows** fold or open the
+  whole Timeline.
 - A folded row shows the keys of the rows inside it as small dots, so
   animation never disappears from view.
 - Selecting something inside a folded row (in the Camera or Node view)
@@ -138,7 +140,10 @@ Scrubbing sound is **Planned**.
 | Play a range | – | Play → Playback starts here, Playback ends here |
 | Play the whole scene | – | Play → Play the whole scene |
 
-## Frame rate
+## Scene length and frame rate
+
+Set how many frames the scene has in **Scene → Scene length**.
+
 
 The scene's frame rate is set when you create it (12, 24, 30 or 48 fps are
 the presets). Change it in **Scene → Frame rate**. Changing it

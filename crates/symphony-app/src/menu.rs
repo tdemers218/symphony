@@ -33,6 +33,8 @@ pub enum Special {
     InsertFrames,
     /// Scene: the frame rate, as a submenu of rates.
     FrameRate,
+    /// Scene: how many frames the scene has.
+    SceneLength,
     /// Windows: every view.
     Views,
     Manual,
@@ -179,6 +181,7 @@ pub const BAR: &[(&str, &[Item])] = &[
             Do(Action::Timeline(T::InsertInbetween)),
             Sp(Special::InsertFrames),
             Sep,
+            Sp(Special::SceneLength),
             Sp(Special::FrameRate),
         ],
     ),

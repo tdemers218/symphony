@@ -276,8 +276,9 @@ hint styles.
      size and smoothing; a node's defining choice). They're visible
      without scrolling in the shortest default dock.
   4. **Library**: presets or other things to pick from, if any.
-  5. **Sections** by subject, each with a heading that folds. Sections
-     used less often start folded, and a folded section stays folded.
+  5. **Sections** by subject, each with a heading. The essentials'
+     sections stay open; the rest fold, start folded when they're used
+     less often, and stay folded once folded.
   6. **Actions** on the thing edited (Set Keyframe, Delete Keyframe,
      Flip), on one row, with removal last (D3.21).
 - **D3.26 One row shape.** A setting is a row: its label in a left column

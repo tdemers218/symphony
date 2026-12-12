@@ -45,6 +45,8 @@ pub struct TimingState {
     /// The selection last frame, so a newly selected row inside a folded
     /// parent is revealed once, and folding it again sticks.
     last_selected: Option<NodeId>,
+    /// Fold (true) or open (false) every row, from the Show menu.
+    fold_all: Option<bool>,
 }
 
 impl TimingState {
@@ -381,12 +383,20 @@ fn frame_menu(ui: &mut egui::Ui, s: &mut Session, profile: Profile) {
 }
 
 /// View header: transport, timing fields and layer buttons (D3.2).
-pub fn header(ui: &mut egui::Ui, s: &mut Session, profile: Profile) {
+/// The Timeline and Xsheet toolbar: one row (D3.22). Play, the frame and
+/// its key, the Frames menu, then what the view shows (`show`), and adding
+/// or deleting a layer at the right. Scene settings (length, frame rate)
+/// live in the Scene menu (D3.19).
+pub fn header(
+    ui: &mut egui::Ui,
+    s: &mut Session,
+    profile: Profile,
+    show: impl FnOnce(&mut egui::Ui, &mut Session),
+) {
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(theme::CARD_PAD, 4))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                let available = ui.available_width();
                 let icon = if s.playing { Icon::Pause } else { Icon::Play };
                 if icons::button(
                     ui,
@@ -401,8 +411,6 @@ pub fn header(ui: &mut egui::Ui, s: &mut Session, profile: Profile) {
                 }
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let len = s.length();
-                // Keep scene settings in the menu when the panel is narrow.
-                let compact = available < 535.0;
                 ui.add(
                     egui::DragValue::new(&mut s.frame)
                         .range(1..=len)
@@ -418,92 +426,30 @@ pub fn header(ui: &mut egui::Ui, s: &mut Session, profile: Profile) {
                 if icons::button(ui, icon, keyed, action.enabled(s), &tooltip).clicked() {
                     action.run(s);
                 }
-                ui.menu_button("Frames", |ui| {
-                    frame_menu(ui, s, profile);
-                    ui.separator();
-                    ui.menu_button("Timing options", |ui| timing_options(ui, s));
+                ui.menu_button("Frames", |ui| frame_menu(ui, s, profile));
+                show(ui, s);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    // Removing comes last (D3.21).
+                    if icons::button(ui, Icon::Trash, false, s.layer_count() > 1, "Delete layer")
+                        .clicked()
+                    {
+                        s.delete_layer(s.selected);
+                    }
+                    if icons::button(
+                        ui,
+                        Icon::Plus,
+                        false,
+                        true,
+                        &keymap::tooltip(profile, Action::AddLayer),
+                    )
+                    .clicked()
+                    {
+                        s.add_layer();
+                    }
                 });
-                if !compact {
-                    scene_timing(ui, s);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        if icons::button(
-                            ui,
-                            Icon::Trash,
-                            false,
-                            s.layer_count() > 1,
-                            "Delete layer",
-                        )
-                        .clicked()
-                        {
-                            s.delete_layer(s.selected);
-                        }
-                        if icons::button(
-                            ui,
-                            Icon::Plus,
-                            false,
-                            true,
-                            &keymap::tooltip(profile, Action::AddLayer),
-                        )
-                        .clicked()
-                        {
-                            s.add_layer();
-                        }
-                    });
-                }
             });
         });
-}
-
-fn timing_options(ui: &mut egui::Ui, s: &mut Session) {
-    ui.checkbox(&mut s.animate, "Auto-key")
-        .on_hover_text("Record animated property edits at the current frame.");
-    ui.separator();
-    let len = s.length();
-    for (label, frame) in [
-        ("First frame", 1),
-        ("Previous frame", s.frame.saturating_sub(1).max(1)),
-        ("Next frame", (s.frame + 1).min(len)),
-        ("Last frame", len),
-    ] {
-        if ui.button(label).clicked() {
-            s.frame = frame;
-            ui.close();
-        }
-    }
-    ui.separator();
-    scene_timing(ui, s);
-    ui.separator();
-    if ui.button("Add layer").clicked() {
-        s.add_layer();
-        ui.close();
-    }
-    if ui
-        .add_enabled(s.layer_count() > 1, egui::Button::new("Delete layer"))
-        .clicked()
-    {
-        s.delete_layer(s.selected);
-        ui.close();
-    }
-}
-
-fn scene_timing(ui: &mut egui::Ui, s: &mut Session) {
-    let mut length = s.length();
-    let response = ui.add(
-        egui::DragValue::new(&mut length)
-            .range(1..=100_000)
-            .prefix("Length "),
-    );
-    if response.changed() {
-        s.set_length(length);
-        s.frame = s.frame.min(length);
-    }
-    if response.drag_stopped() || response.lost_focus() {
-        s.end_gesture();
-    }
-    let mut fps = s.doc.settings.fps;
-    widgets::frame_rate(ui, "timeline-fps", &mut fps);
-    s.set_frame_rate(fps);
 }
 
 /// Keyframe: amber diamond (amber = time, plus a shape, D4.5).
@@ -1040,8 +986,6 @@ fn reveal_track(ui: &egui::Ui, row: Rect, reveal: bool) {
 }
 
 pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile: Profile) {
-    header(ui, s, profile);
-    bookmark_menu(ui, s, t);
     const HEAD: f32 = 176.0;
     const RULER: f32 = 28.0;
     let cw = theme::FRAME_CELL;
@@ -1101,10 +1045,6 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
         has_unanimated_nodes |= frames.is_empty();
         node_tracks.push((id, super::node::node_name(node), frames));
     }
-    if has_unanimated_nodes {
-        ui.toggle_value(&mut t.show_unanimated_nodes, "Show all node tracks")
-            .on_hover_text("Animated nodes and the selected node are always shown.");
-    }
     // Pegs and effects that belong to a layer always show: they're part
     // of the layer's hierarchy. The filter is for loose nodes.
     let attached = attached_nodes(s);
@@ -1119,11 +1059,38 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
         .into_iter()
         .map(|(id, name, frames)| (id, name.to_owned(), frames))
         .collect();
+    // One toolbar row: what the Timeline shows sits beside Frames.
+    header(ui, s, profile, |ui, s| {
+        bookmark_menu(ui, s, t);
+        ui.menu_button("Show", |ui| {
+            ui.add_enabled(
+                has_unanimated_nodes,
+                egui::Checkbox::new(&mut t.show_unanimated_nodes, "All node tracks"),
+            )
+            .on_hover_text("Animated nodes and the selected node are always shown.");
+            ui.separator();
+            if ui.button("Expand all rows").clicked() {
+                t.fold_all = Some(false);
+                ui.close();
+            }
+            if ui.button("Collapse all rows").clicked() {
+                t.fold_all = Some(true);
+                ui.close();
+            }
+        });
+    });
     let sound_rows = s.doc.sounds.len();
     // Where each row goes, following the node hierarchy; rows inside a
     // folded parent are hidden and count as being on that parent's row.
     let track_ids: Vec<NodeId> = node_tracks.iter().map(|(id, _, _)| *id).collect();
     let tree = hierarchy_rows(s, &track_ids, sound_rows);
+    match t.fold_all.take() {
+        Some(true) => t
+            .collapsed
+            .extend(tree.iter().filter(|r| r.has_children).filter_map(|r| r.key)),
+        Some(false) => t.collapsed.clear(),
+        None => {}
+    }
     // A row selected elsewhere (Camera, Node view) inside a folded parent
     // is revealed once, when it becomes selected.
     if visible_node != t.last_selected {
@@ -1967,7 +1934,7 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
 }
 
 pub fn xsheet(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile: Profile) {
-    header(ui, s, profile);
+    header(ui, s, profile, |ui, s| bookmark_menu(ui, s, t));
     const NUM: f32 = 48.0;
     const CW: f32 = 72.0;
     const HEAD: f32 = 28.0;

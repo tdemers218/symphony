@@ -7,8 +7,10 @@ exports show.
 
 ## Add nodes
 
-Click **Add node** in the Node view, or press `Tab` and search for the
-node by name, such as **Add Peg** or **Add Blur**.
+Click **Add node** in the Node view, use the **Insert** menu, or press
+`Tab` and search for the node by name, such as **Add Peg** or **Add
+Blur**. **Add node**, **Insert** and the Node Library list nodes in the
+same groups.
 
 | Node | Does |
 | --- | --- |
@@ -68,7 +70,8 @@ scene has a chart.
   positions.
 - Scroll to zoom around the pointer; drag empty space to pan. A minimap
   appears when the graph is bigger than the view. **Reset Node view**
-  (`R`) brings everything back into view.
+  (`R`, or the button at the bottom right, where the zoom level shows)
+  brings everything back into view.
 - Selecting a node highlights its cables and ports.
 
 ## Node settings

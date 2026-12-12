@@ -948,11 +948,7 @@ fn inspector_content(
 }
 
 fn property_heading(ui: &mut egui::Ui, label: &str) {
-    ui.label(
-        egui::RichText::new(label)
-            .strong()
-            .color(theme::TEXT_PRIMARY),
-    );
+    form::heading(ui, label);
 }
 
 /// Share the value column at normal widths and stack the field in narrow docks.
@@ -1415,15 +1411,18 @@ fn height_form(ui: &mut egui::Ui, hm: &mut symphony_core::height::HeightMap) {
         }
     }
     slider(ui, &mut hm.smooth, 0.0..=64.0, 0.5, "Smooth", " px");
-    ui.checkbox(&mut hm.invert, "Invert")
-        .on_hover_text("High becomes low: dents instead of bumps.");
-    ui.add_space(4.0);
-    widgets::segmented(
+    form::toggle(
         ui,
-        "height-output",
+        &mut hm.invert,
+        "Invert",
+        Some("High becomes low: dents instead of bumps."),
+    );
+    form::choice(
+        ui,
+        "Output",
+        None,
         &mut hm.output,
         &HeightOutput::ALL.map(|o| (o, o.title())),
-        false,
     );
     match hm.output {
         HeightOutput::Height => hint(
@@ -2045,6 +2044,8 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
     }
     let mut add = None;
     ui.horizontal_wrapped(|ui| {
+        // The same list as Insert and the Node Library, in the same
+        // groups (D3.22).
         ui.menu_button("Add node", |ui| {
             if ui.button("Drawing").clicked() {
                 s.add_layer();
@@ -2053,23 +2054,20 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                 }
                 ui.close();
             }
-            for kind in [
-                NodeKind::Peg(Default::default()),
-                NodeKind::Skeleton(Default::default()),
-                mesh_warp(s.doc.settings.width, s.doc.settings.height),
-                NodeKind::Composite,
-            ] {
-                if ui.button(kind_label(&kind)).clicked() {
-                    add = Some(kind);
-                    ui.close();
-                }
-            }
             ui.separator();
-            for kind in effect_nodes() {
-                if ui.button(kind_label(&kind)).clicked() {
-                    add = Some(kind);
-                    ui.close();
+            for group in LIBRARY_GROUPS {
+                let kinds = insertable(group);
+                if kinds.is_empty() {
+                    continue;
                 }
+                ui.menu_button(group, |ui| {
+                    for kind in kinds {
+                        if ui.button(kind_label(&kind)).clicked() {
+                            add = Some(fit_to_stage(s, kind));
+                            ui.close();
+                        }
+                    }
+                });
             }
         });
         if ui
@@ -2078,9 +2076,6 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
             .clicked()
         {
             arrange(s, state);
-        }
-        if ui.button("Reset view").clicked() {
-            reset_view(state);
         }
         if ui
             .add_enabled(selected_node(s).is_some(), egui::Button::new("Properties"))
@@ -2093,6 +2088,31 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
         }
     });
     canvas(ui, s, state, add);
+    // Navigation at the bottom, as in the Camera view (D3.22).
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(theme::CARD_PAD, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("{:.0}%", state.zoom.unwrap_or(1.0) * 100.0))
+                        .font(theme::dense())
+                        .color(theme::TEXT_SECONDARY),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if symphony_ui::icons::button(
+                        ui,
+                        symphony_ui::icons::Icon::Fit,
+                        false,
+                        true,
+                        "Reset view",
+                    )
+                    .clicked()
+                    {
+                        reset_view(state);
+                    }
+                });
+            });
+        });
 }
 
 pub fn windows(ctx: &egui::Context, s: &mut Session, state: &mut NodeViewState) {
@@ -2351,12 +2371,12 @@ fn shake_form(
     let Some(sh) = shake.as_deref_mut() else {
         return;
     };
-    widgets::segmented(
+    form::choice(
         ui,
-        "shake-style",
+        "Style",
+        None,
         &mut sh.style,
         &[(ShakeStyle::Shake, "Shake"), (ShakeStyle::Quake, "Quake")],
-        false,
     );
     let number = |ui: &mut egui::Ui, label: &str, v: &mut f32, range, step: f64| {
         form::slider_row(ui, label, None, egui::Slider::new(v, range).step_by(step))
@@ -2389,8 +2409,7 @@ fn shake_form(
         }
         ShakeStyle::Quake => {
             peg_value(ui, "Move Amplitude", &mut sh.move_amplitude, frame, animate);
-            ui.horizontal(|ui| {
-                ui.label("Apply on");
+            form::row(ui, "Apply on", None, |ui| {
                 widgets::checkbox(ui, &mut sh.axes[0], "X");
                 widgets::checkbox(ui, &mut sh.axes[1], "Y");
                 widgets::checkbox(ui, &mut sh.axes[2], "Z");
@@ -2458,18 +2477,14 @@ fn stretch_picker(
 ) -> Option<symphony_core::rig::Stretch> {
     use symphony_core::rig::Stretch;
     let mut value = mode;
-    ui.label(
-        egui::RichText::new(if mode.is_some() {
+    form::choice(
+        ui,
+        if mode.is_some() {
             "Stretch mode"
         } else {
-            "Stretch mode · Mixed"
-        })
-        .color(theme::TEXT_SECONDARY),
-    );
-    let vertical = ui.available_width() < 220.0;
-    widgets::segmented(
-        ui,
-        "stretch-mode",
+            "Stretch mode (mixed)"
+        },
+        None,
         &mut value,
         &[
             (Some(Stretch::Rigid), stretch_name(Stretch::Rigid)),
@@ -2479,7 +2494,6 @@ fn stretch_picker(
                 stretch_name(Stretch::SquashStretch),
             ),
         ],
-        vertical,
     );
     value.filter(|value| Some(*value) != mode)
 }
@@ -2593,24 +2607,20 @@ fn bone_batch_form(ui: &mut egui::Ui, s: &mut Session, ids: &[NodeId]) {
         bone.anchor.as_ref().map(|anchor| anchor.kind)
     });
     let mut selected = anchor;
-    ui.label(
-        egui::RichText::new(if anchor.is_some() {
+    form::choice(
+        ui,
+        if anchor.is_some() {
             "Anchor"
         } else {
-            "Anchor · Mixed"
-        })
-        .color(theme::TEXT_SECONDARY),
-    );
-    widgets::segmented(
-        ui,
-        "batch-anchor",
+            "Anchor (mixed)"
+        },
+        None,
         &mut selected,
         &[
             (Some(None), "Off"),
             (Some(Some(AnchorKind::Locked)), "Locked"),
             (Some(Some(AnchorKind::Aim)), "Aim"),
         ],
-        false,
     );
     if let Some(mode) = selected.filter(|mode| Some(*mode) != anchor) {
         let tips: BTreeMap<_, _> = ids
@@ -2702,6 +2712,29 @@ fn bone_batch_form(ui: &mut egui::Ui, s: &mut Session, ids: &[NodeId]) {
     }
 }
 
+/// The manual page and section about a kind of node.
+fn manual_page(kind: &NodeKind) -> (&'static str, &'static str) {
+    match kind {
+        NodeKind::Peg(p) if p.shake.is_some() => ("animating", "Shake"),
+        NodeKind::Peg(_) => ("animating", "Pegs"),
+        NodeKind::Skeleton(_) => ("rigging", "Build a skeleton"),
+        NodeKind::Bone(_) => ("rigging", "Pose the rig"),
+        NodeKind::MeshWarp(_) => ("rigging", "Mesh Warp"),
+        NodeKind::Composite => ("nodes", "Composite order"),
+        NodeKind::Display => ("animating", "The camera"),
+        NodeKind::Chart(_) => ("smart-charts", "Smart Charts"),
+        NodeKind::Effect(Effect::Mask { .. }) => ("nodes", "Masks and mattes"),
+        NodeKind::Effect(Effect::Blur { .. }) => ("nodes", "Blur"),
+        NodeKind::Effect(Effect::Time { .. }) => ("nodes", "Time"),
+        NodeKind::Effect(Effect::Filter { filter, .. }) => match filter {
+            Filter::HeightMap(_) => ("nodes", "Height Map"),
+            Filter::Distort(_) => ("nodes", "Distort"),
+            _ => ("nodes", "Filters"),
+        },
+        _ => ("nodes", "Node settings"),
+    }
+}
+
 fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) {
     let mut build_mesh_now = false;
     ui.add_sized(
@@ -2718,6 +2751,18 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                 .color(theme::TEXT_SECONDARY),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // The manual on this kind of node (D3.25).
+            if ui
+                .small_button("?")
+                .on_hover_text(format!(
+                    "Open the manual at {}",
+                    kind_label(&draft.node.kind)
+                ))
+                .clicked()
+            {
+                let (page, heading) = manual_page(&draft.node.kind);
+                s.manual_request = Some((page, Some(symphony_manual::anchor(heading))));
+            }
             widgets::checkbox(ui, &mut draft.node.enabled, "Enabled");
         });
     });
@@ -2743,7 +2788,7 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                 }
             } else {
                 peg_value(ui, "Rotation", &mut peg.rotation, s.frame, s.animate);
-                ui.collapsing("Scale, pivot and depth", |ui| {
+                form::section(ui, "peg-scale", "Scale, pivot and depth", false, |ui| {
                     peg_value(ui, "Depth Z", &mut peg.z, s.frame, s.animate);
                     for (label, value) in
                         [("Scale X", &mut peg.scale_x), ("Scale Y", &mut peg.scale_y)]
@@ -2755,8 +2800,7 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                             *value = Some(draft);
                         }
                     }
-                    ui.horizontal(|ui| {
-                        ui.label("Pivot");
+                    form::row(ui, "Pivot", None, |ui| {
                         ui.add(egui::DragValue::new(&mut peg.pivot.0).prefix("X "));
                         ui.add(egui::DragValue::new(&mut peg.pivot.1).prefix("Y "));
                     });
@@ -2805,24 +2849,26 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
             let parent = s.doc.graph.parent_bone(draft.id);
             let root = s.doc.graph.rig_root(draft.id);
             let anchored = s.doc.graph.rig_has_anchors(root, s.frame);
-            ui.label(egui::RichText::new("Anchor").color(theme::TEXT_SECONDARY));
             let mut kind = bone.anchor.as_ref().map(|anchor| anchor.kind);
-            widgets::segmented(
+            form::choice(
                 ui,
-                "anchor-mode",
+                "Anchor",
+                None,
                 &mut kind,
                 &[
                     (None, "Off"),
                     (Some(AnchorKind::Locked), "Locked"),
                     (Some(AnchorKind::Aim), "Aim"),
                 ],
-                false,
             );
             if let Some(kind) = kind {
-                ui.label(match kind {
-                    AnchorKind::Locked => "This tip stays planted while you pose the rig.",
-                    AnchorKind::Aim => "The rig reaches toward this target.",
-                });
+                hint(
+                    ui,
+                    match kind {
+                        AnchorKind::Locked => "This tip stays planted while you pose the rig.",
+                        AnchorKind::Aim => "The rig reaches toward this target.",
+                    },
+                );
             }
             if kind != bone.anchor.as_ref().map(|anchor| anchor.kind) {
                 super::rig_edit::set_anchor_mode(s, draft.id, kind);
@@ -2874,10 +2920,9 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                     }
                 }
             }
-            ui.collapsing("Rest pose and deformation", |ui| {
+            form::section(ui, "bone-rest", "Rest pose and deformation", false, |ui| {
                 if parent.is_none() {
-                    ui.horizontal(|ui| {
-                        ui.label("Root origin");
+                    form::row(ui, "Root origin", None, |ui| {
                         ui.add(egui::DragValue::new(&mut bone.origin[0]).prefix("X "));
                         ui.add(egui::DragValue::new(&mut bone.origin[1]).prefix("Y "));
                     });
@@ -2901,7 +2946,7 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                     .on_hover_text("How softly the artwork bends at this joint.");
                 }
             });
-            ui.collapsing("Stretch", |ui| {
+            form::section(ui, "bone-stretch", "Stretch", false, |ui| {
                 use symphony_core::rig::Stretch;
                 if let Some(mode) = stretch_picker(ui, Some(bone.stretch_mode)) {
                     bone.stretch_mode = mode;
@@ -2937,50 +2982,46 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
         }
         NodeKind::MeshWarp(warp) => {
             use symphony_core::warp::{WarpKind, WarpLines};
-            ui.label("Kind");
-            widgets::segmented(
+            form::choice(
                 ui,
-                "warp-kind",
+                "Kind",
+                None,
                 &mut warp.kind,
                 &[(WarpKind::Grid, "Grid"), (WarpKind::Points, "Points")],
-                false,
             );
-            ui.label("Lines");
-            widgets::segmented(
+            form::choice(
                 ui,
-                "warp-lines",
+                "Lines",
+                None,
                 &mut warp.lines,
                 &[
                     (WarpLines::Paths, "Paths"),
                     (WarpLines::Shape, "Whole shape"),
                 ],
-                false,
             );
-            ui.label(
-                egui::RichText::new(match warp.lines {
+            hint(
+                ui,
+                match warp.lines {
                     WarpLines::Paths => "Lines bend but keep their thickness.",
                     WarpLines::Shape => {
                         "Lines thicken where the warp stretches and thin where it squeezes, \
                          as if seen in perspective."
                     }
-                })
-                .font(theme::dense())
-                .color(theme::TEXT_SECONDARY),
+                },
             );
-            ui.add_space(6.0);
             match warp.kind {
                 WarpKind::Grid => {
                     let (mut rows, mut columns) = (warp.rows, warp.columns);
-                    ui.horizontal(|ui| {
-                        ui.label("Rows");
+                    form::row(ui, "Grid", Some("Rows × columns"), |ui| {
                         ui.add(
                             egui::DragValue::new(&mut rows)
-                                .range(1..=symphony_core::warp::MAX_CELLS),
+                                .range(1..=symphony_core::warp::MAX_CELLS)
+                                .suffix(" rows"),
                         );
-                        ui.label("Columns");
                         ui.add(
                             egui::DragValue::new(&mut columns)
-                                .range(1..=symphony_core::warp::MAX_CELLS),
+                                .range(1..=symphony_core::warp::MAX_CELLS)
+                                .suffix(" columns"),
                         );
                     });
                     if (rows, columns) != (warp.rows, warp.columns) {
@@ -3066,15 +3107,15 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
         NodeKind::Drawing { column } => {
             if let Some(source) = s.doc.xsheet.column(*column) {
                 property_heading(ui, "Exposure");
-                property_row(ui, "Column", |ui| ui.label(&source.name));
-                property_row(ui, "Current drawing", |ui| {
-                    ui.label(
-                        s.doc
-                            .layer_of(*column)
-                            .and_then(|layer| s.drawing_name(layer, s.frame))
-                            .unwrap_or("Empty"),
-                    )
-                });
+                form::value(ui, "Column", &source.name);
+                form::value(
+                    ui,
+                    "Current drawing",
+                    s.doc
+                        .layer_of(*column)
+                        .and_then(|layer| s.drawing_name(layer, s.frame))
+                        .unwrap_or("Empty"),
+                );
             }
         }
         NodeKind::Composite => {
@@ -3085,8 +3126,8 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                 .iter()
                 .filter(|link| link.to == draft.id)
                 .count();
-            ui.label(format!("{count} connected inputs"));
-            ui.label("Lower port numbers are in front.");
+            form::value(ui, "Inputs", &count.to_string());
+            hint(ui, "Lower port numbers are in front.");
         }
         NodeKind::Display => {
             let input = s
@@ -3095,24 +3136,19 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                 .input(draft.id, 0)
                 .and_then(|from| s.doc.graph.node(from));
             property_heading(ui, "Camera");
-            property_row(ui, "Input", |ui| {
-                ui.label(input.map_or("Disconnected", node_name))
-            });
-            property_row(ui, "Stage", |ui| {
-                ui.label(format!(
-                    "{} × {}",
-                    s.doc.settings.width, s.doc.settings.height
-                ))
-            });
-            ui.add_space(8.0);
+            form::value(ui, "Input", input.map_or("Disconnected", node_name));
+            form::value(
+                ui,
+                "Stage",
+                &format!("{} × {}", s.doc.settings.width, s.doc.settings.height),
+            );
             if let Some(fov) = &mut draft.fov {
-                let vertical = ui.available_width() < 168.0;
-                widgets::segmented(
+                form::choice(
                     ui,
-                    "lens-preset",
+                    "Lens",
+                    None,
                     fov,
                     &[(35.0, "Tight"), (60.0, "Standard"), (90.0, "Wide")],
-                    vertical,
                 );
                 egui::CollapsingHeader::new(format!("Lens · {:.1}°", *fov))
                     .id_salt("camera-lens")
@@ -3128,7 +3164,7 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                     });
             }
             if let Some(motion) = &mut draft.motion {
-                ui.collapsing("Camera movement", |ui| {
+                form::section(ui, "camera-movement", "Camera movement", false, |ui| {
                     peg_value(ui, "Camera X", &mut motion.x, s.frame, s.animate);
                     peg_value(ui, "Camera Y", &mut motion.y, s.frame, s.animate);
                     peg_value(ui, "Dolly Z", &mut motion.dolly, s.frame, s.animate);
@@ -3253,11 +3289,11 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
             }
         }
         NodeKind::Gradient(gradient) => {
-            ui.horizontal(|ui| {
-                super::colour_picker::swatch(ui, &mut gradient.start);
-                ui.label("Start");
-                super::colour_picker::swatch(ui, &mut gradient.end);
-                ui.label("End");
+            form::row(ui, "Start", None, |ui| {
+                super::colour_picker::swatch(ui, &mut gradient.start)
+            });
+            form::row(ui, "End", None, |ui| {
+                super::colour_picker::swatch(ui, &mut gradient.end)
             });
             form::slider_row(
                 ui,
@@ -4467,7 +4503,9 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         state.selection.extend(primary);
     }
     state.selection.retain(|&id| s.doc.graph.node(id).is_some());
-    let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+    // Leave room for the navigation bar below.
+    let room = ui.available_size() - Vec2::new(0.0, theme::TAB_ROW);
+    let (resp, painter) = ui.allocate_painter(room, Sense::click_and_drag());
     let viewport = resp.rect;
     let anchor =
         viewport.left_top() + Vec2::X * *state.anchor_x.get_or_insert(viewport.width() / 2.0);
