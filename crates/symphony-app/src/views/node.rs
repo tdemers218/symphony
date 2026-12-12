@@ -6583,7 +6583,7 @@ fn code_form(
             if let Some(about) = &program.meta.about {
                 form::how(ui, about);
             }
-            if program.uniforms.is_empty() {
+            if program.settings().next().is_none() {
                 hint(
                     ui,
                     "No settings yet. Add one to the code: uniform float amount = 0.5; // 0..1",
@@ -6592,15 +6592,14 @@ fn code_form(
             let (frame, animate) = (s.frame, s.animate);
             // Loose settings first, then each section in the code's order.
             let mut sections: Vec<Option<&str>> = vec![None];
-            for u in &program.uniforms {
+            for u in program.settings() {
                 if !sections.contains(&u.section.as_deref()) {
                     sections.push(u.section.as_deref());
                 }
             }
             for section in sections {
                 let mut settings = program
-                    .uniforms
-                    .iter()
+                    .settings()
                     .filter(|u| u.section.as_deref() == section)
                     .peekable();
                 if settings.peek().is_none() {
@@ -6771,12 +6770,7 @@ fn code_setting(
 fn code_defaults(source: &str) -> Vec<(String, [f32; 4])> {
     symphony_render::code::compiled(source).map_or_else(
         |_| Vec::new(),
-        |p| {
-            p.uniforms
-                .iter()
-                .map(|u| (u.name.clone(), u.default))
-                .collect()
-        },
+        |p| p.settings().map(|u| (u.name.clone(), u.default)).collect(),
     )
 }
 

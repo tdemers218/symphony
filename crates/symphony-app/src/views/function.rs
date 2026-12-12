@@ -96,7 +96,7 @@ impl Functions {
         let program = symphony_render::code::compiled(&code.source).ok()?;
         let mut list = Vec::new();
         let mut parts = Vec::new();
-        for u in &program.uniforms {
+        for u in program.settings() {
             let names: &[&str] = match (u.ty, &u.control) {
                 (Ty::Bool, _) => continue,
                 (Ty::Float, _) => &[""],

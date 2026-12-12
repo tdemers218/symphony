@@ -10,6 +10,7 @@ on:
       - "docs/index.html"
       - "docs/presentation/**"
       - "docs/manual/**"
+      - "docs/code-nodes.md"
       - "crates/symphony-manual/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -36,6 +37,8 @@ jobs:
         run: |
           mkdir -p _site
           cp docs/index.html _site/
+          # The code-node guide, for artists' assistants (crates/symphony-code/src/guide.rs).
+          cp docs/code-nodes.md _site/
           cp -R docs/presentation _site/presentation
           cargo run --release -p symphony-manual --features site --bin manual-site -- _site
       - uses: actions/upload-pages-artifact@v3

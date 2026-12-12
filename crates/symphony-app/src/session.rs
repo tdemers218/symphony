@@ -2781,8 +2781,7 @@ impl Session {
                 // So is a code node with points to drag on the picture.
                 symphony_core::graph::NodeKind::Code(code) => {
                     symphony_render::code::compiled(&code.source).is_ok_and(|p| {
-                        p.uniforms
-                            .iter()
+                        p.settings()
                             .any(|u| u.control == symphony_code::Control::Point)
                     })
                 }

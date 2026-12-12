@@ -8,6 +8,7 @@ mod app_icon;
 mod audio;
 mod backdrop;
 mod brush_import;
+mod code_cli;
 mod codec;
 mod crash;
 mod extras;
@@ -6566,6 +6567,12 @@ fn viewport() -> egui::ViewportBuilder {
 }
 
 fn main() -> eframe::Result {
+    // `symphony code …` checks and runs code nodes for coding agents,
+    // without the window (and without waiting on another open Symphony).
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|a| a == "code") {
+        std::process::exit(code_cli::run(&args[2..]));
+    }
     crash::install();
     let _version_lock = std::env::current_exe()
         .and_then(|exe| symphony_launcher::editor_lock(&exe))

@@ -167,6 +167,35 @@ Code can't reach files, the network or anything outside the picture,
 and every loop has a ceiling, so a node someone shares can only change
 pixels.
 
+### Not a coder? Ask an assistant
+
+You don't need to code to make a code node. The editor's **Assistant**
+menu hands the job to an assistant you already use (ChatGPT, Claude or
+another), and brings its answer back:
+
+1. **Assistant → Copy request**. This copies a guide to the language,
+   your node's code and any mistake in it.
+2. Paste it into the assistant and write what you want at the end:
+   *"a soft vignette that pulses with time"*, *"make the colours look like
+   an old photo, with a setting for how old"*.
+3. Copy its whole answer, then **Assistant → Paste answer**. Symphony keeps
+   just the code. Pasting a whole answer straight into the editor does the
+   same.
+4. If the editor shows a mistake, **Copy request** again: it includes the
+   mistake, so the assistant can fix it.
+
+For coding agents that work in folders (Claude Code, Codex and others),
+**Assistant → Work on it in a folder** puts the node's code (`node.glsl`),
+a guide (`AGENTS.md`) and the picture it gets (`input.png`) in a folder
+and opens it. Start the agent there and ask for what you want. Symphony
+takes each version it saves. The agent can check and try its code itself
+with `symphony code check node.glsl` and `symphony code render`.
+
+The guide is also online at
+[tdemers218.github.io/symphony/code-nodes.md](https://tdemers218.github.io/symphony/code-nodes.md),
+to give to any assistant. Symphony itself has no AI in it and sends
+nothing anywhere: see [AI in Symphony](../AI-POLICY.md).
+
 ### Settings, keys and handles
 
 A code node is a full node: its settings animate, its panel is laid out

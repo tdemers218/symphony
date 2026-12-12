@@ -37,8 +37,7 @@ fn target(s: &Session) -> Option<(NodeId, Vec<Handle>)> {
     };
     let program = symphony_render::code::compiled(&code.source).ok()?;
     let handles: Vec<Handle> = program
-        .uniforms
-        .iter()
+        .settings()
         .filter(|u| u.control == Control::Point)
         .map(|u| {
             let v = code.value_at(&u.name, s.frame).unwrap_or(u.default);

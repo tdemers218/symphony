@@ -18,6 +18,7 @@
 //! or the system, and every loop has a ceiling, so code someone shares can
 //! only ever change pixels.
 
+pub mod guide;
 pub mod tools;
 
 use std::fmt;
@@ -108,6 +109,8 @@ pub struct Uniform {
     pub whole: bool,
     /// `@step`: what one nudge of the value adds.
     pub step: Option<f32>,
+    /// Declared `const` at the top: a fixed value, not a setting.
+    pub hidden: bool,
 }
 
 /// How a setting is edited, besides what its type gives.
@@ -387,6 +390,13 @@ fn lex(src: &str) -> Result<Vec<Token>, Error> {
                     column: start_col,
                 });
             }
+            None if c == '#' => {
+                return Err(err(
+                    line,
+                    start_col,
+                    "# lines (#define, #ifdef…) aren't available. Use const float NAME = 1.0; for a constant.",
+                ))
+            }
             None => return Err(err(line, start_col, &format!("'{c}' can't be used here."))),
         }
     }
@@ -647,7 +657,7 @@ impl<'s> Compiler<'s> {
 
     fn program(mut self) -> R<Program> {
         while *self.peek() != Tok::End {
-            if matches!(self.peek(), Tok::Id(s) if s == "uniform") {
+            if matches!(self.peek(), Tok::Id(s) if s == "uniform" || s == "const") {
                 self.uniform()?;
             } else {
                 self.function()?;
@@ -679,7 +689,8 @@ impl<'s> Compiler<'s> {
     }
 
     fn uniform(&mut self) -> R<()> {
-        self.next();
+        // `const` at the top is a uniform nobody sets: a named constant.
+        let hidden = matches!(self.next(), Tok::Id(t) if t == "const");
         let Some(ty) = self.peek_type() else {
             return self.fail("A uniform needs a type: float, vec2, vec3, vec4 or bool.");
         };
@@ -720,6 +731,7 @@ impl<'s> Compiler<'s> {
             range: parse_range(lead),
             section: read_meta(self.src).1.get(line - 1).cloned().flatten(),
             whole,
+            hidden,
             ..Uniform::default()
         };
         for (k, v) in notes {
@@ -753,6 +765,11 @@ impl<'s> Compiler<'s> {
     fn function(&mut self) -> R<()> {
         let ret = match self.peek_type() {
             Some(t) => t,
+            None if matches!(self.peek(), Tok::Id(t) if t == "void") => {
+                return self.fail(
+                    "Functions here always return a value. Write vec4 pixel(vec2 uv) { … return colour; } instead of void mainImage or void main.",
+                )
+            }
             None => {
                 return self
                     .fail("Expected a uniform or a function here, like vec4 pixel(vec2 uv) { … }.")
@@ -844,6 +861,11 @@ impl<'s> Compiler<'s> {
                 }
                 "if" => return self.if_statement(),
                 "for" => return self.for_statement(),
+                // A local constant is a local value.
+                "const" => {
+                    self.next();
+                    return self.statement();
+                }
                 _ => {}
             }
             if let Some(ty) = Self::type_name(&word) {
@@ -1377,7 +1399,9 @@ impl<'s> Compiler<'s> {
                     Some((ty, f)) => Ok(Expr { ty, f }),
                     None => self.fail(format!(
                         "{name} isn't defined.{}",
-                        tools::did_you_mean(&name, &self.known_names())
+                        tools::glsl_hint(&name)
+                            .map(|h| format!(" {h}"))
+                            .unwrap_or_else(|| tools::did_you_mean(&name, &self.known_names()))
                     )),
                 }
             }
@@ -1689,7 +1713,9 @@ impl<'s> Compiler<'s> {
             }
             _ => self.fail(format!(
                 "{name}(…) isn't a function Symphony knows.{}",
-                tools::did_you_mean(name, &self.known_names())
+                tools::glsl_hint(name)
+                    .map(|h| format!(" {h}"))
+                    .unwrap_or_else(|| tools::did_you_mean(name, &self.known_names()))
             )),
         }
     }
@@ -1781,11 +1807,23 @@ pub fn compile(source: &str) -> Result<Program, Error> {
 }
 
 impl Program {
+    /// The settings Node Properties shows: the uniforms, without the
+    /// constants.
+    pub fn settings(&self) -> impl Iterator<Item = &Uniform> {
+        self.uniforms.iter().filter(|u| !u.hidden)
+    }
+
     /// Values for the uniforms: `given` by name, else each default.
     pub fn uniform_values(&self, given: &dyn Fn(&str) -> Option<V>) -> Vec<V> {
         self.uniforms
             .iter()
-            .map(|u| given(&u.name).unwrap_or(u.default))
+            .map(|u| {
+                if u.hidden {
+                    u.default
+                } else {
+                    given(&u.name).unwrap_or(u.default)
+                }
+            })
             .collect()
     }
 
