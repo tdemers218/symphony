@@ -38,7 +38,7 @@ struct EditorText {
     synced: String,
     edited_at: Option<f64>,
     popup: Option<Popup>,
-    /// A line under the toolbar after an Assistant action.
+    /// A line under the toolbar after an Other tools action.
     note: Option<String>,
     /// The folder an agent works on this node in, while it's watched.
     folder: Option<Folder>,
@@ -168,7 +168,7 @@ fn keys(ctx: &egui::Context, id: egui::Id, ed: &mut EditorText, now: f64) {
     else {
         return;
     };
-    // A whole assistant answer pasted in: keep only its code.
+    // Pasted text with ``` marks around code: keep only the code.
     let pasted = ctx.input(|i| {
         i.events.iter().find_map(|e| match e {
             egui::Event::Paste(t) if t.contains("```") => Some(t.clone()),
@@ -181,7 +181,7 @@ fn keys(ctx: &egui::Context, id: egui::Id, ed: &mut EditorText, now: f64) {
             text: symphony_code::guide::extract(&answer),
             selection: 0..0,
         };
-        ed.note = Some("Took the code from the pasted answer.".into());
+        ed.note = Some("Took the code from the pasted text.".into());
         apply(ctx, id, ed, e, now);
         return;
     }
@@ -569,10 +569,9 @@ fn reveal(path: &Path) {
     let _ = std::process::Command::new(program).arg(path).spawn();
 }
 
-/// Writing the code with the artist's own assistant: copy a request
-/// that holds everything it needs, paste its answer back, or let a
-/// coding agent work on the node in a folder.
-fn assistant_menu(
+/// Working on the code with other tools: copy it with the language
+/// guide, paste code back from any text, or keep it in a watched folder.
+fn other_tools_menu(
     ui: &mut egui::Ui,
     s: &Session,
     id: NodeId,
@@ -581,34 +580,31 @@ fn assistant_menu(
     now: f64,
 ) {
     let ctx = ui.ctx().clone();
-    ui.menu_button("Assistant", |ui| {
+    ui.menu_button("Other tools", |ui| {
         if ui
-            .button("Copy request")
+            .button("Copy with the guide")
             .on_hover_text(
-                "Copies the code-node guide, this code and any mistake. Paste it into ChatGPT, Claude or another assistant, then say what you want the node to do.",
+                "Copies this code, any mistake in it, and the guide to the language, to work on elsewhere.",
             )
             .clicked()
         {
             let mistake = symphony_code::compile(&ed.text).err();
             ctx.copy_text(symphony_code::guide::request(&ed.text, mistake.as_ref()));
-            ed.note = Some(
-                "Copied. Paste it into your assistant and write what you want at the end. Then copy its whole answer and choose Assistant → Paste answer."
-                    .into(),
-            );
+            ed.note = Some("Copied the code, with the guide to the language.".into());
             ui.close();
         }
         if ui
-            .button("Paste answer")
-            .on_hover_text("Takes the code out of the assistant's answer on the clipboard.")
+            .button("Paste code")
+            .on_hover_text("Takes the code out of copied text, even when it's wrapped in ``` marks.")
             .clicked()
         {
             match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
                 Ok(answer) if !answer.trim().is_empty() => {
                     let code = symphony_code::guide::extract(&answer);
                     ed.note = Some(match symphony_code::compile(&code) {
-                        Ok(_) => "Took the code from the answer. Undo brings the old code back.".into(),
+                        Ok(_) => "Took the pasted code. Undo brings the old code back.".into(),
                         Err(e) => format!(
-                            "Took the code, but it has a mistake ({e}). Assistant → Copy request sends it back to be fixed."
+                            "Took the pasted code, but it has a mistake ({e})."
                         ),
                     });
                     let e = tools::Edit {
@@ -619,7 +615,7 @@ fn assistant_menu(
                 }
                 _ => {
                     ed.note = Some(
-                        "The clipboard has no text. Copy the assistant's whole answer first.".into(),
+                        "The clipboard has no text to take code from.".into(),
                     )
                 }
             }
@@ -631,7 +627,7 @@ fn assistant_menu(
                 if ui
                     .button("Work on it in a folder")
                     .on_hover_text(
-                        "For coding agents like Claude Code or Codex: puts this node's code, a guide and its input picture in a folder. Symphony takes every version the agent saves.",
+                        "Puts this node's code, the guide to the language and its input picture in a folder. Symphony takes every version saved there.",
                     )
                     .clicked()
                 {
@@ -640,7 +636,7 @@ fn assistant_menu(
                         Ok(folder) => {
                             reveal(&folder.path);
                             ed.note = Some(format!(
-                                "Watching {}. Start your agent in that folder and ask for what you want.",
+                                "Watching {}: each version of node.glsl saved there comes in.",
                                 folder.path.display()
                             ));
                             ed.folder = Some(folder);
@@ -670,7 +666,7 @@ fn assistant_menu(
         ui.separator();
         if ui
             .button("Open the guide online")
-            .on_hover_text("The whole language, written for assistants, to link or paste")
+            .on_hover_text("The whole language on one page")
             .clicked()
         {
             ctx.open_url(egui::OpenUrl::new_tab(symphony_code::guide::GUIDE_URL));
@@ -691,7 +687,6 @@ fn toolbar(
 ) {
     let ctx = ui.ctx().clone();
     ui.horizontal(|ui| {
-        assistant_menu(ui, s, id, edit_id, ed, now);
         ui.menu_button("Start from", |ui| {
             if ui.button("Empty node").clicked() {
                 ed.text = symphony_code::TEMPLATE.to_owned();
@@ -760,6 +755,7 @@ fn toolbar(
                 );
             }
         }
+        other_tools_menu(ui, s, id, edit_id, ed, now);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             *manual = ui
                 .small_button("?")
@@ -889,7 +885,7 @@ fn help_line(ui: &mut egui::Ui, ed: &EditorText, out: Option<&egui::text_edit::T
         None => {
             ui.label(
                 egui::RichText::new(format!(
-                    "Not a coder? Assistant → Copy request · Ctrl+Space suggests names · Tab completes · {} comments lines",
+                    "Ctrl+Space suggests names · Tab completes · {} comments lines · rest the pointer on a name for help",
                     if ui.ctx().os() == egui::os::OperatingSystem::Mac {
                         "⌘/"
                     } else {

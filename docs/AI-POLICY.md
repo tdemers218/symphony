@@ -38,25 +38,15 @@ exactly where AI is and isn't used, so you never have to guess.
   on. Shared node groups are data only and can't contain AI. See
   [docs/plans/extra-tools.md](plans/extra-tools.md).
 
-## Code nodes and your own assistant
+## Code nodes
 Code nodes are small programs you write
-([docs/manual/nodes.md](manual/nodes.md#code-nodes)). Most artists don't
-code, so the code editor helps you ask **an assistant of your choosing**
-(ChatGPT, Claude, Claude Code, Codex…) to write one:
-
-- **Assistant → Copy request** puts the language guide and your code on
-  the clipboard, as text. You paste it wherever you like.
-  **Paste answer** takes the code back out of the reply.
-- **Work on it in a folder** puts the code and the guide in a folder on
-  your computer for a coding agent you run yourself, and Symphony
-  reloads what it saves.
-
-Symphony sends nothing anywhere and has no assistant inside: these only
-move text through your clipboard and your files. What the code does is
-plain arithmetic on pixels, the same however it was written. The **No AI
-used** record covers Symphony's own assisted tools; it can't know who
-wrote a code node's code, so if that matters for your work, keep track
-of it yourself.
+([docs/manual/nodes.md](manual/nodes.md#code-nodes)). The code editor can
+copy a node's code with a guide to the language, take code back from
+pasted text, and keep it in a folder for other tools. Symphony sends
+nothing anywhere and has no assistant inside: this only moves text
+through your clipboard and your files. The **No AI used** record covers
+Symphony's own assisted tools; it can't know who or what wrote a code
+node's code.
 
 ## What isn't AI
 Many tools in an animation app are ordinary algorithms that follow fixed
