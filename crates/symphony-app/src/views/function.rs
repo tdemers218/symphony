@@ -121,7 +121,6 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState) {
         }
     }
     toolbar(ui, s, st, &peg);
-    ui.separator();
     let avail = ui.available_size();
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(
@@ -137,61 +136,91 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState) {
     });
 }
 
+/// The Function view's toolbar, laid out like the Timeline's (D3.22): the
+/// key buttons first, then the selected key's segment, frame and value.
 fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &PegParams) {
+    use symphony_ui::icons::{self, Icon};
     let layer = s.selected;
     let frame = s.frame;
-    ui.horizontal(|ui| {
-        // Add a key at the current frame to the selected function, or to
-        // every shown function when none is selected.
-        if ui
-            .button("Set Keyframe")
-            .on_hover_text("Add a key at the current frame to the selected function, or to every shown function")
-            .clicked()
-        {
-            let mut p = peg.clone();
-            let targets: Vec<Param> = match st.selected {
-                Some((param, _)) => vec![param],
-                None => Param::ALL
-                    .into_iter()
-                    .filter(|f| st.shown[*f as usize])
-                    .collect(),
-            };
-            for param in targets {
-                let v = param.get(&p).map_or(param.rest(), |v| v.at(frame));
-                param.get_mut(&mut p).set_key(frame, v);
-            }
-            s.set_peg(layer, p);
-            s.end_gesture();
-        }
-        let sel = st.selected;
-        if ui
-            .add_enabled(sel.is_some(), egui::Button::new("Delete Keyframe"))
-            .clicked()
-        {
-            if let Some((param, f)) = sel {
-                let mut p = peg.clone();
-                param.get_mut(&mut p).remove_key(f);
-                s.set_peg(layer, p);
-                s.end_gesture();
-                st.selected = None;
-            }
-        }
-        ui.separator();
-        let key = sel.and_then(|(param, f)| {
-            param.get(peg).and_then(|v| v.keys().iter().find(|k| k.frame == f).copied())
-        });
-        match key {
-            Some(k) => {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(theme::CARD_PAD, 4))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                // A key at the current frame on the selected function, or on
+                // every shown function when none is selected.
+                if icons::button(
+                    ui,
+                    Icon::AddKeyframe,
+                    false,
+                    true,
+                    "Set Keyframe\nOn the selected function, or every shown function",
+                )
+                .clicked()
+                {
+                    let mut p = peg.clone();
+                    let targets: Vec<Param> = match st.selected {
+                        Some((param, _)) => vec![param],
+                        None => Param::ALL
+                            .into_iter()
+                            .filter(|f| st.shown[*f as usize])
+                            .collect(),
+                    };
+                    for param in targets {
+                        let v = param.get(&p).map_or(param.rest(), |v| v.at(frame));
+                        param.get_mut(&mut p).set_key(frame, v);
+                    }
+                    s.set_peg(layer, p);
+                    s.end_gesture();
+                }
+                let sel = st.selected;
+                if icons::button(
+                    ui,
+                    Icon::RemoveKeyframe,
+                    false,
+                    sel.is_some(),
+                    "Delete Keyframe",
+                )
+                .clicked()
+                {
+                    if let Some((param, f)) = sel {
+                        let mut p = peg.clone();
+                        param.get_mut(&mut p).remove_key(f);
+                        s.set_peg(layer, p);
+                        s.end_gesture();
+                        st.selected = None;
+                    }
+                }
+                ui.separator();
+                let key = sel.and_then(|(param, f)| {
+                    param
+                        .get(peg)
+                        .and_then(|v| v.keys().iter().find(|k| k.frame == f).copied())
+                });
+                let Some(k) = key else {
+                    ui.label(
+                        egui::RichText::new(
+                            "Click a key to edit it. Double-click a curve to add one.",
+                        )
+                        .font(theme::dense())
+                        .color(theme::TEXT_SECONDARY),
+                    );
+                    return;
+                };
                 let (param, f) = sel.unwrap_or((Param::X, 0));
                 let mut interp = k.interp;
-                ui.label(egui::RichText::new("Segment").font(theme::dense()).color(theme::TEXT_SECONDARY));
-                for (label, i, tip) in [
-                    ("Linear", Interp::Linear, "A straight line to the next key"),
-                    ("Bezier", Interp::Bezier, "A curve shaped by handles"),
-                    ("Stop-motion", Interp::Stop, "Hold until the next key (Harmony's stop-motion keyframe)"),
-                ] {
-                    ui.selectable_value(&mut interp, i, label).on_hover_text(tip);
-                }
+                // Three ways to the next key: one switch (D3.27).
+                widgets::segmented(
+                    ui,
+                    "function-segment",
+                    &mut interp,
+                    &[
+                        (Interp::Linear, "Linear"),
+                        (Interp::Bezier, "Bezier"),
+                        (Interp::Stop, "Stop-motion"),
+                    ],
+                    false,
+                );
                 let mut cont = k.continuity;
                 if interp == Interp::Bezier {
                     egui::ComboBox::from_id_salt("continuity")
@@ -209,15 +238,27 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &Peg
                 ui.separator();
                 let mut kf = k.frame as i64;
                 let mut kv = k.value;
-                ui.label(egui::RichText::new("Frame").font(theme::dense()).color(theme::TEXT_SECONDARY));
-                let fr = ui.add(egui::DragValue::new(&mut kf).range(1..=100_000).speed(0.2));
-                ui.label(egui::RichText::new("Value").font(theme::dense()).color(theme::TEXT_SECONDARY));
-                let vr = ui.add(egui::DragValue::new(&mut kv).speed(0.1).max_decimals(3));
+                // Labelled inside the field, as the Timeline's frame is.
+                let fr = ui.add(
+                    egui::DragValue::new(&mut kf)
+                        .range(1..=100_000)
+                        .speed(0.2)
+                        .prefix("Frame "),
+                );
+                let vr = ui.add(
+                    egui::DragValue::new(&mut kv)
+                        .speed(0.1)
+                        .max_decimals(3)
+                        .prefix("Value "),
+                );
                 if interp != k.interp || cont != k.continuity || fr.changed() || vr.changed() {
                     let mut p = peg.clone();
                     let v = param.get_mut(&mut p);
                     if let Some(km) = v.key_mut(f) {
-                        if interp == Interp::Bezier && km.interp != Interp::Bezier && km.right == [0.0, 0.0] {
+                        if interp == Interp::Bezier
+                            && km.interp != Interp::Bezier
+                            && km.right == [0.0, 0.0]
+                        {
                             // Start a new curve with gentle ease handles.
                             km.right = [1.0, 0.0];
                             km.left = [-1.0, 0.0];
@@ -233,16 +274,8 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &Peg
                 if fr.drag_stopped() || vr.drag_stopped() || fr.lost_focus() || vr.lost_focus() {
                     s.end_gesture();
                 }
-            }
-            None => {
-                ui.label(
-                    egui::RichText::new("Click a key to edit it. Double-click a curve to add one.")
-                        .font(theme::dense())
-                        .color(theme::TEXT_SECONDARY),
-                );
-            }
-        }
-    });
+            });
+        });
 }
 
 fn function_list(ui: &mut egui::Ui, st: &mut FunctionState, peg: &PegParams) {

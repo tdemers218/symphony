@@ -1953,6 +1953,9 @@ pub fn xsheet(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile: 
             let (resp, painter) = ui.allocate_painter(size, Sense::click_and_drag());
             let o = resp.rect.min;
             let row_y = |f: u32| o.y + HEAD + (f - 1) as f32 * rh;
+            // The column names stay at the top while the frames scroll,
+            // as the Timeline's ruler does.
+            let head_top = o.y.max(ui.clip_rect().top());
 
             for f in 1..=len {
                 let y = row_y(f);
@@ -1989,39 +1992,6 @@ pub fn xsheet(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile: 
 
             for i in 0..cols {
                 let x = o.x + NUM + i as f32 * CW;
-                let sel = i == s.selected;
-                let head = Rect::from_min_size(
-                    Pos2::new(x + 2.0, o.y + 2.0),
-                    Vec2::new(CW - 4.0, HEAD - 6.0),
-                );
-                painter.rect_filled(
-                    head,
-                    theme::RADIUS_CONTROL as f32,
-                    if sel {
-                        theme::ACCENT_SELECT_FILL
-                    } else {
-                        theme::BG_RAISED
-                    },
-                );
-                if !matches!(t.renaming, Some((r, _)) if r == i) {
-                    let text = if sel {
-                        theme::ON_ACCENT
-                    } else if s.layer_visible(i) {
-                        theme::TEXT_PRIMARY
-                    } else {
-                        theme::TEXT_SECONDARY
-                    };
-                    widgets::fitted_text(
-                        ui,
-                        &painter,
-                        head.center(),
-                        Align2::CENTER_CENTER,
-                        s.layer_name(i),
-                        theme::body(),
-                        text,
-                        head.width() - 8.0,
-                    );
-                }
                 painter.line_segment(
                     [Pos2::new(x, o.y + HEAD), Pos2::new(x, o.y + size.y)],
                     Stroke::new(1.0, theme::LINE_SUBTLE),
@@ -2064,22 +2034,66 @@ pub fn xsheet(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile: 
                 ],
                 Stroke::new(1.0, theme::ACCENT_TIME.gamma_multiply(0.6)),
             );
-            frame_tag(&painter, Pos2::new(o.x + NUM / 2.0 + 2.0, y), s.frame);
+            if y > head_top + HEAD {
+                frame_tag(&painter, Pos2::new(o.x + NUM / 2.0 + 2.0, y), s.frame);
+            }
+            // Column names last, over the cells that scrolled under them.
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(o.x, head_top), Vec2::new(size.x, HEAD - 2.0)),
+                0.0,
+                theme::GLASS_PANEL,
+            );
+            for i in 0..cols {
+                let x = o.x + NUM + i as f32 * CW;
+                let sel = i == s.selected;
+                let head = Rect::from_min_size(
+                    Pos2::new(x + 2.0, head_top + 2.0),
+                    Vec2::new(CW - 4.0, HEAD - 6.0),
+                );
+                painter.rect_filled(
+                    head,
+                    theme::RADIUS_CONTROL as f32,
+                    if sel {
+                        theme::ACCENT_SELECT_FILL
+                    } else {
+                        theme::BG_RAISED
+                    },
+                );
+                if !matches!(t.renaming, Some((r, _)) if r == i) {
+                    let text = if sel {
+                        theme::ON_ACCENT
+                    } else if s.layer_visible(i) {
+                        theme::TEXT_PRIMARY
+                    } else {
+                        theme::TEXT_SECONDARY
+                    };
+                    widgets::fitted_text(
+                        ui,
+                        &painter,
+                        head.center(),
+                        Align2::CENTER_CENTER,
+                        s.layer_name(i),
+                        theme::body(),
+                        text,
+                        head.width() - 8.0,
+                    );
+                }
+            }
 
             let col_at = |p: Pos2| -> Option<usize> {
                 let c = ((p.x - o.x - NUM) / CW).floor();
                 (c >= 0.0 && (c as usize) < cols).then_some(c as usize)
             };
             if let Some(p) = resp.interact_pointer_pos() {
-                let rel = p - o;
-                if rel.y >= HEAD {
-                    s.frame = (((rel.y - HEAD) / rh) as u32 + 1).clamp(1, len);
+                let in_head = p.y < head_top + HEAD;
+                if !in_head {
+                    s.frame = (((p.y - o.y - HEAD) / rh) as u32 + 1).clamp(1, len);
                 }
                 if let Some(c) = col_at(p) {
                     if resp.clicked() || resp.drag_started() {
                         s.select_graph_node(s.doc.layers[c].node, false);
                     }
-                    if resp.double_clicked() && rel.y < HEAD {
+                    if resp.double_clicked() && in_head {
                         t.renaming = Some((c, s.layer_name(c).to_owned()));
                     }
                 }
@@ -2087,7 +2101,10 @@ pub fn xsheet(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile: 
             if resp.secondary_clicked() {
                 t.menu_row = resp.interact_pointer_pos().and_then(col_at);
                 if let Some(c) = t.menu_row {
-                    if let Some(p) = resp.interact_pointer_pos().filter(|p| p.y >= o.y + HEAD) {
+                    if let Some(p) = resp
+                        .interact_pointer_pos()
+                        .filter(|p| p.y >= head_top + HEAD)
+                    {
                         s.frame = (((p.y - o.y - HEAD) / rh) as u32 + 1).clamp(1, len);
                     }
                     s.select_graph_node(s.doc.layers[c].node, false);
@@ -2107,7 +2124,7 @@ pub fn xsheet(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile: 
                     s,
                     t,
                     Rect::from_min_size(
-                        Pos2::new(x + 2.0, o.y + 2.0),
+                        Pos2::new(x + 2.0, head_top + 2.0),
                         Vec2::new(CW - 4.0, HEAD - 6.0),
                     ),
                 );
