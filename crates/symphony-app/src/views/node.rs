@@ -323,8 +323,11 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
         NodeKind::Drawing { .. } => "Drawing",
         // A peg with a shake on comes from the library as Shake.
         NodeKind::Peg(p) if p.shake.is_some() => "Shake",
-        // Likewise a peg with a motion comes as that motion.
-        NodeKind::Peg(p) if !p.motions.is_empty() => p.motions[0].name(),
+        // Likewise a peg with a motion comes as that motion (Spring, Follow
+        // and Look at aren't in the library: a peg with one is a Peg).
+        NodeKind::Peg(p) if p.motions.first().is_some_and(|m| !m.is_linked()) => {
+            p.motions[0].name()
+        }
         NodeKind::Peg(_) => "Peg",
         NodeKind::Skeleton(_) => "Skeleton",
         NodeKind::Bone(_) => "Bone",
@@ -2477,6 +2480,7 @@ fn motions_form(
     motions: &mut Vec<symphony_core::motion::Motion>,
     frame: u32,
     animate: bool,
+    targets: &[(NodeId, String)],
 ) {
     use symphony_core::motion::Motion;
     ui.add_space(8.0);
@@ -2494,14 +2498,21 @@ fn motions_form(
                     }
                 });
             });
-            motion_settings(ui, m, frame, animate);
+            motion_settings(ui, m, frame, animate, targets);
         });
     }
     if let Some(i) = remove {
         motions.remove(i);
     }
     ui.menu_button("Add motion", |ui| {
-        for m in Motion::defaults() {
+        for (i, m) in Motion::defaults()
+            .into_iter()
+            .chain(Motion::linked_defaults())
+            .enumerate()
+        {
+            if i == Motion::defaults().len() {
+                ui.separator();
+            }
             let tip = motion_tip(&m);
             if ui.button(m.name()).on_hover_text(tip).clicked() {
                 motions.push(m);
@@ -2522,6 +2533,11 @@ fn motion_tip(m: &symphony_core::motion::Motion) -> &'static str {
         MotionKind::Bounce { .. } => "Hops and lands over and over, squashing as it lands.",
         MotionKind::Pendulum { .. } => "Swings back and forth around the pivot.",
         MotionKind::Spin { .. } => "Turns steadily around the pivot.",
+        MotionKind::Spring { .. } => {
+            "Lags when it's moved, then catches up and overshoots: hair, tails, antennae."
+        }
+        MotionKind::Follow { .. } => "Moves along with another peg, optionally frames behind it.",
+        MotionKind::LookAt { .. } => "Turns to face another peg.",
     }
 }
 
@@ -2530,7 +2546,34 @@ fn motion_settings(
     m: &mut symphony_core::motion::Motion,
     frame: u32,
     animate: bool,
+    targets: &[(NodeId, String)],
 ) {
+    let pick = |ui: &mut egui::Ui, target: &mut Option<NodeId>| {
+        let name = target
+            .and_then(|t| targets.iter().find(|(id, _)| *id == t))
+            .map_or("None", |(_, name)| name.as_str());
+        property_row(ui, "Target", |ui| {
+            egui::ComboBox::from_id_salt(ui.scope_id().with("motion-target"))
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(target, None, "None");
+                    for (id, name) in targets {
+                        ui.selectable_value(target, Some(*id), name);
+                    }
+                })
+                .response
+        })
+        .on_hover_text("A peg elsewhere in the scene. Not one this peg carries.");
+    };
+    let fraction = |ui: &mut egui::Ui, label: &str, v: &mut f32, tip: &str| {
+        form::slider_row(
+            ui,
+            label,
+            None,
+            egui::Slider::new(v, 0.0..=1.0).step_by(0.01),
+        )
+        .on_hover_text(tip.to_owned());
+    };
     let frames = |ui: &mut egui::Ui, label: &str, v: &mut f32, tip: &str| {
         property_row(ui, label, |ui| {
             ui.add_sized(
@@ -2588,6 +2631,53 @@ fn motion_settings(
         MotionKind::Spin { speed } => {
             peg_value(ui, "Speed", speed, frame, animate);
             hint(ui, "Degrees per frame. Key it to ease in and out.");
+        }
+        MotionKind::Spring { stiffness, damping } => {
+            fraction(
+                ui,
+                "Stiffness",
+                stiffness,
+                "How hard it pulls back: low is loose and slow.",
+            );
+            fraction(ui, "Damping", damping, "How fast the wobble dies away.");
+            hint(
+                ui,
+                "Put it on a peg under the one that moves. Chain a few, each looser, for a tail.",
+            );
+        }
+        MotionKind::Follow {
+            target,
+            amount,
+            delay,
+        } => {
+            pick(ui, target);
+            peg_value(ui, "Amount", amount, frame, animate);
+            property_row(ui, "Delay", |ui| {
+                ui.add_sized(
+                    [84.0, 24.0],
+                    egui::DragValue::new(delay).range(0..=240).suffix(" f"),
+                )
+            })
+            .on_hover_text("Frames behind the target.");
+            hint(ui, "It keeps its distance from frame 1.");
+        }
+        MotionKind::LookAt {
+            target,
+            amount,
+            facing,
+        } => {
+            pick(ui, target);
+            peg_value(ui, "Amount", amount, frame, animate);
+            property_row(ui, "Facing", |ui| {
+                ui.add_sized(
+                    [84.0, 24.0],
+                    egui::DragValue::new(facing)
+                        .range(-180.0..=180.0)
+                        .suffix("°"),
+                )
+            })
+            .on_hover_text("Which way the artwork faces unturned: 0 right, 90 down, -90 up.");
+            hint(ui, "It turns around its pivot.");
         }
     }
 }
@@ -2979,7 +3069,18 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                     });
                 });
                 shake_form(ui, &mut peg.shake, s.frame, s.animate);
-                motions_form(ui, &mut peg.motions, s.frame, s.animate);
+                let targets: Vec<(NodeId, String)> = s
+                    .doc
+                    .graph
+                    .nodes()
+                    .filter(|(id, n)| {
+                        *id != draft.id
+                            && matches!(n.kind, NodeKind::Peg(_) | NodeKind::Skeleton(_))
+                            && !s.doc.graph.carries(draft.id, *id)
+                    })
+                    .map(|(id, n)| (id, n.name.clone()))
+                    .collect();
+                motions_form(ui, &mut peg.motions, s.frame, s.animate, &targets);
                 if peg.moves_by_itself() {
                     ui.add_space(4.0);
                     if ui
@@ -6458,17 +6559,22 @@ fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
             "Artwork",
             "Exposes a drawing from the Timeline and sends it into the composite.",
         ),
-        NodeKind::Peg(p) if !p.motions.is_empty() && p.shake.is_none() => (
-            "Motion",
-            match p.motions[0].kind {
-                MotionKind::Orbit { .. } => "A peg that goes round and round by itself.",
-                MotionKind::Bounce { .. } => {
-                    "A peg that hops and lands by itself, squashing as it lands."
-                }
-                MotionKind::Pendulum { .. } => "A peg that swings back and forth by itself.",
-                MotionKind::Spin { .. } => "A peg that turns steadily by itself.",
-            },
-        ),
+        NodeKind::Peg(p)
+            if p.shake.is_none() && p.motions.first().is_some_and(|m| !m.is_linked()) =>
+        {
+            (
+                "Motion",
+                match p.motions[0].kind {
+                    MotionKind::Orbit { .. } => "A peg that goes round and round by itself.",
+                    MotionKind::Bounce { .. } => {
+                        "A peg that hops and lands by itself, squashing as it lands."
+                    }
+                    MotionKind::Pendulum { .. } => "A peg that swings back and forth by itself.",
+                    MotionKind::Spin { .. } => "A peg that turns steadily by itself.",
+                    _ => "A peg that moves by itself.",
+                },
+            )
+        }
         NodeKind::Peg(p) if p.shake.is_some() => (
             "Motion",
             "A peg that shakes: camera shake, impacts and jitter, smooth or in jumps \

@@ -68,9 +68,27 @@ several to one peg and they combine.
 - **Spin**: turns **Speed** degrees per frame around the pivot. Key the
   speed to ease in and out; the turn follows smoothly.
 
+These react to the rest of the scene (only in **Add motion**):
+
+- **Spring**: lags behind when it's moved, by its own keys or by the peg
+  above it, then catches up and overshoots: follow-through for hair,
+  tails, ears and antennae. **Stiffness** is how hard it pulls back (low
+  is loose and slow), **Damping** how fast the wobble dies away. Chain a
+  few pegs, each with a looser spring, for a tail that ripples.
+- **Follow**: moves along with another peg (**Target**), keeping its
+  distance from frame 1, as if that peg carried it too. **Amount** 0.5
+  moves half as far; **Delay** trails it by some frames, for things that
+  tag along behind.
+- **Look at**: turns around its pivot to face the **Target** peg's pivot.
+  **Facing** is which way the artwork points unturned (0 right, 90 down,
+  -90 up), and **Amount** below 1 turns only part of the way.
+
+A target can't be a peg this one carries, which would chase its own tail.
+
 **Offset** shifts a cycle by some frames, so copies of one motion don't
 move together. **On** holds a motion still and keeps its settings. Key
-a motion's size (Width, Height, Angle, Speed) to start and stop it.
+a motion's size (Width, Height, Angle, Speed, Amount) to start and stop
+it.
 
 Like Shake, motions ride on top of the peg's own keys, which you can
 still move with the Transform tool.

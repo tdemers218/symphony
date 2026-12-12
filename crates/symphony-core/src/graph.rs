@@ -156,12 +156,20 @@ impl PegParams {
     /// chart put it (`placed`): what goes before `placed` (moves and turns
     /// in its parent's space), what goes after (a scale in its own space),
     /// and the depth change. None when it doesn't move by itself.
-    fn motion_at(&self, frame: u32, placed: Affine) -> Option<(Affine, Affine, f32)> {
+    /// `linked` is what its Spring, Follow and Look at add
+    /// ([`Graph::linked_motion`]).
+    fn motion_at(
+        &self,
+        frame: u32,
+        placed: Affine,
+        linked: crate::motion::Offset,
+    ) -> Option<(Affine, Affine, f32)> {
         if !self.moves_by_itself() {
             return None;
         }
-        let (mut before, after, mut dz) =
-            crate::motion::total(&self.motions, frame).around(placed, self.pivot);
+        let mut total = crate::motion::total(&self.motions, frame);
+        total.add(linked);
+        let (mut before, after, mut dz) = total.around(placed, self.pivot);
         if let Some(shake) = &self.shake {
             let moved = before.compose(placed).compose(after);
             let (t, z) = shake.transform(frame, moved.apply(self.pivot.0, self.pivot.1));
@@ -2068,10 +2076,131 @@ impl Graph {
             .chart_motion_parts(id, frame)
             .map_or(own, |(m, ..)| m.compose(own))
             .transform;
-        peg.motion_at(frame, placed)
+        let parent = self.parent_world(id, frame, 0, true);
+        let linked = self.linked_motion(id, peg, frame, parent, placed, 0);
+        peg.motion_at(frame, placed, linked)
             .map_or(placed, |(before, after, _)| {
                 before.compose(placed).compose(after)
             })
+    }
+
+    /// Where peg `id`'s parent puts it on `frame` (the identity with no
+    /// parent, or when it can't be worked out).
+    fn parent_world(&self, id: NodeId, frame: u32, depth: usize, springs: bool) -> Affine {
+        self.input(id, 0)
+            .and_then(|p| self.eval_transform_with(p, frame, depth + 1, springs).ok())
+            .map_or(Affine::IDENTITY, |pose| pose.transform)
+    }
+
+    /// Where node `id`'s pivot is in the scene on `frame` (a peg's pivot,
+    /// or the origin of anything else it moves).
+    fn pivot_in_scene(&self, id: NodeId, frame: u32, depth: usize) -> Option<[f32; 2]> {
+        let pivot = match &self.node(id)?.kind {
+            NodeKind::Peg(p) | NodeKind::Skeleton(p) => p.pivot,
+            _ => (0.0, 0.0),
+        };
+        let pose = self.eval_transform(id, frame, depth + 1).ok()?;
+        let (x, y) = pose.transform.apply(pivot.0, pivot.1);
+        Some([x, y])
+    }
+
+    /// Does peg `id` carry `other`: is it above `other` in its chain of
+    /// parents? Following or looking at something it carries would chase
+    /// its own tail.
+    pub fn carries(&self, id: NodeId, other: NodeId) -> bool {
+        let mut at = Some(other);
+        for _ in 0..=MAX_DEPTH {
+            match at {
+                Some(n) if n == id => return true,
+                Some(n) => at = self.input(n, 0),
+                None => return false,
+            }
+        }
+        true
+    }
+
+    /// What peg `id`'s motions that react to the scene (Spring, Follow,
+    /// Look at) add on `frame`. `parent` is where its parent puts it and
+    /// `placed` where its keys and chart put it, in its parent's space.
+    fn linked_motion(
+        &self,
+        id: NodeId,
+        peg: &PegParams,
+        frame: u32,
+        parent: Affine,
+        placed: Affine,
+        depth: usize,
+    ) -> crate::motion::Offset {
+        use crate::motion::{spring_step, MotionKind, Offset};
+        let mut out = Offset::default();
+        // Scene-space moves into the parent's space.
+        let Some(back) = parent.inverse() else {
+            return out;
+        };
+        let vector = |v: [f32; 2]| [back.a * v[0] + back.c * v[1], back.b * v[0] + back.d * v[1]];
+        for m in peg.motions.iter().filter(|m| m.on && m.is_linked()) {
+            match &m.kind {
+                MotionKind::Spring { stiffness, damping } => {
+                    // Where its pivot would be with no spring, frame by
+                    // frame: the spring chases it.
+                    let pivot_at = |f: u32| {
+                        let parent = self.parent_world(id, f, depth, false);
+                        let chart = self.chart_motion(id, f).unwrap_or(Affine::IDENTITY);
+                        let placed = chart.compose(peg.flat_transform_at(f));
+                        let (x, y) = parent.compose(placed).apply(peg.pivot.0, peg.pivot.1);
+                        [x, y]
+                    };
+                    let start = frame.saturating_sub(crate::motion::SPRING_FRAMES);
+                    let (mut at, mut speed) = (pivot_at(start), [0.0; 2]);
+                    let mut goal = at;
+                    for f in start + 1..=frame {
+                        goal = pivot_at(f);
+                        (at, speed) = spring_step(at, speed, goal, *stiffness, *damping);
+                    }
+                    let d = vector([at[0] - goal[0], at[1] - goal[1]]);
+                    out.position[0] += d[0];
+                    out.position[1] += d[1];
+                }
+                MotionKind::Follow {
+                    target: Some(target),
+                    amount,
+                    delay,
+                } if *target != id && !self.carries(id, *target) => {
+                    let then = frame.saturating_sub(*delay).max(1);
+                    let (Some(now), Some(first)) = (
+                        self.pivot_in_scene(*target, then, depth),
+                        self.pivot_in_scene(*target, 1, depth),
+                    ) else {
+                        continue;
+                    };
+                    let k = amount.at(frame);
+                    let d = vector([(now[0] - first[0]) * k, (now[1] - first[1]) * k]);
+                    out.position[0] += d[0];
+                    out.position[1] += d[1];
+                }
+                MotionKind::LookAt {
+                    target: Some(target),
+                    amount,
+                    facing,
+                } if *target != id && !self.carries(id, *target) => {
+                    let Some(seen) = self.pivot_in_scene(*target, frame, depth) else {
+                        continue;
+                    };
+                    let (tx, ty) = back.apply(seen[0], seen[1]);
+                    let (px, py) = placed.apply(peg.pivot.0, peg.pivot.1);
+                    let (px, py) = (px + out.position[0], py + out.position[1]);
+                    if (tx - px).hypot(ty - py) < 1e-3 {
+                        continue;
+                    }
+                    let want = (ty - py).atan2(tx - px).to_degrees();
+                    let own = placed.b.atan2(placed.a).to_degrees();
+                    let turn = (want - facing - own + 180.0).rem_euclid(360.0) - 180.0;
+                    out.angle += turn * amount.at(frame);
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     /// Peg `id` with its shake and motions turned into plain keys on
@@ -2101,7 +2230,9 @@ impl Graph {
             // Flat, before any 3D tilt, which stays as it is.
             let chart = self.chart_motion(id, f).unwrap_or(Affine::IDENTITY);
             let placed = chart.compose(peg.flat_transform_at(f));
-            let moving = peg.motion_at(f, placed);
+            let parent = self.parent_world(id, f, 0, true);
+            let linked = self.linked_motion(id, peg, f, parent, placed, 0);
+            let moving = peg.motion_at(f, placed, linked);
             let whole = moving.map_or(placed, |(before, after, _)| {
                 before.compose(placed).compose(after)
             });
@@ -2147,9 +2278,22 @@ impl Graph {
     }
 
     fn eval_transform(&self, id: NodeId, frame: u32, depth: usize) -> Result<StagePose, EvalError> {
+        self.eval_transform_with(id, frame, depth, true)
+    }
+
+    /// `springs`: false leaves out Spring motions, which a spring itself
+    /// does while it plays its parent's past frames. Otherwise each spring
+    /// in a chain would replay every spring above it, frame by frame.
+    fn eval_transform_with(
+        &self,
+        id: NodeId,
+        frame: u32,
+        depth: usize,
+        springs: bool,
+    ) -> Result<StagePose, EvalError> {
         let node = self.get(id, depth)?;
         let parent = match self.input(id, 0) {
-            Some(p) => self.eval_transform(p, frame, depth + 1)?,
+            Some(p) => self.eval_transform_with(p, frame, depth + 1, springs)?,
             None => StagePose::default(),
         };
         Ok(match &node.kind {
@@ -2161,7 +2305,17 @@ impl Graph {
                 let motion = self.chart_motion_parts(id, frame);
                 let local = p.stage_transform(frame);
                 let local = motion.as_ref().map_or(local, |(m, ..)| m.compose(local));
-                let moving = p.motion_at(frame, local.transform);
+                let linked = if springs || p.motions.iter().all(|m| !m.is_linked()) {
+                    self.linked_motion(id, p, frame, parent.transform, local.transform, depth)
+                } else {
+                    // Follow and Look at, without the spring.
+                    let mut quiet = p.clone();
+                    quiet
+                        .motions
+                        .retain(|m| !matches!(m.kind, crate::motion::MotionKind::Spring { .. }));
+                    self.linked_motion(id, &quiet, frame, parent.transform, local.transform, depth)
+                };
+                let moving = p.motion_at(frame, local.transform, linked);
                 let local = moving.map_or(local, |(before, after, dz)| {
                     StagePose::flat(before)
                         .compose(StagePose::from_rows([
@@ -2567,6 +2721,118 @@ mod tests {
                 assert!((a - b).abs() < 1e-3, "frame {f}: {got:?} vs {want:?}");
             }
         }
+    }
+
+    /// Two pegs side by side: `a` keyed from x 0 on frame 1 to 100 on
+    /// frame 10, and `b` (still, at x 0) with `motion`.
+    fn two_pegs(motion: crate::motion::MotionKind) -> (Graph, NodeId, NodeId) {
+        let mut g = Graph::default();
+        let mut a = PegParams::default();
+        a.x.set_key(1, 0.0);
+        a.x.set_key(10, 100.0);
+        let a = g.add("A", NodeKind::Peg(a));
+        let b = g.add(
+            "B",
+            NodeKind::Peg(PegParams {
+                motions: vec![crate::motion::Motion::new(motion)],
+                ..PegParams::default()
+            }),
+        );
+        (g, a, b)
+    }
+
+    fn x_of(g: &Graph, id: NodeId, f: u32) -> f32 {
+        g.eval_transform(id, f, 0).unwrap().transform.tx
+    }
+
+    #[test]
+    fn a_spring_lags_overshoots_and_settles_on_a_moving_parent() {
+        use crate::motion::MotionKind;
+        let (mut g, a, b) = two_pegs(MotionKind::Spring {
+            stiffness: 0.2,
+            damping: 0.25,
+        });
+        g.connect(a, b, 0);
+        assert!(x_of(&g, b, 6) < x_of(&g, a, 6) - 1.0, "lags");
+        assert!((12..40).any(|f| x_of(&g, b, f) > 100.5), "overshoots");
+        assert!((x_of(&g, b, 80) - 100.0).abs() < 0.05, "settles");
+        // Bake keeps the spring's motion.
+        let live: Vec<f32> = (1..=40).map(|f| x_of(&g, b, f)).collect();
+        let baked = g.bake_motions(b, 1..=40).unwrap();
+        g.node_mut(b).unwrap().kind = NodeKind::Peg(baked);
+        for (f, want) in (1..=40).zip(live) {
+            assert!((x_of(&g, b, f) - want).abs() < 1e-3, "frame {f}");
+        }
+    }
+
+    #[test]
+    fn chained_springs_stay_quick() {
+        use crate::motion::{Motion, MotionKind};
+        let (mut g, a, _) = two_pegs(MotionKind::Spin {
+            speed: Value::Constant(0.0),
+        });
+        let mut above = a;
+        for i in 0..6 {
+            let next = g.add(
+                format!("Tail {i}"),
+                NodeKind::Peg(PegParams {
+                    x: Value::Constant(10.0),
+                    motions: vec![Motion::linked_defaults()[0].clone()],
+                    ..PegParams::default()
+                }),
+            );
+            g.connect(above, next, 0);
+            above = next;
+        }
+        let start = std::time::Instant::now();
+        for f in 1..=48 {
+            x_of(&g, above, f);
+        }
+        assert!(start.elapsed().as_secs_f32() < 2.0, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn follow_moves_with_a_target_frames_behind() {
+        use crate::motion::MotionKind;
+        let (mut g, a, b) = two_pegs(MotionKind::Follow {
+            target: None,
+            amount: Value::Constant(1.0),
+            delay: 2,
+        });
+        assert_eq!(x_of(&g, b, 8), 0.0, "no target: still");
+        if let Some(NodeKind::Peg(p)) = g.node_mut(b).map(|n| &mut n.kind) {
+            if let MotionKind::Follow { target, .. } = &mut p.motions[0].kind {
+                *target = Some(a);
+            }
+        }
+        assert!((x_of(&g, b, 8) - x_of(&g, a, 6)).abs() < 1e-3);
+        assert!((x_of(&g, b, 12) - 100.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn look_at_faces_the_target_and_never_its_own_child() {
+        use crate::motion::MotionKind;
+        let (mut g, a, b) = two_pegs(MotionKind::LookAt {
+            target: None,
+            amount: Value::Constant(1.0),
+            facing: 0.0,
+        });
+        if let Some(NodeKind::Peg(p)) = g.node_mut(a).map(|n| &mut n.kind) {
+            p.x = Value::Constant(100.0);
+            p.y = Value::Constant(100.0);
+        }
+        if let Some(NodeKind::Peg(p)) = g.node_mut(b).map(|n| &mut n.kind) {
+            if let MotionKind::LookAt { target, .. } = &mut p.motions[0].kind {
+                *target = Some(a);
+            }
+        }
+        let t = g.eval_transform(b, 1, 0).unwrap().transform;
+        assert!((t.b.atan2(t.a).to_degrees() - 45.0).abs() < 1e-3);
+        // Carried by what it looks at: ignored, not an endless loop.
+        g.connect(b, a, 0);
+        assert!(g.carries(b, a));
+        let t = g.eval_transform(b, 1, 0).unwrap().transform;
+        assert_eq!(t.b, 0.0);
     }
 
     #[test]

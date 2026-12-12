@@ -1076,9 +1076,16 @@ impl SymphonyApp {
             if std::env::var_os("SYMPHONY_SHOT_MOTION").is_some() {
                 if let Some(node) = s.doc.layers.get(s.selected).map(|l| l.node) {
                     let mut kind = views::node::motion_pegs().nth(1).expect("Bounce");
+                    // =linked: a Spring and a Look at instead.
+                    let linked = std::env::var("SYMPHONY_SHOT_MOTION").is_ok_and(|v| v == "linked");
                     if let symphony_core::graph::NodeKind::Peg(p) = &mut kind {
-                        p.motions
-                            .push(symphony_core::motion::Motion::defaults()[2].clone());
+                        use symphony_core::motion::Motion;
+                        if linked {
+                            let [spring, _, look] = Motion::linked_defaults();
+                            p.motions = vec![spring, look];
+                        } else {
+                            p.motions.push(Motion::defaults()[2].clone());
+                        }
                     }
                     views::node::insert_near(&mut s, node, kind);
                     if let Some(peg) = s.doc.graph.input(node, 0) {
@@ -3796,7 +3803,7 @@ impl SymphonyApp {
                 NodeKind::Peg(p) if p.shake.is_some() => {
                     "node create shake quake camera shake impact jitter vibrate tremble wiggle"
                 }
-                NodeKind::Peg(p) if !p.motions.is_empty() => {
+                NodeKind::Peg(p) if p.motions.first().is_some_and(|m| !m.is_linked()) => {
                     use symphony_core::motion::MotionKind;
                     match p.motions[0].kind {
                         MotionKind::Orbit { .. } => {
@@ -3811,6 +3818,7 @@ impl SymphonyApp {
                         MotionKind::Spin { .. } => {
                             "node create motion peg spin rotate turn wheel propeller"
                         }
+                        _ => "node create motion peg",
                     }
                 }
                 NodeKind::Effect(Effect::Filter { filter, .. }) => {

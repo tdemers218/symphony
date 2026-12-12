@@ -14,6 +14,7 @@
 //! Rotation and Scale would do, so a baked motion matches the live one.
 
 use crate::anim::Value;
+use crate::graph::NodeId;
 use crate::math::Affine;
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +64,32 @@ pub enum MotionKind {
         /// Degrees per frame; negative turns the other way.
         speed: Value,
     },
+    /// Lags behind when it's moved (by its keys or what carries it), then
+    /// catches up and overshoots: follow-through for hair, tails, antennae.
+    Spring {
+        /// How hard it pulls back, 0 to 1: low is loose and slow.
+        stiffness: f32,
+        /// How fast the wobble dies away, 0 to 1.
+        damping: f32,
+    },
+    /// Moves along with another peg, as if carried by it too, keeping its
+    /// distance from frame 1; optionally some frames behind it.
+    Follow {
+        target: Option<NodeId>,
+        /// 0: stays put; 1: moves as far as the target does.
+        amount: Value,
+        /// Frames behind the target.
+        delay: u32,
+    },
+    /// Turns to face another peg's pivot.
+    LookAt {
+        target: Option<NodeId>,
+        /// 0: its own angle; 1: faces the target exactly.
+        amount: Value,
+        /// Which way the artwork faces when not turned, in degrees: 0
+        /// right, 90 down, -90 up, 180 left.
+        facing: f32,
+    },
 }
 
 /// What the motions add on one frame.
@@ -87,7 +114,7 @@ impl Default for Offset {
 }
 
 impl Offset {
-    fn add(&mut self, other: Offset) {
+    pub fn add(&mut self, other: Offset) {
         for (a, b) in self.position.iter_mut().zip(other.position) {
             *a += b;
         }
@@ -153,6 +180,27 @@ impl Motion {
         ]
     }
 
+    /// The motions that react to the scene, for **Add motion**: they
+    /// need the graph (see `Graph::linked_motion`).
+    pub fn linked_defaults() -> [Motion; 3] {
+        [
+            Motion::new(MotionKind::Spring {
+                stiffness: 0.2,
+                damping: 0.25,
+            }),
+            Motion::new(MotionKind::Follow {
+                target: None,
+                amount: Value::Constant(1.0),
+                delay: 0,
+            }),
+            Motion::new(MotionKind::LookAt {
+                target: None,
+                amount: Value::Constant(1.0),
+                facing: 0.0,
+            }),
+        ]
+    }
+
     /// The motion's name, as menus show it.
     pub fn name(&self) -> &'static str {
         match self.kind {
@@ -160,10 +208,22 @@ impl Motion {
             MotionKind::Bounce { .. } => "Bounce",
             MotionKind::Pendulum { .. } => "Pendulum",
             MotionKind::Spin { .. } => "Spin",
+            MotionKind::Spring { .. } => "Spring",
+            MotionKind::Follow { .. } => "Follow",
+            MotionKind::LookAt { .. } => "Look at",
         }
     }
 
-    /// What it adds on `frame`.
+    /// Does it depend on the rest of the scene (computed by the graph)?
+    pub fn is_linked(&self) -> bool {
+        matches!(
+            self.kind,
+            MotionKind::Spring { .. } | MotionKind::Follow { .. } | MotionKind::LookAt { .. }
+        )
+    }
+
+    /// What it adds on `frame`, for the motions that need nothing else
+    /// (linked ones give nothing here).
     pub fn offset(&self, frame: u32) -> Offset {
         let mut out = Offset::default();
         if !self.on {
@@ -220,6 +280,7 @@ impl Motion {
                     keys => (0..frame).map(|f| keys.at(f)).sum(),
                 } % 360.0;
             }
+            MotionKind::Spring { .. } | MotionKind::Follow { .. } | MotionKind::LookAt { .. } => {}
         }
         out
     }
@@ -236,8 +297,36 @@ impl Motion {
             MotionKind::Bounce { height, squash, .. } => vec![height, squash],
             MotionKind::Pendulum { angle, .. } => vec![angle],
             MotionKind::Spin { speed } => vec![speed],
+            MotionKind::Spring { .. } => Vec::new(),
+            MotionKind::Follow { amount, .. } | MotionKind::LookAt { amount, .. } => vec![amount],
         }
     }
+}
+
+/// Frames a spring replays to know where it is, from rest: each frame is
+/// worked out on its own, so it looks the same however it's reached.
+pub const SPRING_FRAMES: u32 = 72;
+
+/// One step of a spring chasing `target`: where it is and how fast it's
+/// going, a frame later. Semi-implicit, so it stays stable for any
+/// setting in range.
+pub fn spring_step(
+    at: [f32; 2],
+    speed: [f32; 2],
+    target: [f32; 2],
+    stiffness: f32,
+    damping: f32,
+) -> ([f32; 2], [f32; 2]) {
+    let k = stiffness.clamp(0.01, 1.0);
+    // Full damping would stop it dead: keep a little give.
+    let c = damping.clamp(0.0, 0.95);
+    let mut v = speed;
+    let mut p = at;
+    for i in 0..2 {
+        v[i] = (v[i] + k * (target[i] - p[i])) * (1.0 - c);
+        p[i] += v[i];
+    }
+    (p, v)
 }
 
 /// All of a peg's motions on `frame`, added up.
@@ -311,6 +400,20 @@ mod tests {
         // 0 + 1 + … + 9 degrees by frame 10, then 10 a frame.
         assert_eq!(eased.offset(10).angle, 45.0);
         assert_eq!(eased.offset(11).angle, 55.0);
+    }
+
+    #[test]
+    fn a_spring_lags_overshoots_and_settles() {
+        let (mut p, mut v) = ([0.0, 0.0], [0.0, 0.0]);
+        let mut past = false;
+        let mut lagged = false;
+        for f in 0..120 {
+            (p, v) = spring_step(p, v, [100.0, 0.0], 0.2, 0.25);
+            lagged |= f == 0 && p[0] < 100.0;
+            past |= p[0] > 100.0;
+        }
+        assert!(lagged && past, "lags, then overshoots");
+        assert!((p[0] - 100.0).abs() < 0.01, "settles: {p:?}");
     }
 
     #[test]
