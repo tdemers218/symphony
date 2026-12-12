@@ -42,6 +42,9 @@ enum Drag {
 pub struct NodeViewState {
     pub layers_view: bool,
     layer_drag: Option<NodeId>,
+    layer_rename: Option<(NodeId, String)>,
+    layer_thumb_scene: String,
+    layer_thumbs: BTreeMap<NodeId, LayerThumbnail>,
     pan: Vec2,
     selection: BTreeSet<NodeId>,
     selection_scene: String,
@@ -87,6 +90,13 @@ pub struct NodeViewState {
     /// The node last selected, so a node picked elsewhere (the Timeline)
     /// that's inside a group opens that group.
     followed: Option<NodeId>,
+}
+
+struct LayerThumbnail {
+    drawing: symphony_core::id::Id,
+    version: u64,
+    frame: u32,
+    texture: Option<egui::TextureHandle>,
 }
 
 #[derive(Clone)]
@@ -2065,30 +2075,37 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
         );
         // The same list as Insert and the Node Library, in the same
         // groups (D3.22).
-        ui.menu_button("Add node", |ui| {
-            if ui.button("Drawing").clicked() {
-                s.add_layer();
-                if let Some(layer) = s.doc.layers.get(s.selected) {
-                    s.select_graph_node(layer.node, true);
-                }
-                ui.close();
-            }
-            ui.separator();
-            for group in LIBRARY_GROUPS {
-                let kinds = insertable(group);
-                if kinds.is_empty() {
-                    continue;
-                }
-                ui.menu_button(group, |ui| {
-                    for kind in kinds {
-                        if ui.button(kind_label(&kind)).clicked() {
-                            add = Some(fit_to_stage(s, kind));
-                            ui.close();
-                        }
+        ui.menu_button(
+            if state.layers_view {
+                "Add effect or node"
+            } else {
+                "Add node"
+            },
+            |ui| {
+                if ui.button("Drawing").clicked() {
+                    s.add_layer();
+                    if let Some(layer) = s.doc.layers.get(s.selected) {
+                        s.select_graph_node(layer.node, true);
                     }
-                });
-            }
-        });
+                    ui.close();
+                }
+                ui.separator();
+                for group in LIBRARY_GROUPS {
+                    let kinds = insertable(group);
+                    if kinds.is_empty() {
+                        continue;
+                    }
+                    ui.menu_button(group, |ui| {
+                        for kind in kinds {
+                            if ui.button(kind_label(&kind)).clicked() {
+                                add = Some(fit_to_stage(s, kind));
+                                ui.close();
+                            }
+                        }
+                    });
+                }
+            },
+        );
         if !state.layers_view
             && ui
                 .button("Arrange")
@@ -2149,9 +2166,21 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
     let can_restack = !s.doc.custom_wiring;
     let mut move_to = None;
     let mut remove = None;
-    egui::ScrollArea::vertical().id_salt("scene-layer-stack").show(ui, |ui| {
+    let mut rename = None;
+    if state.layer_thumb_scene != s.key {
+        state.layer_thumb_scene.clone_from(&s.key);
+        state.layer_thumbs.clear();
+        state.layer_rename = None;
+        state.layer_drag = None;
+    }
+    let mut thumbnail_budget = !s.playing && !ui.input(|i| i.pointer.any_down());
+    let stack_height = (ui.available_height() - 34.0).max(0.0);
+    egui::ScrollArea::vertical().id_salt("scene-layer-stack").max_height(stack_height)
+        .auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
         for index in 0..s.layer_count() {
-            let node = s.doc.layers[index].node;
+            let layer = s.doc.layers[index];
+            let node = layer.node;
             let selected = s.selected == index;
             let visible = s.layer_visible(index);
             ui.push_id(node.0, |ui| {
@@ -2160,11 +2189,70 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                         if visible { "Hide layer" } else { "Show layer" }).clicked() {
                         s.toggle_visible(index);
                     }
-                    let label = ui.add_sized(
-                        [ui.available_width(), 29.0],
-                        egui::Button::selectable(selected, s.layer_name(index))
-                            .sense(egui::Sense::click_and_drag()),
+                    if let Some((_, text)) = state.layer_rename.as_mut().filter(|(id, _)| *id == node) {
+                        let field = ui.add_sized([ui.available_width(), 42.0], egui::TextEdit::singleline(text));
+                        let focus = field.id.with("rename-focus");
+                        if !ui.data(|data| data.get_temp::<bool>(focus).unwrap_or(false)) {
+                            field.request_focus();
+                            ui.data_mut(|data| data.insert_temp(focus, true));
+                        }
+                        let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                        if enter || escape || field.lost_focus() {
+                            if !escape {
+                                rename = Some((index, std::mem::take(text)));
+                            }
+                            ui.data_mut(|data| data.remove::<bool>(focus));
+                            state.layer_rename = None;
+                        }
+                        return;
+                    }
+                    let name = s.layer_name(index);
+                    let (rect, label) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 42.0), Sense::click_and_drag(),
                     );
+                    label.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
+                    if ui.is_rect_visible(rect) {
+                        let painter = ui.painter().with_clip_rect(rect);
+                        if selected || label.hovered() {
+                            painter.rect_filled(rect, theme::RADIUS_CONTROL,
+                                if selected { theme::ACCENT_SELECT_FILL } else { theme::BG_HOVER });
+                        }
+                        let thumb = Rect::from_center_size(
+                            rect.left_center() + Vec2::new(21.0, 0.0), Vec2::splat(32.0));
+                        let drawing = s.doc.exposed(index, s.frame);
+                        painter.rect_filled(thumb, 4.0, theme::BG_RAISED);
+                        if let Some(drawing) = drawing {
+                            let stale = state.layer_thumbs.get(&node).is_none_or(|cached|
+                                cached.drawing != drawing || cached.version != s.doc.version || cached.frame != s.frame);
+                            if stale && thumbnail_budget {
+                                thumbnail_budget = false;
+                                let texture = symphony_render::render_drawing_thumbnail(
+                                    &s.doc, node, layer.column, drawing, s.frame, 40,
+                                ).map(|pix| ui.ctx().load_texture(
+                                    "layer-thumbnail",
+                                    egui::ColorImage::from_rgba_premultiplied(
+                                        [pix.width() as usize, pix.height() as usize], pix.data()),
+                                    egui::TextureOptions::LINEAR,
+                                ));
+                                state.layer_thumbs.insert(node, LayerThumbnail {
+                                    drawing, version: s.doc.version, frame: s.frame, texture,
+                                });
+                                ui.ctx().request_repaint();
+                            }
+                            if let Some(texture) = state.layer_thumbs.get(&node)
+                                .filter(|cached| cached.drawing == drawing)
+                                .and_then(|cached| cached.texture.as_ref())
+                            {
+                                painter.image(texture.id(), thumb.shrink(1.0),
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    egui::Color32::WHITE.gamma_multiply(if visible { 1.0 } else { 0.45 }));
+                            }
+                        }
+                        painter.rect_stroke(thumb, 4.0, Stroke::new(1.0, theme::LINE_SUBTLE), StrokeKind::Inside);
+                        painter.text(rect.left_center() + Vec2::new(46.0, 0.0), Align2::LEFT_CENTER,
+                            name, theme::body(), if visible { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY });
+                    }
+                    let label = label.on_hover_text(name);
                     if label.clicked() || label.drag_started_by(egui::PointerButton::Primary) {
                         s.select_graph_node(node, true);
                         select_nodes(state, &[node]);
@@ -2173,9 +2261,13 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                         state.layer_drag = Some(node);
                     }
                     if label.double_clicked() {
-                        show_selected_properties(s, state);
+                        state.layer_rename = Some((node, s.layer_name(index).to_owned()));
                     }
                     label.context_menu(|ui| {
+                        if ui.button("Rename layer").clicked() {
+                            state.layer_rename = Some((node, s.layer_name(index).to_owned()));
+                            ui.close();
+                        }
                         if ui.button("Properties").clicked() {
                             s.select_graph_node(node, true);
                             select_nodes(state, &[node]);
@@ -2257,7 +2349,33 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
             select_nodes(state, &[node]);
         }
     }
+    ui.horizontal(|ui| {
+        if icons::button(ui, Icon::Plus, false, true, "New drawing layer").clicked() {
+            s.add_layer();
+            if let Some(node) = s.doc.layers.get(s.selected).map(|layer| layer.node) {
+                s.select_graph_node(node, true);
+                select_nodes(state, &[node]);
+            }
+        }
+        if icons::button(
+            ui,
+            Icon::Trash,
+            false,
+            s.layer_count() > 1,
+            "Delete selected layer",
+        )
+        .clicked()
+        {
+            remove = Some(s.selected);
+        }
+    });
+    if let Some((index, name)) = rename {
+        s.rename_layer(index, &name);
+    }
     if let Some(index) = remove {
+        if let Some(layer) = s.doc.layers.get(index) {
+            state.layer_thumbs.remove(&layer.node);
+        }
         s.delete_layer(index);
     }
 }
