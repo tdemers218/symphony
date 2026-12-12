@@ -2,6 +2,8 @@
 
 See the [reconciled feature direction](plans/feature-direction.md) for workflow, architecture and production milestones beyond this table.
 
+The planned [production modes](plans/production-workflow.md) cover Storyboard, Rough, Clean, Colour, single-frame Drawing and linked-project Production.
+
 Each milestone ends in something an animator can try.
 
 | # | Milestone | Done when |

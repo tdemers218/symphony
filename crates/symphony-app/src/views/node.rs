@@ -6,6 +6,7 @@ use symphony_core::{
     filter::{Channel, Filter},
     graph::{BlendMode, BlurMode, Effect, Link, Node, NodeId, NodeKey, NodeKind},
     history::Edit,
+    motion::MotionKind,
     node_group::{GroupId, NodeGroups, Place},
 };
 
@@ -334,6 +335,11 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
         NodeKind::Drawing { .. } => "Drawing",
         // A peg with a shake on comes from the library as Shake.
         NodeKind::Peg(p) if p.shake.is_some() => "Shake",
+        // Likewise a peg with a motion comes as that motion (Spring, Follow
+        // and Look at aren't in the library: a peg with one is a Peg).
+        NodeKind::Peg(p) if p.motions.first().is_some_and(|m| !m.is_linked()) => {
+            p.motions[0].name()
+        }
         NodeKind::Peg(_) => "Peg",
         NodeKind::Skeleton(_) => "Skeleton",
         NodeKind::Bone(_) => "Bone",
@@ -393,24 +399,37 @@ pub fn shake_peg() -> NodeKind {
     })
 }
 
+/// A peg that moves by itself with one motion (the library's Orbit,
+/// Bounce, Pendulum and Spin).
+pub fn motion_pegs() -> impl Iterator<Item = NodeKind> {
+    symphony_core::motion::Motion::defaults()
+        .into_iter()
+        .map(|m| {
+            NodeKind::Peg(symphony_core::graph::PegParams {
+                motions: vec![m],
+                ..Default::default()
+            })
+        })
+}
+
 pub fn addable_nodes() -> impl Iterator<Item = NodeKind> {
-    [
-        NodeKind::Peg(Default::default()),
-        shake_peg(),
-        NodeKind::Skeleton(Default::default()),
-        mesh_warp(1920, 1080),
-        NodeKind::Composite,
-        code_node(symphony_code::TEMPLATE),
-    ]
-    .into_iter()
-    .chain(effect_nodes())
+    [NodeKind::Peg(Default::default()), shake_peg()]
+        .into_iter()
+        .chain(motion_pegs())
+        .chain([
+            NodeKind::Skeleton(Default::default()),
+            mesh_warp(1920, 1080),
+            NodeKind::Composite,
+            code_node(symphony_code::TEMPLATE),
+        ])
+        .chain(effect_nodes())
 }
 
 /// A code node with `source`, at its uniforms' defaults.
 pub fn code_node(source: &str) -> NodeKind {
     NodeKind::Code(Box::new(symphony_core::graph::CodeNode {
         source: source.to_owned(),
-        values: Default::default(),
+        ..Default::default()
     }))
 }
 
@@ -2774,6 +2793,238 @@ fn shake_form(
     hint(ui, "Key the amplitudes to start and stop the shake.");
 }
 
+/// The peg's motions: each in its own folding section, with a switch, its
+/// settings and a remove button, then **Add motion**.
+fn motions_form(
+    ui: &mut egui::Ui,
+    motions: &mut Vec<symphony_core::motion::Motion>,
+    frame: u32,
+    animate: bool,
+    targets: &[(NodeId, String)],
+) {
+    use symphony_core::motion::Motion;
+    ui.add_space(8.0);
+    property_heading(ui, "Motions");
+    let mut remove = None;
+    for (i, m) in motions.iter_mut().enumerate() {
+        let id = format!("peg-motion-{i}");
+        form::section(ui, &id, m.name(), true, |ui| {
+            ui.horizontal(|ui| {
+                widgets::checkbox(ui, &mut m.on, "On")
+                    .on_hover_text("Off keeps its settings but holds it still.");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(i);
+                    }
+                });
+            });
+            motion_settings(ui, m, frame, animate, targets);
+        });
+    }
+    if let Some(i) = remove {
+        motions.remove(i);
+    }
+    ui.menu_button("Add motion", |ui| {
+        for (i, m) in Motion::defaults()
+            .into_iter()
+            .chain(Motion::linked_defaults())
+            .enumerate()
+        {
+            if i == Motion::defaults().len() {
+                ui.separator();
+            }
+            let tip = motion_tip(&m);
+            if ui.button(m.name()).on_hover_text(tip).clicked() {
+                motions.push(m);
+                ui.close();
+            }
+        }
+    })
+    .response
+    .on_hover_text("Movement the peg makes by itself, on top of its keys");
+    if !motions.is_empty() {
+        hint(ui, "Key a motion's size to start and stop it.");
+    }
+}
+
+fn motion_tip(m: &symphony_core::motion::Motion) -> &'static str {
+    match m.kind {
+        MotionKind::Orbit { .. } => "Goes round an ellipse around where the peg is.",
+        MotionKind::Bounce { .. } => "Hops and lands over and over, squashing as it lands.",
+        MotionKind::Pendulum { .. } => "Swings back and forth around the pivot.",
+        MotionKind::Spin { .. } => "Turns steadily around the pivot.",
+        MotionKind::Spring { .. } => {
+            "Lags when it's moved, then catches up and overshoots: hair, tails, antennae."
+        }
+        MotionKind::Follow { .. } => "Moves along with another peg, optionally frames behind it.",
+        MotionKind::LookAt { .. } => "Turns to face another peg.",
+    }
+}
+
+fn motion_settings(
+    ui: &mut egui::Ui,
+    m: &mut symphony_core::motion::Motion,
+    frame: u32,
+    animate: bool,
+    targets: &[(NodeId, String)],
+) {
+    let pick = |ui: &mut egui::Ui, target: &mut Option<NodeId>| {
+        let name = target
+            .and_then(|t| targets.iter().find(|(id, _)| *id == t))
+            .map_or("None", |(_, name)| name.as_str());
+        property_row(ui, "Target", |ui| {
+            egui::ComboBox::from_id_salt(ui.scope_id().with("motion-target"))
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(target, None, "None");
+                    for (id, name) in targets {
+                        ui.selectable_value(target, Some(*id), name);
+                    }
+                })
+                .response
+        })
+        .on_hover_text("A peg elsewhere in the scene. Not one this peg carries.");
+    };
+    let fraction = |ui: &mut egui::Ui, label: &str, v: &mut f32, tip: &str| {
+        form::slider_row(
+            ui,
+            label,
+            None,
+            egui::Slider::new(v, 0.0..=1.0).step_by(0.01),
+        )
+        .on_hover_text(tip.to_owned());
+    };
+    let frames = |ui: &mut egui::Ui, label: &str, v: &mut f32, tip: &str| {
+        property_row(ui, label, |ui| {
+            ui.add_sized(
+                [84.0, 24.0],
+                egui::DragValue::new(v).speed(0.25).suffix(" f"),
+            )
+        })
+        .on_hover_text(tip.to_owned());
+    };
+    let offset = "Frames to shift it by, so copies don't move together.";
+    match &mut m.kind {
+        MotionKind::Orbit {
+            radius,
+            period,
+            offset: shift,
+            turn,
+        } => {
+            let [rx, ry] = radius;
+            peg_value(ui, "Width", rx, frame, animate);
+            peg_value(ui, "Height", ry, frame, animate);
+            frames(
+                ui,
+                "Period",
+                period,
+                "Frames for one turn. Negative goes the other way.",
+            );
+            frames(ui, "Offset", shift, offset);
+            widgets::checkbox(ui, turn, "Face along the path");
+        }
+        MotionKind::Bounce {
+            height,
+            period,
+            offset: shift,
+            squash,
+        } => {
+            peg_value(ui, "Height", height, frame, animate);
+            frames(ui, "Period", period, "Frames from one landing to the next.");
+            frames(ui, "Offset", shift, offset);
+            peg_value(ui, "Squash", squash, frame, animate);
+            hint(ui, "Squash 0 to 0.9. Put the pivot at the feet.");
+        }
+        MotionKind::Pendulum {
+            angle,
+            period,
+            offset: shift,
+        } => {
+            peg_value(ui, "Angle", angle, frame, animate);
+            frames(ui, "Period", period, "Frames for a swing there and back.");
+            frames(ui, "Offset", shift, offset);
+            hint(
+                ui,
+                "It swings around the pivot: put it where it hangs from.",
+            );
+        }
+        MotionKind::Spin { speed } => {
+            peg_value(ui, "Speed", speed, frame, animate);
+            hint(ui, "Degrees per frame. Key it to ease in and out.");
+        }
+        MotionKind::Spring { stiffness, damping } => {
+            fraction(
+                ui,
+                "Stiffness",
+                stiffness,
+                "How hard it pulls back: low is loose and slow.",
+            );
+            fraction(ui, "Damping", damping, "How fast the wobble dies away.");
+            hint(
+                ui,
+                "Put it on a peg under the one that moves. Chain a few, each looser, for a tail.",
+            );
+        }
+        MotionKind::Follow {
+            target,
+            amount,
+            delay,
+        } => {
+            pick(ui, target);
+            peg_value(ui, "Amount", amount, frame, animate);
+            property_row(ui, "Delay", |ui| {
+                ui.add_sized(
+                    [84.0, 24.0],
+                    egui::DragValue::new(delay).range(0..=240).suffix(" f"),
+                )
+            })
+            .on_hover_text("Frames behind the target.");
+            hint(ui, "It keeps its distance from frame 1.");
+        }
+        MotionKind::LookAt {
+            target,
+            amount,
+            facing,
+        } => {
+            pick(ui, target);
+            peg_value(ui, "Amount", amount, frame, animate);
+            property_row(ui, "Facing", |ui| {
+                ui.add_sized(
+                    [84.0, 24.0],
+                    egui::DragValue::new(facing)
+                        .range(-180.0..=180.0)
+                        .suffix("°"),
+                )
+            })
+            .on_hover_text("Which way the artwork faces unturned: 0 right, 90 down, -90 up.");
+            hint(ui, "It turns around its pivot.");
+        }
+    }
+}
+
+/// Turn peg `id`'s shake and motions into plain keys over the scene, in
+/// one undo step.
+pub fn bake_motions(s: &mut Session, id: NodeId) -> bool {
+    let last = s.length().max(1);
+    let Some(baked) = s.doc.graph.bake_motions(id, 1..=last) else {
+        return false;
+    };
+    let Some(before) = s.doc.graph.node(id).cloned() else {
+        return false;
+    };
+    let mut after = before.clone();
+    match &mut after.kind {
+        NodeKind::Peg(p) | NodeKind::Skeleton(p) => *p = baked,
+        _ => return false,
+    }
+    s.history.apply(
+        &mut s.doc,
+        "Bake motions",
+        vec![Edit::SetNodeProperties { id, before, after }],
+    );
+    true
+}
+
 fn bone_number(
     ui: &mut egui::Ui,
     label: &str,
@@ -3047,6 +3298,7 @@ fn bone_batch_form(ui: &mut egui::Ui, s: &mut Session, ids: &[NodeId]) {
 fn manual_page(kind: &NodeKind) -> (&'static str, &'static str) {
     match kind {
         NodeKind::Peg(p) if p.shake.is_some() => ("animating", "Shake"),
+        NodeKind::Peg(p) if !p.motions.is_empty() => ("animating", "Motions"),
         NodeKind::Peg(_) => ("animating", "Pegs"),
         NodeKind::Skeleton(_) => ("rigging", "Build a skeleton"),
         NodeKind::Bone(_) => ("rigging", "Pose the rig"),
@@ -3137,6 +3389,35 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                     });
                 });
                 shake_form(ui, &mut peg.shake, s.frame, s.animate);
+                let targets: Vec<(NodeId, String)> = s
+                    .doc
+                    .graph
+                    .nodes()
+                    .filter(|(id, n)| {
+                        *id != draft.id
+                            && matches!(n.kind, NodeKind::Peg(_) | NodeKind::Skeleton(_))
+                            && !s.doc.graph.carries(draft.id, *id)
+                    })
+                    .map(|(id, n)| (id, n.name.clone()))
+                    .collect();
+                motions_form(ui, &mut peg.motions, s.frame, s.animate, &targets);
+                if peg.moves_by_itself() {
+                    ui.add_space(4.0);
+                    if ui
+                        .button("Bake to keys")
+                        .on_hover_text(
+                            "Turn the shake and motions into plain keys on every frame, \
+                             to tweak by hand or export to Harmony",
+                        )
+                        .clicked()
+                    {
+                        bake_motions(s, draft.id);
+                        if let Some(current) = PropertyDraft::new(s, draft.id) {
+                            *draft = current;
+                        }
+                        return;
+                    }
+                }
             }
             if let Some((chart, _)) = s.doc.graph.followed_chart(draft.id) {
                 ui.add_space(8.0);
@@ -3905,6 +4186,19 @@ fn apply_properties(s: &mut Session, draft: &mut PropertyDraft, key: bool, delet
             }
             after.kind = NodeKind::Bone(bone);
         }
+        if let NodeKind::Code(code) = if delete {
+            &before.kind
+        } else {
+            &draft.node.kind
+        } {
+            let mut code = code.clone();
+            if delete {
+                code.remove_keys(s.frame);
+            } else {
+                code.key_all(s.frame, &code_defaults(&code.source));
+            }
+            after.kind = NodeKind::Code(code);
+        }
         if let NodeKind::MeshWarp(warp) = if delete {
             &before.kind
         } else {
@@ -4446,7 +4740,7 @@ fn card_width(graph: &symphony_core::graph::Graph, id: NodeId) -> f32 {
 /// (danger) are kept for their meanings. Types beyond the table reuse a
 /// table colour shifted lighter or darker, so they read as related.
 pub fn kind_colour(kind: &NodeKind) -> egui::Color32 {
-    const TABLE: [(&str, (u8, u8, u8)); 16] = [
+    const TABLE: [(&str, (u8, u8, u8)); 20] = [
         ("Drawing", (111, 194, 168)),
         ("Peg", (186, 150, 222)),
         ("Skeleton", (181, 139, 196)),
@@ -4463,6 +4757,11 @@ pub fn kind_colour(kind: &NodeKind) -> egui::Color32 {
         ("Smart Chart", (240, 122, 160)),
         ("Time", (120, 200, 180)),
         ("Shake", (236, 186, 96)),
+        // Motions are one family with Shake: golds a shade apart.
+        ("Orbit", (226, 196, 110)),
+        ("Bounce", (244, 176, 88)),
+        ("Pendulum", (216, 178, 104)),
+        ("Spin", (240, 200, 128)),
     ];
     // Filters are one family: a mauve, a shade lighter or darker each.
     if let NodeKind::Effect(Effect::Filter { filter, .. }) = kind {
@@ -4582,8 +4881,9 @@ fn node_ports(
         used
     } else if matches!(node.kind, NodeKind::Gradient(_) | NodeKind::Chart(_)) {
         vec![]
+    } else if let NodeKind::Code(code) = &node.kind {
+        (0..code_inputs(code).len()).collect()
     } else if matches!(&node.kind, NodeKind::Effect(e) if e.has_matte_port())
-        || matches!(node.kind, NodeKind::Code(_))
         || (matches!(node.kind, NodeKind::Peg(_)) && has_chart)
     {
         vec![0, 1]
@@ -5976,6 +6276,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
     let mut delete: Option<Vec<NodeId>> = None;
     let mut unlink = None;
     let mut open_setup = None;
+    let mut bake = None;
     if let Some((input, node)) =
         ui.data(|data| data.get_temp::<(Option<Input>, Option<NodeId>)>(menu_id))
     {
@@ -6053,6 +6354,21 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
                         ui.close();
                     }
                 }
+                if let Some(id) = node.filter(|&id| {
+                    matches!(
+                        s.doc.graph.node(id).map(|n| &n.kind),
+                        Some(NodeKind::Peg(p) | NodeKind::Skeleton(p)) if p.moves_by_itself()
+                    )
+                }) {
+                    if ui
+                        .button("Bake motions to keys")
+                        .on_hover_text("Plain keys on every frame, moving just as it does now")
+                        .clicked()
+                    {
+                        bake = Some(id);
+                        ui.close();
+                    }
+                }
                 if let Some(id) = node {
                     let linked = s
                         .doc
@@ -6120,6 +6436,10 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
     if let Some(id) = open_setup {
         state.setup.open = Some(id);
     }
+    if let Some(id) = bake {
+        bake_motions(s, id);
+        state.properties = PropertyDraft::new(s, id);
+    }
     if make_group {
         group_selection(s, state);
     }
@@ -6181,14 +6501,18 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         let node = s.doc.graph.node(input.0);
         let peg = node.is_some_and(|n| matches!(n.kind, NodeKind::Peg(_)));
         let motion = peg && input.1 == symphony_core::graph::MOTION_PORT;
-        if zoom >= 0.75
-            && node
-                .is_some_and(|node| matches!(&node.kind, NodeKind::Effect(e) if e.has_matte_port()))
-        {
+        let port_name = match node.map(|n| &n.kind) {
+            Some(NodeKind::Effect(e)) if e.has_matte_port() => {
+                Some(if input.1 == 0 { "Image" } else { "Matte" }.to_owned())
+            }
+            Some(NodeKind::Code(code)) => code_inputs(code).get(input.1).cloned(),
+            _ => None,
+        };
+        if let Some(port_name) = port_name.filter(|_| zoom >= 0.75) {
             painter.text(
                 point - Vec2::Y * 8.0,
                 Align2::CENTER_BOTTOM,
-                if input.1 == 0 { "Image" } else { "Matte" },
+                port_name,
                 theme::dense(),
                 theme::TEXT_SECONDARY,
             );
@@ -6490,7 +6814,8 @@ fn socket(
 #[derive(Clone)]
 enum LibraryItem {
     Drawing,
-    Node(NodeKind),
+    // Boxed: a node kind is much bigger than the other item.
+    Node(Box<NodeKind>),
 }
 
 fn add_library_item(
@@ -6508,8 +6833,8 @@ fn add_library_item(
             }
         }
         LibraryItem::Node(kind) => match at {
-            Some(at) => add_node(s, fit_to_stage(s, kind.clone()), at),
-            None => add_from_search(s, state, kind.clone()),
+            Some(at) => add_node(s, fit_to_stage(s, (**kind).clone()), at),
+            None => add_from_search(s, state, (**kind).clone()),
         },
     }
 }
@@ -6554,6 +6879,22 @@ fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
             "Artwork",
             "Exposes a drawing from the Timeline and sends it into the composite.",
         ),
+        NodeKind::Peg(p)
+            if p.shake.is_none() && p.motions.first().is_some_and(|m| !m.is_linked()) =>
+        {
+            (
+                "Motion",
+                match p.motions[0].kind {
+                    MotionKind::Orbit { .. } => "A peg that goes round and round by itself.",
+                    MotionKind::Bounce { .. } => {
+                        "A peg that hops and lands by itself, squashing as it lands."
+                    }
+                    MotionKind::Pendulum { .. } => "A peg that swings back and forth by itself.",
+                    MotionKind::Spin { .. } => "A peg that turns steadily by itself.",
+                    _ => "A peg that moves by itself.",
+                },
+            )
+        }
         NodeKind::Peg(p) if p.shake.is_some() => (
             "Motion",
             "A peg that shakes: camera shake, impacts and jitter, smooth or in jumps \
@@ -6657,7 +6998,7 @@ pub fn library(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                         let item = match kind {
                             NodeKind::Drawing { .. } => Some(LibraryItem::Drawing),
                             NodeKind::Display | NodeKind::Write => None,
-                            _ => Some(LibraryItem::Node(kind)),
+                            _ => Some(LibraryItem::Node(Box::new(kind))),
                         };
                         ui.horizontal(|ui| {
                             let sense = if item.is_some() {
@@ -6854,7 +7195,7 @@ pub(super) fn set_code(
 }
 
 /// A setting's name from code ("glow_radius") as words ("Glow radius").
-fn setting_label(name: &str) -> String {
+pub(super) fn setting_label(name: &str) -> String {
     let words = name.replace('_', " ");
     let mut chars = words.chars();
     match chars.next() {
@@ -6863,8 +7204,9 @@ fn setting_label(name: &str) -> String {
     }
 }
 
-/// A code node's Node Properties: the settings its code declares, then
-/// its code (D3.25).
+/// A code node's Node Properties: what its code says it does, the
+/// settings it declares (grouped by its `@section`s, each as its comment
+/// asks), then its code (D3.25). Settings key like any node's.
 fn code_form(
     ui: &mut egui::Ui,
     s: &mut Session,
@@ -6872,7 +7214,6 @@ fn code_form(
     id: NodeId,
     name: &str,
 ) {
-    use symphony_code::Ty;
     match symphony_render::code::compiled(&code.source) {
         Err(e) => {
             ui.colored_label(theme::STATE_DANGER, e.to_string());
@@ -6882,53 +7223,44 @@ fn code_form(
             );
         }
         Ok(program) => {
-            if program.uniforms.is_empty() {
+            if let Some(about) = &program.meta.about {
+                form::how(ui, about);
+            }
+            if program.settings().next().is_none() {
                 hint(
                     ui,
                     "No settings yet. Add one to the code: uniform float amount = 0.5; // 0..1",
                 );
             }
-            for u in &program.uniforms {
-                let mut v = code.values.get(&u.name).copied().unwrap_or(u.default);
-                let before = v;
-                let label = setting_label(&u.name);
-                match u.ty {
-                    Ty::Bool => {
-                        let mut on = v[0] != 0.0;
-                        form::toggle(ui, &mut on, &label, None);
-                        v[0] = if on { 1.0 } else { 0.0 };
-                    }
-                    Ty::Float => match u.range {
-                        Some((lo, hi)) => {
-                            form::slider_row(
-                                ui,
-                                &label,
-                                None,
-                                egui::Slider::new(&mut v[0], lo..=hi),
-                            );
-                        }
-                        None => {
-                            form::row(ui, &label, None, |ui| {
-                                ui.add(egui::DragValue::new(&mut v[0]).speed(0.01))
-                            });
-                        }
-                    },
-                    Ty::Vec3 | Ty::Vec4 => {
-                        form::row(ui, &label, None, |ui| {
-                            let mut rgb = [v[0], v[1], v[2]];
-                            egui::color_picker::color_edit_button_rgb(ui, &mut rgb);
-                            v[..3].copy_from_slice(&rgb);
-                        });
-                    }
-                    Ty::Vec2 => {
-                        form::row(ui, &label, None, |ui| {
-                            ui.add(egui::DragValue::new(&mut v[0]).speed(0.01).prefix("X "));
-                            ui.add(egui::DragValue::new(&mut v[1]).speed(0.01).prefix("Y "));
-                        });
-                    }
+            let (frame, animate) = (s.frame, s.animate);
+            // Loose settings first, then each section in the code's order.
+            let mut sections: Vec<Option<&str>> = vec![None];
+            for u in program.settings() {
+                if !sections.contains(&u.section.as_deref()) {
+                    sections.push(u.section.as_deref());
                 }
-                if v != before {
-                    code.values.insert(u.name.clone(), v);
+            }
+            for section in sections {
+                let mut settings = program
+                    .settings()
+                    .filter(|u| u.section.as_deref() == section)
+                    .peekable();
+                if settings.peek().is_none() {
+                    continue;
+                }
+                match section {
+                    None => {
+                        for u in settings {
+                            code_setting(ui, code, u, frame, animate);
+                        }
+                    }
+                    Some(title) => {
+                        form::section(ui, &format!("code-{}-{title}", id.0), title, true, |ui| {
+                            for u in settings {
+                                code_setting(ui, code, u, frame, animate);
+                            }
+                        });
+                    }
                 }
             }
         }
@@ -6945,6 +7277,154 @@ fn code_form(
             save_code_as_extra(s, name, &code.source);
         }
     });
+}
+
+/// One setting of a code node, edited the way its comment asks.
+fn code_setting(
+    ui: &mut egui::Ui,
+    code: &mut symphony_core::graph::CodeNode,
+    u: &symphony_code::Uniform,
+    frame: u32,
+    animate: bool,
+) {
+    use symphony_code::{Control, Ty};
+    let mut v = code.value_at(&u.name, frame).unwrap_or(u.default);
+    let before = v;
+    let mut label = u.label.clone().unwrap_or_else(|| setting_label(&u.name));
+    if code.keys.contains_key(&u.name) {
+        // Animated: say so, as the Timeline's diamonds do.
+        label.push_str(" ◆");
+    }
+    let help = u.help.as_deref();
+    let step = u.step.unwrap_or(if u.whole { 1.0 } else { 0.0 });
+    match (&u.control, u.ty) {
+        (Control::Choice(items), _) if !items.is_empty() => {
+            let mut pick = (v[0].round().max(0.0) as usize).min(items.len() - 1);
+            if items.len() <= 3 {
+                let options: Vec<(usize, &str)> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(k, t)| (k, t.as_str()))
+                    .collect();
+                form::choice(ui, &label, help, &mut pick, &options);
+            } else {
+                form::row(ui, &label, help, |ui| {
+                    egui::ComboBox::from_id_salt(("code-choice", &u.name))
+                        .selected_text(&items[pick])
+                        .show_ui(ui, |ui| {
+                            for (k, item) in items.iter().enumerate() {
+                                ui.selectable_value(&mut pick, k, item);
+                            }
+                        });
+                });
+            }
+            v[0] = pick as f32;
+        }
+        (Control::Angle, _) => {
+            let (lo, hi) = u.range.unwrap_or((-180.0, 180.0));
+            form::slider_row(
+                ui,
+                &label,
+                help,
+                egui::Slider::new(&mut v[0], lo..=hi)
+                    .suffix("°")
+                    .step_by(f64::from(step.max(0.0))),
+            );
+        }
+        (_, Ty::Bool) => {
+            let mut on = v[0] != 0.0;
+            form::toggle(ui, &mut on, &label, help);
+            v[0] = if on { 1.0 } else { 0.0 };
+        }
+        (_, Ty::Float) => match u.range {
+            Some((lo, hi)) => {
+                let mut slider = egui::Slider::new(&mut v[0], lo..=hi);
+                if step > 0.0 {
+                    slider = slider.step_by(f64::from(step));
+                }
+                if u.whole {
+                    slider = slider.integer();
+                }
+                form::slider_row(ui, &label, help, slider);
+            }
+            None => {
+                form::row(ui, &label, help, |ui| {
+                    let mut drag =
+                        egui::DragValue::new(&mut v[0]).speed(if step > 0.0 { step } else { 0.01 });
+                    if u.whole {
+                        drag = drag.fixed_decimals(0);
+                    }
+                    ui.add(drag)
+                });
+                if u.whole {
+                    v[0] = v[0].round();
+                }
+            }
+        },
+        (_, Ty::Vec3) => {
+            form::row(ui, &label, help, |ui| {
+                let mut rgb = [v[0], v[1], v[2]];
+                egui::color_picker::color_edit_button_rgb(ui, &mut rgb);
+                v[..3].copy_from_slice(&rgb);
+            });
+        }
+        (_, Ty::Vec4) => {
+            form::row(ui, &label, help, |ui| {
+                // Straight colour in the code, so alpha stays separate.
+                let mut c = egui::Rgba::from_rgba_unmultiplied(v[0], v[1], v[2], v[3]);
+                let edited = egui::color_picker::color_edit_button_rgba(
+                    ui,
+                    &mut c,
+                    egui::color_picker::Alpha::OnlyBlend,
+                )
+                .changed();
+                // Only on an edit: the round trip isn't exact.
+                if edited {
+                    let a = c.a();
+                    v = if a > 0.0 {
+                        [c.r() / a, c.g() / a, c.b() / a, a]
+                    } else {
+                        [v[0], v[1], v[2], 0.0]
+                    };
+                }
+            });
+        }
+        (control, Ty::Vec2) => {
+            let point = *control == Control::Point;
+            let speed = if step > 0.0 { step } else { 0.01 };
+            let help = match (help, point) {
+                (Some(h), _) => Some(h),
+                (None, true) => Some("A point on the picture: drag it on the Camera view."),
+                (None, false) => None,
+            };
+            form::row(ui, &label, help, |ui| {
+                ui.add(egui::DragValue::new(&mut v[0]).speed(speed).prefix("X "));
+                ui.add(egui::DragValue::new(&mut v[1]).speed(speed).prefix("Y "));
+            });
+        }
+    }
+    if v != before {
+        code.set(&u.name, v, frame, animate);
+    }
+}
+
+/// Each setting a code node's code declares, with its default: what
+/// Set Keyframe keys.
+fn code_defaults(source: &str) -> Vec<(String, [f32; 4])> {
+    symphony_render::code::compiled(source).map_or_else(
+        |_| Vec::new(),
+        |p| p.settings().map(|u| (u.name.clone(), u.default)).collect(),
+    )
+}
+
+/// The names of a code node's input ports: from its `@inputs`, else
+/// Image and a second picture.
+pub fn code_inputs(code: &symphony_core::graph::CodeNode) -> Vec<String> {
+    symphony_render::code::compiled(&code.source)
+        .ok()
+        .map(|p| p.meta.inputs.clone())
+        .filter(|i| !i.is_empty())
+        .unwrap_or_else(|| vec!["Image".into(), "Second".into()])
 }
 
 /// Save a code node as an extra: a new node others can install.
@@ -7333,6 +7813,24 @@ mod tests {
             s.doc.graph.world_transform(layer.node, s.frame)
         );
         assert!(render(&s) != before, "the peg moves the drawing");
+    }
+
+    /// A Bounce peg from the library bakes to keys in one undo step.
+    #[test]
+    fn a_motion_peg_bakes_to_keys_and_undoes() {
+        let mut s = Session::new_scene();
+        let bounce = motion_pegs().nth(1).expect("Bounce");
+        assert_eq!(kind_label(&bounce), "Bounce");
+        let id = s.doc.graph.add("Bounce", bounce);
+        let moving = |s: &Session| match &s.doc.graph.node(id).unwrap().kind {
+            NodeKind::Peg(p) => p.moves_by_itself(),
+            _ => unreachable!(),
+        };
+        assert!(bake_motions(&mut s, id));
+        assert!(!moving(&s));
+        assert!(s.doc.graph.has_key(id, s.length()));
+        s.history.undo(&mut s.doc);
+        assert!(moving(&s));
     }
 
     #[test]

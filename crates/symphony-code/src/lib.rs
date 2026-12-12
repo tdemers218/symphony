@@ -18,6 +18,7 @@
 //! or the system, and every loop has a ceiling, so code someone shares can
 //! only ever change pixels.
 
+pub mod guide;
 pub mod tools;
 
 use std::fmt;
@@ -29,8 +30,9 @@ const ZERO: V = [0.0; 4];
 /// Loop turns allowed per pixel, across all loops.
 const MAX_STEPS: u32 = 4096;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Ty {
+    #[default]
     Float,
     Vec2,
     Vec3,
@@ -87,14 +89,106 @@ impl fmt::Display for Error {
 }
 
 /// A setting the code declares with `uniform`: it shows in Node Properties.
-#[derive(Clone, Debug, PartialEq)]
+/// The comment after it shapes how: `// 0..1 @label How dark @help …`.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Uniform {
     pub name: String,
     pub ty: Ty,
     pub default: V,
     /// From a `// min..max` comment after it.
     pub range: Option<(f32, f32)>,
+    /// `@label`: the name shown, instead of one made from the code's.
+    pub label: Option<String>,
+    /// `@help`: shown when the pointer rests on the setting.
+    pub help: Option<String>,
+    /// From the last `// @section Name` line above it: the folding
+    /// section it shows in.
+    pub section: Option<String>,
+    pub control: Control,
+    /// Declared `int`: whole numbers only.
+    pub whole: bool,
+    /// `@step`: what one nudge of the value adds.
+    pub step: Option<f32>,
+    /// Declared `const` at the top: a fixed value, not a setting.
+    pub hidden: bool,
 }
+
+/// How a setting is edited, besides what its type gives.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Control {
+    #[default]
+    Auto,
+    /// `@choice Round, Square`: a menu; the value is the item's number
+    /// from 0.
+    Choice(Vec<String>),
+    /// `@point` on a vec2: a handle on the Camera view, in uv (0 to 1).
+    Point,
+    /// `@angle` on a float: degrees, with a dial.
+    Angle,
+}
+
+/// What the code says about the node as a whole, from `// @…` lines.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Meta {
+    /// `@name`: what a new node of this code is called.
+    pub name: Option<String>,
+    /// `@about`: a line under the node's name in Node Properties.
+    pub about: Option<String>,
+    /// `@group`: the Node Library and Insert group it's listed under.
+    pub group: Option<String>,
+    /// `@inputs Image, Matte`: its ports' names (and how many: 1 to 4).
+    pub inputs: Vec<String>,
+}
+
+/// `@word rest` pairs in a comment, and the text before the first.
+fn annotations(comment: &str) -> (&str, Vec<(&str, &str)>) {
+    let mut parts = comment.split('@');
+    let lead = parts.next().unwrap_or_default();
+    let pairs = parts
+        .map(|p| {
+            let p = p.trim();
+            let (k, v) = p.split_once(char::is_whitespace).unwrap_or((p, ""));
+            (k, v.trim().trim_matches('"'))
+        })
+        .filter(|(k, _)| !k.is_empty())
+        .collect();
+    (lead, pairs)
+}
+
+/// The node's `@name`, `@about`, `@group` and `@inputs`, and the section
+/// each source line falls under.
+fn read_meta(src: &str) -> (Meta, Vec<Option<String>>) {
+    let mut meta = Meta::default();
+    let mut section = None;
+    let mut sections = Vec::new();
+    for line in src.lines() {
+        if let Some(c) = line.trim_start().strip_prefix("//") {
+            for (k, v) in annotations(c).1 {
+                let v = v.to_owned();
+                match k {
+                    "name" => meta.name = Some(v),
+                    "about" => meta.about = Some(v),
+                    "group" => meta.group = Some(v),
+                    "section" => section = (!v.is_empty()).then_some(v),
+                    "inputs" => {
+                        meta.inputs = v
+                            .split(',')
+                            .map(|n| n.trim().to_owned())
+                            .filter(|n| !n.is_empty())
+                            .take(MAX_INPUTS)
+                            .collect()
+                    }
+                    _ => {}
+                }
+            }
+        }
+        sections.push(section.clone());
+    }
+    (meta, sections)
+}
+
+/// Pictures a code node can take.
+pub const MAX_INPUTS: usize = 4;
 
 /// An image the code reads: premultiplied RGBA, row by row.
 #[derive(Clone, Copy)]
@@ -107,8 +201,9 @@ pub struct Image<'a> {
 /// What a run of the node sees besides its uniforms.
 pub struct Inputs<'a> {
     pub image: Image<'a>,
-    /// Port 1, when something is connected.
-    pub second: Option<Image<'a>>,
+    /// Ports 1 to 3, where something is connected (`sample2` to
+    /// `sample4`).
+    pub more: [Option<Image<'a>>; MAX_INPUTS - 1],
     pub frame: f32,
     pub fps: f32,
     /// Output pixels per scene pixel (previews render smaller).
@@ -123,7 +218,7 @@ pub struct Env<'a> {
     steps: u32,
     uniforms: &'a [V],
     image: Image<'a>,
-    second: Option<Image<'a>>,
+    more: [Option<Image<'a>>; MAX_INPUTS - 1],
     uv: V,
     pos: V,
     size: V,
@@ -157,6 +252,7 @@ struct FnDef {
 /// Compiled code, ready to run on any number of threads.
 pub struct Program {
     pub uniforms: Vec<Uniform>,
+    pub meta: Meta,
     pixel: Arc<FnDef>,
 }
 
@@ -293,6 +389,13 @@ fn lex(src: &str) -> Result<Vec<Token>, Error> {
                     line,
                     column: start_col,
                 });
+            }
+            None if c == '#' => {
+                return Err(err(
+                    line,
+                    start_col,
+                    "# lines (#define, #ifdef…) aren't available. Use const float NAME = 1.0; for a constant.",
+                ))
             }
             None => return Err(err(line, start_col, &format!("'{c}' can't be used here."))),
         }
@@ -554,7 +657,7 @@ impl<'s> Compiler<'s> {
 
     fn program(mut self) -> R<Program> {
         while *self.peek() != Tok::End {
-            if matches!(self.peek(), Tok::Id(s) if s == "uniform") {
+            if matches!(self.peek(), Tok::Id(s) if s == "uniform" || s == "const") {
                 self.uniform()?;
             } else {
                 self.function()?;
@@ -577,17 +680,21 @@ impl<'s> Compiler<'s> {
                 message: "pixel must be written vec4 pixel(vec2 uv).".into(),
             });
         }
+        let (meta, _) = read_meta(self.src);
         Ok(Program {
             uniforms: self.uniforms,
+            meta,
             pixel,
         })
     }
 
     fn uniform(&mut self) -> R<()> {
-        self.next();
+        // `const` at the top is a uniform nobody sets: a named constant.
+        let hidden = matches!(self.next(), Tok::Id(t) if t == "const");
         let Some(ty) = self.peek_type() else {
             return self.fail("A uniform needs a type: float, vec2, vec3, vec4 or bool.");
         };
+        let whole = matches!(self.peek(), Tok::Id(t) if t == "int");
         self.next();
         let line = self.toks[self.at].line;
         let name = self.ident()?;
@@ -610,24 +717,59 @@ impl<'s> Compiler<'s> {
             ZERO
         };
         self.expect(";")?;
-        let range = self
+        let comment = self
             .src
             .lines()
             .nth(line - 1)
             .and_then(|l| l.split_once("//"))
-            .and_then(|(_, c)| parse_range(c));
-        self.uniforms.push(Uniform {
+            .map_or("", |(_, c)| c);
+        let (lead, notes) = annotations(comment);
+        let mut u = Uniform {
             name,
             ty,
             default,
-            range,
-        });
+            range: parse_range(lead),
+            section: read_meta(self.src).1.get(line - 1).cloned().flatten(),
+            whole,
+            hidden,
+            ..Uniform::default()
+        };
+        for (k, v) in notes {
+            match k {
+                "label" => u.label = Some(v.to_owned()),
+                "help" => u.help = Some(v.to_owned()),
+                "step" => u.step = v.parse().ok().filter(|s: &f32| *s > 0.0),
+                "choice" if ty == Ty::Float => {
+                    u.control = Control::Choice(
+                        v.split(',')
+                            .map(|c| c.trim().to_owned())
+                            .filter(|c| !c.is_empty())
+                            .collect(),
+                    )
+                }
+                "point" if ty == Ty::Vec2 => u.control = Control::Point,
+                "angle" if ty == Ty::Float => u.control = Control::Angle,
+                "choice" | "point" | "angle" => {
+                    return self.fail(format!(
+                        "@{k} doesn't fit a {}: @choice and @angle are for float, @point for vec2.",
+                        ty.name()
+                    ))
+                }
+                _ => {}
+            }
+        }
+        self.uniforms.push(u);
         Ok(())
     }
 
     fn function(&mut self) -> R<()> {
         let ret = match self.peek_type() {
             Some(t) => t,
+            None if matches!(self.peek(), Tok::Id(t) if t == "void") => {
+                return self.fail(
+                    "Functions here always return a value. Write vec4 pixel(vec2 uv) { … return colour; } instead of void mainImage or void main.",
+                )
+            }
             None => {
                 return self
                     .fail("Expected a uniform or a function here, like vec4 pixel(vec2 uv) { … }.")
@@ -719,6 +861,11 @@ impl<'s> Compiler<'s> {
                 }
                 "if" => return self.if_statement(),
                 "for" => return self.for_statement(),
+                // A local constant is a local value.
+                "const" => {
+                    self.next();
+                    return self.statement();
+                }
                 _ => {}
             }
             if let Some(ty) = Self::type_name(&word) {
@@ -1252,7 +1399,9 @@ impl<'s> Compiler<'s> {
                     Some((ty, f)) => Ok(Expr { ty, f }),
                     None => self.fail(format!(
                         "{name} isn't defined.{}",
-                        tools::did_you_mean(&name, &self.known_names())
+                        tools::glsl_hint(&name)
+                            .map(|h| format!(" {h}"))
+                            .unwrap_or_else(|| tools::did_you_mean(&name, &self.known_names()))
                     )),
                 }
             }
@@ -1525,17 +1674,21 @@ impl<'s> Compiler<'s> {
                     f: Box::new(move |env: &mut Env| conv(f(env))),
                 })
             }
-            "sample" | "sample2" => {
+            "sample" | "sample2" | "sample3" | "sample4" => {
                 if tys != [Ty::Vec2] {
                     return bad("a position (vec2, 0 to 1)");
                 }
                 let f = one(&mut fs);
-                let second = name == "sample2";
+                // sample reads port 0; sampleN reads port N - 1.
+                let port = name[6..].parse::<usize>().map_or(0, |n| n - 1);
                 Ok(Expr {
                     ty: Ty::Vec4,
                     f: Box::new(move |env: &mut Env| {
                         let uv = f(env);
-                        let img = if second { env.second } else { Some(env.image) };
+                        let img = match port {
+                            0 => Some(env.image),
+                            n => env.more[n - 1],
+                        };
                         img.map_or(ZERO, |img| sample(img, uv))
                     }),
                 })
@@ -1560,7 +1713,9 @@ impl<'s> Compiler<'s> {
             }
             _ => self.fail(format!(
                 "{name}(…) isn't a function Symphony knows.{}",
-                tools::did_you_mean(name, &self.known_names())
+                tools::glsl_hint(name)
+                    .map(|h| format!(" {h}"))
+                    .unwrap_or_else(|| tools::did_you_mean(name, &self.known_names()))
             )),
         }
     }
@@ -1612,7 +1767,7 @@ fn empty_env<'a>() -> Env<'a> {
             width: 0,
             height: 0,
         },
-        second: None,
+        more: [None; MAX_INPUTS - 1],
         uv: ZERO,
         pos: ZERO,
         size: ZERO,
@@ -1652,11 +1807,23 @@ pub fn compile(source: &str) -> Result<Program, Error> {
 }
 
 impl Program {
+    /// The settings Node Properties shows: the uniforms, without the
+    /// constants.
+    pub fn settings(&self) -> impl Iterator<Item = &Uniform> {
+        self.uniforms.iter().filter(|u| !u.hidden)
+    }
+
     /// Values for the uniforms: `given` by name, else each default.
     pub fn uniform_values(&self, given: &dyn Fn(&str) -> Option<V>) -> Vec<V> {
         self.uniforms
             .iter()
-            .map(|u| given(&u.name).unwrap_or(u.default))
+            .map(|u| {
+                if u.hidden {
+                    u.default
+                } else {
+                    given(&u.name).unwrap_or(u.default)
+                }
+            })
             .collect()
     }
 
@@ -1680,7 +1847,7 @@ impl Program {
                     steps: 0,
                     uniforms,
                     image: inputs.image,
-                    second: inputs.second,
+                    more: inputs.more,
                     uv: ZERO,
                     pos: ZERO,
                     size: [w as f32, h as f32, 0.0, 0.0],
@@ -1733,7 +1900,7 @@ vec4 pixel(vec2 uv) {
 
 /// Code to start from: each a working effect to read and change. Some
 /// match a built-in node, so that node can be opened as code.
-pub const EXAMPLES: [(&str, &str); 7] = [
+pub const EXAMPLES: [(&str, &str); 8] = [
     (
         "Greyscale",
         "// Greyscale: the picture's lightness, without colour.
@@ -1838,6 +2005,36 @@ vec4 pixel(vec2 uv) {
 }
 ",
     ),
+    (
+        "Spotlight",
+        "// @name Spotlight
+// @about A pool of light. Drag its centre on the Camera view.
+// @group Light and Detail
+uniform vec2 centre = vec2(0.5, 0.45); // @point @label Centre
+uniform float radius = 0.3; // 0.05..1 @label Size
+
+// @section Light
+uniform vec3 tint = vec3(1.0, 0.92, 0.75); // @label Colour
+uniform float darkness = 0.7; // 0..1 @help How dark it is outside the light.
+uniform float softness = 0.4; // 0..1 @label Soft edge
+uniform float shape = 0.0; // @choice Round, Wide, Tall
+
+vec4 pixel(vec2 uv) {
+    vec4 c = sample(uv);
+    // Round on any shape of picture.
+    vec2 d = (uv - centre) * vec2(size.x / size.y, 1.0);
+    if (shape == 1.0) {
+        d.y *= 2.0;
+    }
+    if (shape == 2.0) {
+        d.x *= 2.0;
+    }
+    float light = 1.0 - smoothstep(radius * (1.0 - softness), radius, length(d));
+    c.rgb *= mix(vec3(1.0 - darkness), tint, light);
+    return c;
+}
+",
+    ),
 ];
 
 #[cfg(test)]
@@ -1853,7 +2050,7 @@ mod tests {
                 width: 2,
                 height: 2,
             },
-            second: None,
+            more: [None; MAX_INPUTS - 1],
             frame: 1.0,
             fps: 24.0,
             scale: 1.0,
@@ -1883,6 +2080,47 @@ mod tests {
             }";
         assert_eq!(run_one(src, [255, 0, 255, 255]), [0, 255, 0, 255]);
         assert_eq!(compile(src).unwrap().uniforms[0].range, Some((0.0, 1.0)));
+    }
+
+    #[test]
+    fn comments_shape_the_panel() {
+        let src = "// @name Spotlight
+// @about A circle of light.
+// @group Light and Detail
+// @inputs Image, Matte
+uniform vec2 centre = vec2(0.5, 0.5); // @point @label Centre
+// @section Shape
+uniform float edge = 0.2; // 0..1 @label Soft edge @help How gradual the rim is.
+uniform float shape = 0.0; // @choice Round, Square, Diamond
+uniform int rays = 6; // 1..24 @step 1
+uniform float turn = 0.0; // @angle
+vec4 pixel(vec2 uv) { return sample(uv); }";
+        let p = compile(src).unwrap();
+        assert_eq!(p.meta.name.as_deref(), Some("Spotlight"));
+        assert_eq!(p.meta.about.as_deref(), Some("A circle of light."));
+        assert_eq!(p.meta.group.as_deref(), Some("Light and Detail"));
+        assert_eq!(p.meta.inputs, ["Image", "Matte"]);
+        let u = &p.uniforms;
+        assert_eq!(
+            (u[0].control.clone(), u[0].section.clone()),
+            (Control::Point, None)
+        );
+        assert_eq!(u[1].label.as_deref(), Some("Soft edge"));
+        assert_eq!(u[1].help.as_deref(), Some("How gradual the rim is."));
+        assert_eq!(u[1].range, Some((0.0, 1.0)));
+        assert_eq!(u[1].section.as_deref(), Some("Shape"));
+        assert_eq!(
+            u[2].control,
+            Control::Choice(vec!["Round".into(), "Square".into(), "Diamond".into()])
+        );
+        assert!(u[3].whole && u[3].step == Some(1.0) && u[3].range == Some((1.0, 24.0)));
+        assert_eq!(u[4].control, Control::Angle);
+        let bad = compile(
+            "uniform vec3 c = vec3(1.0); // @point\nvec4 pixel(vec2 uv) { return sample(uv); }",
+        );
+        assert!(bad
+            .err()
+            .is_some_and(|e| e.message.starts_with("@point doesn't fit a vec3")));
     }
 
     #[test]
@@ -1939,7 +2177,7 @@ mod tests {
                 width: 1920,
                 height: 1080,
             },
-            second: None,
+            more: [None; MAX_INPUTS - 1],
             frame: 1.0,
             fps: 24.0,
             scale: 1.0,

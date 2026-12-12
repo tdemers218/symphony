@@ -1,79 +1,217 @@
-//! Function view (Harmony's curve editor): the selected layer's peg
-//! functions as curves over time. Select and drag keys, shape Bézier
-//! segments with handles, switch a segment between Linear, Bezier and
-//! Stop-motion, and add or delete keys.
+//! Function view (Harmony's curve editor): the functions of what's
+//! selected as curves over time. That's the selected layer's peg, or a
+//! code node's settings when a code node is selected (each part of a
+//! setting is a function, like a peg's). Select and drag keys, shape
+//! Bézier segments with handles, switch a segment between Linear, Bezier
+//! and Stop-motion, and add or delete keys.
 
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use symphony_core::anim::{Continuity, Interp, Value};
-use symphony_core::graph::PegParams;
+use symphony_core::graph::{NodeId, NodeKind};
+use symphony_core::history::Edit;
 use symphony_ui::{theme, widgets};
 
 use crate::session::Session;
 
-/// The peg functions, in Harmony's order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Param {
-    X,
-    Y,
-    Rotation,
-    ScaleX,
-    ScaleY,
+/// A function: its place in [`Functions::list`].
+type Param = usize;
+
+/// Whose functions the view shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Subject {
+    /// The peg of this layer.
+    Peg(usize),
+    Code(NodeId),
 }
 
-impl Param {
-    pub const ALL: [Param; 5] = [
-        Param::X,
-        Param::Y,
-        Param::Rotation,
-        Param::ScaleX,
-        Param::ScaleY,
-    ];
+/// One function: its name, colour and keys (none while it's constant at
+/// `rest`).
+#[derive(Clone, Debug)]
+struct Func {
+    name: String,
+    colour: Color32,
+    value: Option<Value>,
+    rest: f32,
+}
 
-    fn name(self) -> &'static str {
-        match self {
-            Param::X => "Position X",
-            Param::Y => "Position Y",
-            Param::Rotation => "Angle",
-            Param::ScaleX => "Scale X",
-            Param::ScaleY => "Scale Y",
+/// What's shown, and how a change goes back to the scene.
+#[derive(Clone, Debug)]
+struct Functions {
+    subject: Subject,
+    list: Vec<Func>,
+    /// For a code node: each function's setting and part.
+    parts: Vec<(String, usize)>,
+}
+
+const COLOURS: [Color32; 5] = [
+    theme::FUNCTION_X,
+    theme::FUNCTION_Y,
+    theme::FUNCTION_ANGLE,
+    theme::FUNCTION_SCALE_X,
+    theme::FUNCTION_SCALE_Y,
+];
+
+impl Functions {
+    /// The selected code node's, else the selected layer's peg's.
+    fn of(s: &Session) -> Option<Functions> {
+        if let Some(f) = s.selected_node.and_then(|id| Self::code(s, id)) {
+            return Some(f);
         }
+        let peg = s.doc.peg(s.selected)?;
+        let func = |name: &str, colour, value: Option<&Value>, rest| Func {
+            name: name.to_owned(),
+            colour,
+            value: value.cloned(),
+            rest,
+        };
+        Some(Functions {
+            subject: Subject::Peg(s.selected),
+            list: vec![
+                func("Position X", theme::FUNCTION_X, Some(&peg.x), 0.0),
+                func("Position Y", theme::FUNCTION_Y, Some(&peg.y), 0.0),
+                func("Angle", theme::FUNCTION_ANGLE, Some(&peg.rotation), 0.0),
+                func(
+                    "Scale X",
+                    theme::FUNCTION_SCALE_X,
+                    peg.scale_x.as_ref(),
+                    1.0,
+                ),
+                func(
+                    "Scale Y",
+                    theme::FUNCTION_SCALE_Y,
+                    peg.scale_y.as_ref(),
+                    1.0,
+                ),
+            ],
+            parts: Vec::new(),
+        })
     }
 
-    fn colour(self) -> Color32 {
-        match self {
-            Param::X => theme::FUNCTION_X,
-            Param::Y => theme::FUNCTION_Y,
-            Param::Rotation => theme::FUNCTION_ANGLE,
-            Param::ScaleX => theme::FUNCTION_SCALE_X,
-            Param::ScaleY => theme::FUNCTION_SCALE_Y,
+    /// A code node's settings, part by part: "Strength", "Centre X"…
+    fn code(s: &Session, id: NodeId) -> Option<Functions> {
+        use symphony_code::{Control, Ty};
+        let NodeKind::Code(code) = &s.doc.graph.node(id)?.kind else {
+            return None;
+        };
+        let program = symphony_render::code::compiled(&code.source).ok()?;
+        let mut list = Vec::new();
+        let mut parts = Vec::new();
+        for u in program.settings() {
+            let names: &[&str] = match (u.ty, &u.control) {
+                (Ty::Bool, _) => continue,
+                (Ty::Float, _) => &[""],
+                (Ty::Vec2, Control::Point) | (Ty::Vec2, _) => &["X", "Y"],
+                (Ty::Vec3, _) => &["R", "G", "B"],
+                (Ty::Vec4, _) => &["R", "G", "B", "A"],
+            };
+            let label = u
+                .label
+                .clone()
+                .unwrap_or_else(|| super::node::setting_label(&u.name));
+            let now = code.value_at(&u.name, s.frame).unwrap_or(u.default);
+            for (part, suffix) in names.iter().enumerate() {
+                list.push(Func {
+                    name: if suffix.is_empty() {
+                        label.clone()
+                    } else {
+                        format!("{label} {suffix}")
+                    },
+                    colour: COLOURS[list.len() % COLOURS.len()],
+                    value: code
+                        .keys
+                        .get(&u.name)
+                        .map(|p| p[part].clone())
+                        .filter(|v| !v.keys().is_empty()),
+                    rest: now[part],
+                });
+                parts.push((u.name.clone(), part));
+            }
         }
+        Some(Functions {
+            subject: Subject::Code(id),
+            list,
+            parts,
+        })
     }
 
-    /// The function, if the peg has one (scale is absent until used).
-    fn get(self, p: &PegParams) -> Option<&Value> {
-        match self {
-            Param::X => Some(&p.x),
-            Param::Y => Some(&p.y),
-            Param::Rotation => Some(&p.rotation),
-            Param::ScaleX => p.scale_x.as_ref(),
-            Param::ScaleY => p.scale_y.as_ref(),
-        }
+    fn get(&self, p: Param) -> Option<&Value> {
+        self.list.get(p)?.value.as_ref()
     }
 
-    fn get_mut(self, p: &mut PegParams) -> &mut Value {
-        match self {
-            Param::X => &mut p.x,
-            Param::Y => &mut p.y,
-            Param::Rotation => &mut p.rotation,
-            Param::ScaleX => p.scale_x.get_or_insert(Value::Constant(1.0)),
-            Param::ScaleY => p.scale_y.get_or_insert(Value::Constant(1.0)),
-        }
+    /// The function to change, made keyable at its value if it was
+    /// constant.
+    fn get_mut(&mut self, p: Param) -> &mut Value {
+        let f = &mut self.list[p];
+        let rest = f.rest;
+        f.value.get_or_insert(Value::Constant(rest))
     }
 
-    fn rest(self) -> f32 {
-        match self {
-            Param::ScaleX | Param::ScaleY => 1.0,
-            _ => 0.0,
+    fn rest(&self, p: Param) -> f32 {
+        self.list.get(p).map_or(0.0, |f| f.rest)
+    }
+
+    fn colour(&self, p: Param) -> Color32 {
+        self.list.get(p).map_or(theme::TEXT_SECONDARY, |f| f.colour)
+    }
+
+    /// Put the functions back on the peg or code node, as part of the
+    /// ongoing gesture (one undo step until `end_gesture`).
+    fn commit(self, s: &mut Session) {
+        match self.subject {
+            Subject::Peg(layer) => {
+                let Some(mut peg) = s.doc.peg(layer).cloned() else {
+                    return;
+                };
+                let v = |i: usize| self.list[i].value.clone();
+                peg.x = v(0).unwrap_or(peg.x);
+                peg.y = v(1).unwrap_or(peg.y);
+                peg.rotation = v(2).unwrap_or(peg.rotation);
+                peg.scale_x = v(3).or(peg.scale_x);
+                peg.scale_y = v(4).or(peg.scale_y);
+                s.set_peg(layer, peg);
+            }
+            Subject::Code(id) => {
+                let Some(before) = s.doc.graph.node(id).cloned() else {
+                    return;
+                };
+                let mut after = before.clone();
+                let NodeKind::Code(code) = &mut after.kind else {
+                    return;
+                };
+                for (f, (name, part)) in self.list.iter().zip(&self.parts) {
+                    let Some(value) = &f.value else { continue };
+                    if !code.keys.contains_key(name) {
+                        let now = code.value_at(name, s.frame).unwrap_or_else(|| {
+                            let mut d = [0.0; 4];
+                            d[*part] = f.rest;
+                            d
+                        });
+                        code.keys.insert(name.clone(), now.map(Value::Constant));
+                        code.values.remove(name);
+                    }
+                    if let Some(parts) = code.keys.get_mut(name) {
+                        parts[*part] = value.clone();
+                    }
+                }
+                // A setting whose parts all lost their keys is constant again.
+                let frame = s.frame;
+                code.keys.retain(|name, parts| {
+                    let keyed = parts.iter().any(|p| !p.keys().is_empty());
+                    if !keyed {
+                        let v = std::array::from_fn(|i| parts[i].at(frame));
+                        code.values.insert(name.clone(), v);
+                    }
+                    keyed
+                });
+                if after != before {
+                    s.history.apply_merged(
+                        &mut s.doc,
+                        "Edit function",
+                        &format!("function-code-{}", id.0),
+                        Edit::SetNodeProperties { id, before, after },
+                    );
+                }
+            }
         }
     }
 }
@@ -85,21 +223,13 @@ enum Grab {
     RightHandle,
 }
 
+#[derive(Default)]
 pub struct FunctionState {
-    shown: [bool; 5],
+    /// Functions hidden from the graph, by name.
+    hidden: std::collections::BTreeSet<String>,
     /// Selected key: function and frame.
     selected: Option<(Param, u32)>,
     drag: Option<(Param, u32, Grab)>,
-}
-
-impl Default for FunctionState {
-    fn default() -> Self {
-        FunctionState {
-            shown: [true; 5],
-            selected: None,
-            drag: None,
-        }
-    }
 }
 
 const LIST_W: f32 = 148.0;
@@ -107,20 +237,25 @@ const KEY_R: f32 = 4.0;
 const HANDLE_R: f32 = 3.5;
 
 pub fn ui(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState) {
-    let layer = s.selected;
-    let Some(peg) = s.doc.peg(layer).cloned() else {
+    let Some(fx) = Functions::of(s) else {
         ui.centered_and_justified(|ui| {
-            ui.label("Select a layer to see its functions.");
+            ui.label("Select a layer or a code node to see its functions.");
         });
         return;
     };
+    if fx.list.is_empty() {
+        ui.centered_and_justified(|ui| {
+            ui.label("This code node has no settings to animate.");
+        });
+        return;
+    }
     // Forget a selection whose key is gone.
     if let Some((p, f)) = st.selected {
-        if !p.get(&peg).is_some_and(|v| v.has_key(f)) {
+        if !fx.get(p).is_some_and(|v| v.has_key(f)) {
             st.selected = None;
         }
     }
-    toolbar(ui, s, st, &peg);
+    toolbar(ui, s, st, &fx);
     let avail = ui.available_size();
     ui.horizontal_top(|ui| {
         ui.allocate_ui_with_layout(
@@ -128,19 +263,18 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState) {
             egui::Layout::top_down(egui::Align::Min),
             |ui| {
                 ui.set_width(LIST_W);
-                function_list(ui, st, &peg);
+                function_list(ui, st, &fx);
             },
         );
         ui.separator();
-        graph(ui, s, st, &peg);
+        graph(ui, s, st, &fx);
     });
 }
 
 /// The Function view's toolbar, laid out like the Timeline's (D3.22): the
 /// key buttons first, then the selected key's segment, frame and value.
-fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &PegParams) {
+fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, fx: &Functions) {
     use symphony_ui::icons::{self, Icon};
-    let layer = s.selected;
     let frame = s.frame;
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(theme::CARD_PAD, 4))
@@ -158,19 +292,18 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &Peg
                 )
                 .clicked()
                 {
-                    let mut p = peg.clone();
+                    let mut p = fx.clone();
                     let targets: Vec<Param> = match st.selected {
                         Some((param, _)) => vec![param],
-                        None => Param::ALL
-                            .into_iter()
-                            .filter(|f| st.shown[*f as usize])
+                        None => (0..fx.list.len())
+                            .filter(|f| !st.hidden.contains(&fx.list[*f].name))
                             .collect(),
                     };
                     for param in targets {
-                        let v = param.get(&p).map_or(param.rest(), |v| v.at(frame));
-                        param.get_mut(&mut p).set_key(frame, v);
+                        let v = p.get(param).map_or(p.rest(param), |v| v.at(frame));
+                        p.get_mut(param).set_key(frame, v);
                     }
-                    s.set_peg(layer, p);
+                    p.commit(s);
                     s.end_gesture();
                 }
                 let sel = st.selected;
@@ -184,17 +317,16 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &Peg
                 .clicked()
                 {
                     if let Some((param, f)) = sel {
-                        let mut p = peg.clone();
-                        param.get_mut(&mut p).remove_key(f);
-                        s.set_peg(layer, p);
+                        let mut p = fx.clone();
+                        p.get_mut(param).remove_key(f);
+                        p.commit(s);
                         s.end_gesture();
                         st.selected = None;
                     }
                 }
                 ui.separator();
                 let key = sel.and_then(|(param, f)| {
-                    param
-                        .get(peg)
+                    fx.get(param)
                         .and_then(|v| v.keys().iter().find(|k| k.frame == f).copied())
                 });
                 let Some(k) = key else {
@@ -207,7 +339,7 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &Peg
                     );
                     return;
                 };
-                let (param, f) = sel.unwrap_or((Param::X, 0));
+                let (param, f) = sel.unwrap_or((0, 0));
                 let mut interp = k.interp;
                 // Three ways to the next key: one switch (D3.27).
                 widgets::segmented(
@@ -252,8 +384,8 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &Peg
                         .prefix("Value "),
                 );
                 if interp != k.interp || cont != k.continuity || fr.changed() || vr.changed() {
-                    let mut p = peg.clone();
-                    let v = param.get_mut(&mut p);
+                    let mut p = fx.clone();
+                    let v = p.get_mut(param);
                     if let Some(km) = v.key_mut(f) {
                         if interp == Interp::Bezier
                             && km.interp != Interp::Bezier
@@ -269,7 +401,7 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &Peg
                     if v.move_key(f, kf as u32, kv) {
                         st.selected = Some((param, kf as u32));
                     }
-                    s.set_peg(layer, p);
+                    p.commit(s);
                 }
                 if fr.drag_stopped() || vr.drag_stopped() || fr.lost_focus() || vr.lost_focus() {
                     s.end_gesture();
@@ -278,25 +410,31 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &Peg
         });
 }
 
-fn function_list(ui: &mut egui::Ui, st: &mut FunctionState, peg: &PegParams) {
+fn function_list(ui: &mut egui::Ui, st: &mut FunctionState, fx: &Functions) {
     egui::ScrollArea::vertical()
         .id_salt("function-list")
         .show(ui, |ui| {
             ui.add_space(4.0);
-            for param in Param::ALL {
-                let i = param as usize;
-                let keys = param.get(peg).map_or(0, |v| v.keys().len());
+            for (param, func) in fx.list.iter().enumerate() {
+                let keys = fx.get(param).map_or(0, |v| v.keys().len());
                 ui.horizontal(|ui| {
                     ui.add_space(theme::CARD_PAD as f32 * 0.5);
                     let (r, _) = ui.allocate_exact_size(Vec2::new(4.0, 14.0), Sense::hover());
-                    ui.painter().rect_filled(r, 1.0, param.colour());
-                    widgets::checkbox(ui, &mut st.shown[i], param.name()).on_hover_text(
-                        match keys {
-                            0 => "Not animated".to_owned(),
-                            1 => "1 key".to_owned(),
-                            n => format!("{n} keys"),
-                        },
-                    );
+                    ui.painter().rect_filled(r, 1.0, func.colour);
+                    let mut shown = !st.hidden.contains(&func.name);
+                    let toggle = widgets::checkbox(ui, &mut shown, &func.name);
+                    if toggle.changed() {
+                        if shown {
+                            st.hidden.remove(&func.name);
+                        } else {
+                            st.hidden.insert(func.name.clone());
+                        }
+                    }
+                    toggle.on_hover_text(match keys {
+                        0 => "Not animated".to_owned(),
+                        1 => "1 key".to_owned(),
+                        n => format!("{n} keys"),
+                    });
                     if keys > 0 {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(
@@ -339,8 +477,7 @@ impl Map {
     }
 }
 
-fn graph(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &PegParams) {
-    let layer = s.selected;
+fn graph(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, fx: &Functions) {
     let size = ui.available_size().max(Vec2::new(120.0, 80.0));
     let (resp, painter) = ui.allocate_painter(size, Sense::click_and_drag());
     let full = resp.rect;
@@ -349,15 +486,14 @@ fn graph(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &PegPa
         .shrink2(Vec2::new(36.0, 14.0))
         .translate(Vec2::new(14.0, 0.0));
     let len = s.length().max(2) as f32;
-    let shown: Vec<Param> = Param::ALL
-        .into_iter()
-        .filter(|p| st.shown[*p as usize])
+    let shown: Vec<Param> = (0..fx.list.len())
+        .filter(|p| !st.hidden.contains(&fx.list[*p].name))
         .collect();
 
     // Fit the shown functions' values over the scene, with some room.
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     for p in &shown {
-        let v = p.get(peg).cloned().unwrap_or(Value::Constant(p.rest()));
+        let v = fx.get(*p).cloned().unwrap_or(Value::Constant(fx.rest(*p)));
         for i in 0..=200 {
             let x = v.at_f(1.0 + (len - 1.0) * i as f32 / 200.0);
             lo = lo.min(x);
@@ -427,7 +563,7 @@ fn graph(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &PegPa
 
     // Curves, then keys and handles on top.
     for p in &shown {
-        let v = p.get(peg).cloned().unwrap_or(Value::Constant(p.rest()));
+        let v = fx.get(*p).cloned().unwrap_or(Value::Constant(fx.rest(*p)));
         let steps = (rect.width() / 2.0).max(20.0) as usize;
         let pts: Vec<Pos2> = (0..=steps)
             .map(|i| {
@@ -435,7 +571,7 @@ fn graph(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &PegPa
                 map.pos(f, v.at_f(f))
             })
             .collect();
-        painter.add(egui::Shape::line(pts, Stroke::new(1.5, p.colour())));
+        painter.add(egui::Shape::line(pts, Stroke::new(1.5, fx.colour(*p))));
         for k in v.keys() {
             let c = map.pos(k.frame as f32, k.value);
             let selected = st.selected == Some((*p, k.frame));
@@ -458,7 +594,7 @@ fn graph(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &PegPa
                 if selected {
                     theme::ACCENT_SELECT
                 } else {
-                    p.colour()
+                    fx.colour(*p)
                 },
             );
             painter.rect_stroke(
@@ -475,7 +611,7 @@ fn graph(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &PegPa
     let hit = |pos: Pos2| -> Option<(Param, u32, Grab)> {
         let mut best: Option<(f32, (Param, u32, Grab))> = None;
         for p in &shown {
-            let Some(v) = p.get(peg) else { continue };
+            let Some(v) = fx.get(*p) else { continue };
             for k in v.keys() {
                 let c = map.pos(k.frame as f32, k.value);
                 let mut cands = vec![(c, Grab::Key)];
@@ -522,23 +658,23 @@ fn graph(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &PegPa
             let near = shown
                 .iter()
                 .map(|p| {
-                    let v = p.get(peg).cloned().unwrap_or(Value::Constant(p.rest()));
+                    let v = fx.get(*p).cloned().unwrap_or(Value::Constant(fx.rest(*p)));
                     let y = map.pos(f as f32, v.at(f)).y;
                     ((y - pos.y).abs(), *p, v.at(f))
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             if let Some((_, p, value)) = near {
-                let mut np = peg.clone();
-                p.get_mut(&mut np).set_key(f, value);
-                s.set_peg(layer, np);
+                let mut np = fx.clone();
+                np.get_mut(p).set_key(f, value);
+                np.commit(s);
                 s.end_gesture();
                 st.selected = Some((p, f));
             }
         }
         if resp.dragged() {
             if let Some((p, f, g)) = st.drag {
-                let mut np = peg.clone();
-                let v = p.get_mut(&mut np);
+                let mut np = fx.clone();
+                let v = np.get_mut(p);
                 match g {
                     Grab::Key => {
                         let to = (map.frame(pos.x).round() as i64).clamp(1, 100_000) as u32;
@@ -582,7 +718,7 @@ fn graph(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &PegPa
                         }
                     }
                 }
-                s.set_peg(layer, np);
+                np.commit(s);
             }
         }
     }
@@ -609,4 +745,41 @@ fn prev_is_bezier(v: &Value, frame: u32) -> bool {
         .position(|k| k.frame == frame)
         .and_then(|i| i.checked_sub(1))
         .is_some_and(|i| keys[i].interp == Interp::Bezier)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A code node's settings are functions: keying one through the view
+    /// animates that setting, and undo takes it back in one step.
+    #[test]
+    fn a_code_nodes_settings_are_functions() {
+        let mut s = Session::new_scene();
+        let source = "uniform float strength = 0.5; // 0..1
+uniform vec2 centre = vec2(0.5, 0.5); // @point @label Centre
+uniform bool on = true;
+vec4 pixel(vec2 uv) { return sample(uv); }";
+        let id = s
+            .doc
+            .graph
+            .add("Spot", crate::views::node::code_node(source));
+        s.select_graph_node(id, false);
+        let fx = Functions::of(&s).expect("functions");
+        let names: Vec<&str> = fx.list.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["Strength", "Centre X", "Centre Y"]);
+        let mut p = fx.clone();
+        p.get_mut(0).set_key(1, 0.5);
+        p.get_mut(0).set_key(10, 1.0);
+        p.commit(&mut s);
+        s.end_gesture();
+        let at = |s: &Session, f| match &s.doc.graph.node(id).unwrap().kind {
+            NodeKind::Code(c) => c.value_at("strength", f),
+            _ => None,
+        };
+        assert_eq!(at(&s, 10), Some([1.0, 0.0, 0.0, 0.0]));
+        assert!(s.doc.graph.has_key(id, 10));
+        s.history.undo(&mut s.doc);
+        assert!(!s.doc.graph.has_key(id, 10));
+    }
 }

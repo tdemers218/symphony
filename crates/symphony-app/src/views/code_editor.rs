@@ -10,10 +10,14 @@
 //! its last working code.
 
 use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, text::LayoutJob, text_selection::CCursorRange, Key, Modifiers};
 use symphony_code::tools::{self, Kind};
-use symphony_core::graph::NodeKind;
+use symphony_core::graph::{NodeId, NodeKind};
+use symphony_core::history::Edit;
 use symphony_ui::theme;
 
 use crate::session::Session;
@@ -34,6 +38,27 @@ struct EditorText {
     synced: String,
     edited_at: Option<f64>,
     popup: Option<Popup>,
+    /// A line under the toolbar after an Other tools action.
+    note: Option<String>,
+    /// The folder an agent works on this node in, while it's watched.
+    folder: Option<Folder>,
+}
+
+/// A folder holding this node's code for a coding agent: node.glsl,
+/// AGENTS.md (the guide) and input.png. Symphony watches node.glsl and
+/// takes each saved version.
+#[derive(Clone)]
+struct Folder {
+    path: PathBuf,
+    /// node.glsl's text after it changed on disk.
+    incoming: Arc<Mutex<Option<String>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Folder {
+    fn file(&self) -> PathBuf {
+        self.path.join("node.glsl")
+    }
 }
 
 /// The completion list, while it's open.
@@ -143,6 +168,23 @@ fn keys(ctx: &egui::Context, id: egui::Id, ed: &mut EditorText, now: f64) {
     else {
         return;
     };
+    // Pasted text with ``` marks around code: keep only the code.
+    let pasted = ctx.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            egui::Event::Paste(t) if t.contains("```") => Some(t.clone()),
+            _ => None,
+        })
+    });
+    if let Some(answer) = pasted {
+        ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Paste(_))));
+        let e = tools::Edit {
+            text: symphony_code::guide::extract(&answer),
+            selection: 0..0,
+        };
+        ed.note = Some("Took the code from the pasted text.".into());
+        apply(ctx, id, ed, e, now);
+        return;
+    }
     let consume = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
     if consume(Modifiers::CTRL, Key::Space) {
         ed.popup = Some(Popup {
@@ -263,10 +305,21 @@ pub fn show(ctx: &egui::Context, s: &mut Session) {
         ed = EditorText {
             text: source.clone(),
             synced: source.clone(),
+            folder: ed.folder.take(),
             ..Default::default()
         };
     }
     let now = ctx.input(|i| i.time);
+    // An agent saved node.glsl: take it, and apply it straight away.
+    let saved = ed
+        .folder
+        .as_ref()
+        .and_then(|f| f.incoming.lock().ok()?.take());
+    if let Some(text) = saved.filter(|t| *t != ed.text) {
+        ed.text = text;
+        ed.edited_at = Some(now - 1.0);
+        ed.note = Some("Took the new node.glsl from the folder.".into());
+    }
     keys(ctx, edit_id, &mut ed, now);
     let compiled = symphony_render::code::compiled(&ed.text);
     let mistake = compiled
@@ -284,7 +337,14 @@ pub fn show(ctx: &egui::Context, s: &mut Session) {
         .default_pos(ctx.content_rect().center())
         .default_size([600.0, 520.0])
         .show(ctx, |ui| {
-            toolbar(ui, edit_id, &mut ed, now, &mut manual);
+            toolbar(ui, s, id, edit_id, &mut ed, now, &mut manual);
+            if let Some(note) = &ed.note {
+                ui.label(
+                    egui::RichText::new(note)
+                        .font(theme::dense())
+                        .color(theme::TEXT_SECONDARY),
+                );
+            }
             ui.horizontal(|ui| match &mistake {
                 None if ed.text == ed.synced => {
                     ui.colored_label(theme::STATE_OK, "Runs");
@@ -332,13 +392,11 @@ pub fn show(ctx: &egui::Context, s: &mut Session) {
         if now - at >= 0.4 {
             ed.edited_at = None;
             if ed.text != ed.synced && symphony_render::code::compiled(&ed.text).is_ok() {
-                let text = ed.text.clone();
-                super::node::set_code(s, id, "Edit code", |kind| {
-                    if let NodeKind::Code(code) = kind {
-                        code.source = text;
-                    }
-                });
+                apply_code(s, id, &ed.synced, &ed.text);
                 ed.synced = ed.text.clone();
+                if let Some(f) = &ed.folder {
+                    write_in_background(f.file(), ed.text.clone());
+                }
             }
         } else {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(0.4 - (now - at)));
@@ -350,13 +408,283 @@ pub fn show(ctx: &egui::Context, s: &mut Session) {
     if open {
         ctx.data_mut(|d| d.insert_temp(key, ed));
     } else {
+        if let Some(f) = &ed.folder {
+            f.stop.store(true, Ordering::Relaxed);
+        }
         s.code_editor = None;
         ctx.data_mut(|d| d.remove::<EditorText>(key));
     }
 }
 
+/// Put working code on the node as one undo step. A node still named
+/// "Code", or after the old code's `@name`, takes the new code's name.
+fn apply_code(s: &mut Session, id: NodeId, old: &str, new: &str) {
+    let Some(before) = s.doc.graph.node(id).cloned() else {
+        return;
+    };
+    let name_of = |src: &str| {
+        symphony_render::code::compiled(src)
+            .ok()
+            .and_then(|p| p.meta.name.clone())
+    };
+    let mut after = before.clone();
+    if let NodeKind::Code(code) = &mut after.kind {
+        code.source = new.to_owned();
+    }
+    if let Some(name) = name_of(new) {
+        if before.name == "Code" || name_of(old).as_deref() == Some(before.name.as_str()) {
+            after.name = name;
+        }
+    }
+    if after != before {
+        s.history.apply(
+            &mut s.doc,
+            "Edit code",
+            vec![Edit::SetNodeProperties { id, before, after }],
+        );
+    }
+}
+
+/// Saving node.glsl stays off the UI thread.
+fn write_in_background(path: PathBuf, text: String) {
+    std::thread::spawn(move || {
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+            let _ = std::fs::write(&path, text);
+        }
+    });
+}
+
+/// What an agent finds in the folder: what it is, how to check and try
+/// the code, then the whole language.
+fn agents_md() -> String {
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "symphony".into());
+    format!(
+        "# A Symphony code node
+
+This folder holds one code node for an artist using Symphony. Edit
+`node.glsl`: Symphony reloads it each time it's saved, and the artist sees
+the result straight away. Keep the whole node in that one file, and talk
+to the artist in plain words: they may not code.
+
+- Check it: `\"{exe}\" code check node.glsl`
+- Try it on the picture the node gets now: `\"{exe}\" code render node.glsl
+  input.png out.png` (add `--frame 12` or `--set name=value`), then look at
+  out.png.
+
+The language is below. Use only what it lists.
+
+{}",
+        symphony_code::guide::guide()
+    )
+}
+
+/// Make (or reuse) this node's folder, fill it, and start watching it.
+fn open_folder(
+    ctx: &egui::Context,
+    s: &Session,
+    id: NodeId,
+    name: &str,
+    code: &str,
+) -> Result<Folder, String> {
+    let base = dirs::data_dir()
+        .ok_or("There's no folder for Symphony's data on this computer.")?
+        .join("Symphony")
+        .join("Code nodes");
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let path = base.join(format!("{} {}", clean.trim(), id.0));
+    std::fs::create_dir_all(&path).map_err(|e| format!("Couldn't make {}: {e}", path.display()))?;
+    let write = |file: &str, text: &str| {
+        std::fs::write(path.join(file), text).map_err(|e| format!("Couldn't write {file}: {e}"))
+    };
+    write("node.glsl", code)?;
+    write("AGENTS.md", &agents_md())?;
+    // Claude Code reads CLAUDE.md; it points at the same guide.
+    write("CLAUDE.md", "@AGENTS.md\n")?;
+    // The picture the node gets now, rendered off the UI thread: the scene
+    // with this node switched off, so the agent sees its input.
+    let mut doc = s.doc.clone();
+    if let Some(n) = doc.graph.node_mut(id) {
+        n.enabled = false;
+    }
+    let (frame, input) = (s.frame, path.join("input.png"));
+    std::thread::spawn(move || {
+        let (w, h) = (doc.settings.width.max(1), doc.settings.height.max(1));
+        let k = (1280.0 / w.max(h) as f32).min(1.0);
+        let size = |v: u32| ((v as f32 * k).round() as u32).max(1);
+        if let Some(img) = symphony_render::render_frame(&doc, frame, size(w), size(h)) {
+            let _ = img.save(input);
+        }
+    });
+    let folder = Folder {
+        path,
+        incoming: Arc::new(Mutex::new(None)),
+        stop: Arc::new(AtomicBool::new(false)),
+    };
+    watch(ctx.clone(), &folder);
+    Ok(folder)
+}
+
+/// Poll node.glsl for changes off the UI thread, until stopped.
+fn watch(ctx: egui::Context, folder: &Folder) {
+    let (file, incoming, stop) = (folder.file(), folder.incoming.clone(), folder.stop.clone());
+    let modified = |f: &Path| std::fs::metadata(f).and_then(|m| m.modified()).ok();
+    std::thread::spawn(move || {
+        let mut last = modified(&file);
+        while !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let now = modified(&file);
+            if now != last {
+                last = now;
+                if let Ok(text) = std::fs::read_to_string(&file) {
+                    if let Ok(mut slot) = incoming.lock() {
+                        *slot = Some(text);
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        }
+    });
+}
+
+/// Show a folder in the Finder, Explorer or file manager.
+fn reveal(path: &Path) {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(program).arg(path).spawn();
+}
+
+/// Working on the code with other tools: copy it with the language
+/// guide, paste code back from any text, or keep it in a watched folder.
+fn other_tools_menu(
+    ui: &mut egui::Ui,
+    s: &Session,
+    id: NodeId,
+    edit_id: egui::Id,
+    ed: &mut EditorText,
+    now: f64,
+) {
+    let ctx = ui.ctx().clone();
+    ui.menu_button("Other tools", |ui| {
+        if ui
+            .button("Copy with the guide")
+            .on_hover_text(
+                "Copies this code, any mistake in it, and the guide to the language, to work on elsewhere.",
+            )
+            .clicked()
+        {
+            let mistake = symphony_code::compile(&ed.text).err();
+            ctx.copy_text(symphony_code::guide::request(&ed.text, mistake.as_ref()));
+            ed.note = Some("Copied the code, with the guide to the language.".into());
+            ui.close();
+        }
+        if ui
+            .button("Paste code")
+            .on_hover_text("Takes the code out of copied text, even when it's wrapped in ``` marks.")
+            .clicked()
+        {
+            match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+                Ok(answer) if !answer.trim().is_empty() => {
+                    let code = symphony_code::guide::extract(&answer);
+                    ed.note = Some(match symphony_code::compile(&code) {
+                        Ok(_) => "Took the pasted code. Undo brings the old code back.".into(),
+                        Err(e) => format!(
+                            "Took the pasted code, but it has a mistake ({e})."
+                        ),
+                    });
+                    let e = tools::Edit {
+                        text: code,
+                        selection: 0..0,
+                    };
+                    apply(&ctx, edit_id, ed, e, now);
+                }
+                _ => {
+                    ed.note = Some(
+                        "The clipboard has no text to take code from.".into(),
+                    )
+                }
+            }
+            ui.close();
+        }
+        ui.separator();
+        match ed.folder.clone() {
+            None => {
+                if ui
+                    .button("Work on it in a folder")
+                    .on_hover_text(
+                        "Puts this node's code, the guide to the language and its input picture in a folder. Symphony takes every version saved there.",
+                    )
+                    .clicked()
+                {
+                    let name = s.doc.graph.node(id).map_or("Code".into(), |n| n.name.clone());
+                    match open_folder(&ctx, s, id, &name, &ed.text) {
+                        Ok(folder) => {
+                            reveal(&folder.path);
+                            ed.note = Some(format!(
+                                "Watching {}: each version of node.glsl saved there comes in.",
+                                folder.path.display()
+                            ));
+                            ed.folder = Some(folder);
+                        }
+                        Err(e) => ed.note = Some(e),
+                    }
+                    ui.close();
+                }
+            }
+            Some(folder) => {
+                if ui.button("Show the folder").clicked() {
+                    reveal(&folder.path);
+                    ui.close();
+                }
+                if ui.button("Copy the folder's path").clicked() {
+                    ctx.copy_text(folder.path.display().to_string());
+                    ui.close();
+                }
+                if ui.button("Stop watching the folder").clicked() {
+                    folder.stop.store(true, Ordering::Relaxed);
+                    ed.folder = None;
+                    ed.note = None;
+                    ui.close();
+                }
+            }
+        }
+        ui.separator();
+        if ui
+            .button("Open the guide online")
+            .on_hover_text("The whole language on one page")
+            .clicked()
+        {
+            ctx.open_url(egui::OpenUrl::new_tab(symphony_code::guide::GUIDE_URL));
+            ui.close();
+        }
+    });
+}
+
 /// Start from, Insert, Tidy, and the manual.
-fn toolbar(ui: &mut egui::Ui, edit_id: egui::Id, ed: &mut EditorText, now: f64, manual: &mut bool) {
+fn toolbar(
+    ui: &mut egui::Ui,
+    s: &Session,
+    id: NodeId,
+    edit_id: egui::Id,
+    ed: &mut EditorText,
+    now: f64,
+    manual: &mut bool,
+) {
     let ctx = ui.ctx().clone();
     ui.horizontal(|ui| {
         ui.menu_button("Start from", |ui| {
@@ -427,6 +755,7 @@ fn toolbar(ui: &mut egui::Ui, edit_id: egui::Id, ed: &mut EditorText, now: f64, 
                 );
             }
         }
+        other_tools_menu(ui, s, id, edit_id, ed, now);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             *manual = ui
                 .small_button("?")
@@ -670,6 +999,56 @@ mod tests {
             text[at..].starts_with("smaple") || text[..at].ends_with("smaple"),
             "{e}"
         );
+    }
+
+    /// Code with an @name names a node still called "Code", in the same
+    /// undo step; a name the artist chose stays.
+    #[test]
+    fn applied_code_names_an_unnamed_node() {
+        let mut s = Session::new_scene();
+        let id = s.doc.graph.add(
+            "Code",
+            crate::views::node::code_node(symphony_code::TEMPLATE),
+        );
+        let spot = symphony_code::EXAMPLES[7].1;
+        apply_code(&mut s, id, symphony_code::TEMPLATE, spot);
+        assert_eq!(s.doc.graph.node(id).unwrap().name, "Spotlight");
+        s.history.undo(&mut s.doc);
+        assert_eq!(s.doc.graph.node(id).unwrap().name, "Code");
+        if let Some(n) = s.doc.graph.node_mut(id) {
+            n.name = "Moonlight".into();
+        }
+        apply_code(&mut s, id, symphony_code::TEMPLATE, spot);
+        assert_eq!(s.doc.graph.node(id).unwrap().name, "Moonlight");
+    }
+
+    /// What an agent saves in the folder comes back to the editor.
+    #[test]
+    fn a_watched_folder_brings_saved_code_back() {
+        let dir = std::env::temp_dir().join(format!("symphony-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("node.glsl"), "old").unwrap();
+        let folder = Folder {
+            path: dir.clone(),
+            incoming: Arc::new(Mutex::new(None)),
+            stop: Arc::new(AtomicBool::new(false)),
+        };
+        watch(egui::Context::default(), &folder);
+        // File times can be coarse: wait past a tick before saving.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(folder.file(), "new").unwrap();
+        let mut got = None;
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            got = folder.incoming.lock().unwrap().take();
+            if got.is_some() {
+                break;
+            }
+        }
+        folder.stop.store(true, Ordering::Relaxed);
+        assert_eq!(got.as_deref(), Some("new"));
+        assert!(agents_md().contains("code check node.glsl"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

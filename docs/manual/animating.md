@@ -49,6 +49,55 @@ can still move and key the peg with the Transform tool.
 
 Not yet: Harmony's Shake rotation around X and Y.
 
+### Motions
+
+A peg can move by itself, on top of its keys: **Add motion** in the
+peg's Node Properties, or search **Add Orbit**, **Add Bounce**, **Add
+Pendulum** or **Add Spin** (`Tab`) for a new peg that already does. Add
+several to one peg and they combine.
+
+- **Orbit**: goes round an ellipse around where the peg is. **Width** and
+  **Height** size it, **Period** is the frames for one turn (negative
+  goes the other way), and **Face along the path** turns it to follow
+  the curve.
+- **Bounce**: hops **Height** pixels and lands every **Period** frames,
+  in a thrown ball's arc. **Squash** (0 to 0.9) flattens it as it lands
+  and keeps its volume. Put the peg's pivot at the feet.
+- **Pendulum**: swings **Angle** degrees each way around the pivot, there
+  and back every **Period** frames. Put the pivot where it hangs from.
+- **Spin**: turns **Speed** degrees per frame around the pivot. Key the
+  speed to ease in and out; the turn follows smoothly.
+
+These react to the rest of the scene (only in **Add motion**):
+
+- **Spring**: lags behind when it's moved, by its own keys or by the peg
+  above it, then catches up and overshoots: follow-through for hair,
+  tails, ears and antennae. **Stiffness** is how hard it pulls back (low
+  is loose and slow), **Damping** how fast the wobble dies away. Chain a
+  few pegs, each with a looser spring, for a tail that ripples.
+- **Follow**: moves along with another peg (**Target**), keeping its
+  distance from frame 1, as if that peg carried it too. **Amount** 0.5
+  moves half as far; **Delay** trails it by some frames, for things that
+  tag along behind.
+- **Look at**: turns around its pivot to face the **Target** peg's pivot.
+  **Facing** is which way the artwork points unturned (0 right, 90 down,
+  -90 up), and **Amount** below 1 turns only part of the way.
+
+A target can't be a peg this one carries, which would chase its own tail.
+
+**Offset** shifts a cycle by some frames, so copies of one motion don't
+move together. **On** holds a motion still and keeps its settings. Key
+a motion's size (Width, Height, Angle, Speed, Amount) to start and stop
+it.
+
+Like Shake, motions ride on top of the peg's own keys, which you can
+still move with the Transform tool.
+
+**Bake to keys** (in Node Properties, or right-click the peg in the Node
+view) turns the shake and motions into plain keys on every frame of the
+scene, moving just as before, to tweak by hand or to export. Undo brings
+the motions back.
+
 ## Move artwork with the Transform tool
 
 Choose **Transform** (`X` [`Shift+T`]).
@@ -87,7 +136,9 @@ Keys appear on the node's track in the Timeline.
 
 ## The Function view
 
-The **Function** view shows the selected layer's animation curves.
+The **Function** view shows the selected layer's animation curves. With
+a [code node](nodes.md#code-nodes) selected, it shows that node's
+settings instead, each part of a colour or point as its own curve.
 
 1. Tick a function on the left, such as **Position X**, to show its curve.
 2. Click a key to select it. Drag it to change its frame or value.

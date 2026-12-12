@@ -81,6 +81,33 @@ and shows where they are.
 - **Points** mode for Mesh Warp, which bends artwork as rigidly as it can.
 - **Pixel brushes** in any drawing, under its vector lines. Harmony keeps
   bitmap art on separate bitmap layers.
+- **Smart rigs**: Locked anchors that keep feet planted, Aim targets,
+  two-bone smart joints and stretchy bones. See [Rigs](rigging.md).
+- **Motions on pegs**: Orbit, Bounce with squash, Pendulum, Spin, Spring
+  follow-through, Follow and Look at, keyable and combined, and **Bake to
+  keys**. See
+  [Motions](animating.md#motions).
+- **Code nodes**: write your own effect in a GLSL-like language, with
+  keyable settings, a panel laid out by its comments and handles on the
+  picture. See
+  [Code nodes](nodes.md#code-nodes).
+- **Extra tools**: find, install and share node groups and code nodes
+  published on GitHub. See [Extra tools](workspace.md#extra-tools).
+- The **Colour Lab** (light a colour to find its shades and blend
+  recipes) and **dynamic colours** that change as you paint. See
+  [Colour](colour.md#colour-lab).
+- **Phones and tablets as extra panels** over your own network: brushes,
+  colours, playback and search. See
+  [Phones and tablets](workspace.md#phones-and-tablets).
+- **Time-lapse**: replay and export how a scene was made. See
+  [Time-lapse](projects.md#time-lapse).
+- A **Reference board** saved with the scene. See
+  [Reference board](workspace.md#reference-board).
+- Stylize and distort filters Harmony doesn't have, such as Halftone,
+  Outline, Gradient Map, Kaleidoscope and Wave, marked *(Symphony)* in
+  [Node view and effects](nodes.md).
+- A **No AI used** record in every scene, for clients and festivals that
+  ask. See [AI in Symphony](../AI-POLICY.md).
 
 ## Not in Symphony yet
 
@@ -93,7 +120,8 @@ These Harmony features are **Planned**:
 - Full `.xstage` conversion (artwork, palettes, rigs, effects). Today
   only the scene structure comes in; see
   [Harmony scenes](import-export.md#harmony-scenes).
-- Scripting.
+- Scripting. (Custom effects can be written as
+  [code nodes](nodes.md#code-nodes) already.)
 - Harmony Server-style shared databases (last, and optional).
 
 See [Planned features](planned.md) for the full list.

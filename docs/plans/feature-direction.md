@@ -61,6 +61,8 @@ portable, with frontends handling input and presentation.
 
 ## F. Production and shared resources
 
+[Production modes](production-workflow.md) defines the shot phases, separate Storyboard timing, single-frame Drawing and linked-project assembly.
+
 | Proposal | Status and existing foundation | Next milestone and acceptance check |
 |---|---|---|
 | Reference board | New. Docking, image import and viewport navigation already exist. | Add a dockable, pannable board with clipboard/drop import, groups, transforms and notes. Support project and reusable boards. Investigate supported PureRef and Pinterest interoperability after the offline workflow works. |

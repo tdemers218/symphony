@@ -155,7 +155,7 @@ shader language of Shadertoy and game engines.
   change undoes in one step. If there's a mistake, the editor names the
   line, and the node keeps its last working code. **Start from** loads
   an example: Greyscale, Invert, Vignette, Posterize, Pixelate,
-  Chromatic aberration, Soft glow.
+  Chromatic aberration, Soft glow, Spotlight.
 - **Settings**: each `uniform` in the code is a setting in Node
   Properties, as a slider, switch or colour.
 - **Share it**: **Save as extra…** in Node Properties saves it as a new
@@ -166,6 +166,39 @@ shader language of Shadertoy and game engines.
 Code can't reach files, the network or anything outside the picture,
 and every loop has a ceiling, so a node someone shares can only change
 pixels.
+
+### Settings, keys and handles
+
+A code node is a full node: its settings animate, its panel is laid out
+the way the code asks, and settings can be handles on the picture.
+
+- **Keys**: settings key like any node's. **Set Keyframe** in Node
+  Properties keys every setting on the current frame; in Animate mode,
+  changing one keys it. Keys show on the node's Timeline row, and with
+  the node selected, the **Function view** shows each setting (each part
+  of a colour or point too) as a curve to shape. An animated setting's
+  name ends in ◆.
+- **The panel**: what follows `//` on a uniform's line shapes its row:
+
+  | Write | Does |
+  | --- | --- |
+  | `0..1` | The slider's range. |
+  | `@label Soft edge` | The name shown (else one made from the code's name). |
+  | `@help How gradual the rim is.` | Shown when the pointer rests on it. |
+  | `@choice Round, Wide, Tall` | A menu (a switch for two or three); the value is the item's number from 0. |
+  | `@point` (vec2) | A point on the picture: drag it on the Camera view with the Select or Transform tool. Moves key in Animate mode. |
+  | `@angle` (float) | Degrees. |
+  | `@step 0.5` | What one nudge adds. Declaring it `int` keeps it whole. |
+
+  A line `// @section Light` puts the settings after it in a folding
+  section called Light.
+- **The node**: lines anywhere in the code describe it. `// @name
+  Spotlight` names new nodes of it, `// @about …` is the line under its
+  name in Node Properties, and `// @group Light and Detail` is where it's
+  listed. `// @inputs Image, Matte, Light` names its ports, up to four;
+  `sample(uv)` reads the first and `sample2` to `sample4` the others.
+
+**Start from → Spotlight** in the editor shows all of these.
 
 ### The editor
 
@@ -211,8 +244,9 @@ vec4 pixel(vec2 uv) {
 - **Uniforms**: `uniform float name = 0.5; // 0..1`. The comment sets
   the slider's range. `vec3` and `vec4` uniforms show as colours, and
   `bool` ones as switches.
-- **Inputs**: `sample(uv)` reads port 0, and `sample2(uv)` reads port 1
-  (transparent when nothing is connected). Both return straight colour.
+- **Inputs**: `sample(uv)` reads port 0, and `sample2(uv)` to
+  `sample4(uv)` read ports 1 to 3 (transparent when nothing is
+  connected). All return straight colour.
 - **Built-in values**: `uv` (0 to 1 across the picture, top left first),
   `pos` (in pixels), `size` (in pixels), `texel` (one pixel in uv),
   `scale` (pixels per scene pixel, which is smaller in previews), `frame`,
@@ -224,6 +258,22 @@ vec4 pixel(vec2 uv) {
   saturation and value), `noise(p)` (smooth noise) and `rand(p)`.
 - **Code**: `if`/`else`, `for (int i = 0; i < n; i++)`, `a ? b : c`,
   and your own functions written above the place they're used.
+
+### Work on it elsewhere
+
+The editor's **Other tools** menu moves a node's code in and out of
+Symphony:
+
+- **Copy with the guide** copies the code, any mistake in it, and a guide
+  to the whole language.
+- **Paste code** takes code out of copied text, even when it's wrapped in
+  ` ``` ` marks. Pasting such text straight into the editor does the same.
+- **Work on it in a folder** puts the code (`node.glsl`), the guide
+  (`AGENTS.md`) and the picture the node gets (`input.png`) in a folder
+  and opens it. Symphony takes each version of `node.glsl` saved there.
+  From a terminal, `symphony code check node.glsl` checks the code and
+  `symphony code render node.glsl input.png out.png` saves what it makes.
+- **Open the guide online** opens the same guide on the web.
 
 ## Filters
 

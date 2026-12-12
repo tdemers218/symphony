@@ -1034,6 +1034,7 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                 }
             }
             NodeKind::Chart(chart) => frames.extend(chart.key_frames()),
+            NodeKind::Code(code) => frames.extend(code.key_frames()),
             NodeKind::Display => {
                 let motion = &s.doc.camera_motion;
                 for value in [&s.doc.camera_fov, &motion.x, &motion.y, &motion.dolly] {

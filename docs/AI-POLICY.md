@@ -38,6 +38,16 @@ exactly where AI is and isn't used, so you never have to guess.
   on. Shared node groups are data only and can't contain AI. See
   [docs/plans/extra-tools.md](plans/extra-tools.md).
 
+## Code nodes
+Code nodes are small programs you write
+([docs/manual/nodes.md](manual/nodes.md#code-nodes)). The code editor can
+copy a node's code with a guide to the language, take code back from
+pasted text, and keep it in a folder for other tools. Symphony sends
+nothing anywhere and has no assistant inside: this only moves text
+through your clipboard and your files. The **No AI used** record covers
+Symphony's own assisted tools; it can't know who or what wrote a code
+node's code.
+
 ## What isn't AI
 Many tools in an animation app are ordinary algorithms that follow fixed
 rules, with no trained model involved. These are **not** AI, and they work

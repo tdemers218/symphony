@@ -118,6 +118,14 @@ pub const HELP: &[Help] = &[
         insert: "uniform float $ = 0.5; // 0..1",
     },
     Help {
+        name: "const",
+        group: Group::Code,
+        kind: Kind::Keyword,
+        signature: "const float NAME = 1.0;",
+        about: "A value that never changes. At the top it's shared by every function and isn't a setting.",
+        insert: "const float $ = 1.0;",
+    },
+    Help {
         name: "if",
         group: Group::Code,
         kind: Kind::Keyword,
@@ -294,6 +302,20 @@ pub const HELP: &[Help] = &[
         "The colour of the picture on port 1 at uv. Transparent when nothing is connected.",
         "sample2($)",
     ),
+    f(
+        "sample3",
+        Group::Picture,
+        "vec4 sample3(vec2 uv)",
+        "The picture on port 2. Declare the ports with // @inputs Image, Matte, Light.",
+        "sample3($)",
+    ),
+    f(
+        "sample4",
+        Group::Picture,
+        "vec4 sample4(vec2 uv)",
+        "The picture on port 3, the last a code node can have.",
+        "sample4($)",
+    ),
     // Colour
     f(
         "luma",
@@ -384,7 +406,7 @@ fn is_type(word: &str) -> bool {
 fn is_keyword(word: &str) -> bool {
     matches!(
         word,
-        "uniform" | "if" | "else" | "for" | "return" | "true" | "false"
+        "uniform" | "const" | "if" | "else" | "for" | "return" | "true" | "false"
     )
 }
 
@@ -742,6 +764,37 @@ pub fn completions(src: &str, at: usize, all: bool) -> Option<(Range<usize>, Vec
         return None;
     }
     (!out.is_empty()).then_some((start..at, out))
+}
+
+/// How to say a name from Shadertoy or other GLSL in this language: the
+/// names assistants and tutorials reach for first.
+pub fn glsl_hint(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "texture" | "texture2D" | "texelFetch" => {
+            "Use sample(uv) for the input picture (sample2(uv) for port 1)."
+        }
+        "iChannel0" | "iChannel1" | "iChannel2" | "iChannel3" => {
+            "Use sample(uv) for port 0, sample2(uv) for port 1, and so on."
+        }
+        "iTime" | "iGlobalTime" => "Use time (seconds).",
+        "iFrame" => "Use frame.",
+        "iResolution" => "Use size (the picture's width and height, a vec2).",
+        "fragCoord" | "gl_FragCoord" => "Use pos (this pixel, in pixels), or uv (0 to 1).",
+        "fragColor" | "gl_FragColor" => "Return the colour from pixel() instead.",
+        "mainImage" | "main" => "Write vec4 pixel(vec2 uv) { … return colour; }.",
+        "mat2" | "mat3" | "mat4" => {
+            "Matrices aren't available: write the maths out, like vec2(c * p.x - s * p.y, s * p.x + c * p.y)."
+        }
+        "while" | "do" => "Only for loops: for (int i = 0; i < 8; i++) { … }.",
+        "break" | "continue" | "switch" | "case" => {
+            "Not available: use if inside a for loop, or return early."
+        }
+        "lerp" => "Use mix(a, b, t).",
+        "frac" => "Use fract(x).",
+        "fmod" => "Use mod(x, y).",
+        "inversesqrt" => "Use 1.0 / sqrt(x).",
+        _ => return None,
+    })
 }
 
 /// " Did you mean smoothstep?" when `typed` is a small typo away from one
@@ -1175,6 +1228,27 @@ vec4 pixel(vec2 uv) {
             .err()
             .is_some_and(|e| e.message.ends_with("Did you mean warmth?")));
         assert_eq!(did_you_mean("zzzz", &["sample".into()]), "");
+    }
+
+    #[test]
+    fn shadertoy_names_point_to_ours() {
+        let e = crate::compile("vec4 pixel(vec2 uv) { return texture(iChannel0, uv); }").err();
+        assert!(e.is_some_and(|e| e.message.contains("Use sample(uv)")));
+        let e = crate::compile("void mainImage(out vec4 c, in vec2 p) { }").err();
+        assert!(e.is_some_and(|e| e.message.contains("vec4 pixel(vec2 uv)")));
+        let e =
+            crate::compile("#define PI2 6.28\nvec4 pixel(vec2 uv) { return sample(uv); }").err();
+        assert!(e.is_some_and(|e| e.message.contains("const float")));
+    }
+
+    #[test]
+    fn constants_are_fixed_not_settings() {
+        let p = crate::compile(
+            "const float LIMIT = 2.5;\nvec4 pixel(vec2 uv) { const float k = LIMIT * 0.5; return vec4(k); }",
+        )
+        .expect("const works");
+        assert!(p.uniforms[0].hidden);
+        assert_eq!(p.uniform_values(&|_| Some([0.0; 4]))[0][0], 2.5);
     }
 
     #[test]

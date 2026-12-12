@@ -2771,16 +2771,21 @@ impl Session {
         let peg = self
             .selected_node
             .and_then(|id| self.doc.graph.node(id))
-            .is_some_and(|n| {
-                matches!(
-                    n.kind,
-                    symphony_core::graph::NodeKind::Peg(_)
-                        | symphony_core::graph::NodeKind::MeshWarp(_)
-                        | symphony_core::graph::NodeKind::Skeleton(_)
-                        | symphony_core::graph::NodeKind::Bone(_)
-                        // A Smart Chart is edited with Transform too.
-                        | symphony_core::graph::NodeKind::Chart(_)
-                )
+            .is_some_and(|n| match &n.kind {
+                symphony_core::graph::NodeKind::Peg(_)
+                | symphony_core::graph::NodeKind::MeshWarp(_)
+                | symphony_core::graph::NodeKind::Skeleton(_)
+                | symphony_core::graph::NodeKind::Bone(_)
+                // A Smart Chart is edited with Transform too.
+                | symphony_core::graph::NodeKind::Chart(_) => true,
+                // So is a code node with points to drag on the picture.
+                symphony_core::graph::NodeKind::Code(code) => {
+                    symphony_render::code::compiled(&code.source).is_ok_and(|p| {
+                        p.settings()
+                            .any(|u| u.control == symphony_code::Control::Point)
+                    })
+                }
+                _ => false,
             });
         if peg {
             ToolContext::Peg

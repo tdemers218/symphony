@@ -8,6 +8,7 @@ mod app_icon;
 mod audio;
 mod backdrop;
 mod brush_import;
+mod code_cli;
 mod codec;
 mod crash;
 mod extras;
@@ -1042,19 +1043,61 @@ impl SymphonyApp {
             // =mistake misspells a call in it.
             if std::env::var_os("SYMPHONY_SHOT_CODE").is_some() {
                 if let Some(node) = s.doc.layers.get(s.selected).map(|l| l.node) {
-                    let mut source = symphony_code::EXAMPLES[2].1.to_owned();
+                    // =spotlight: the example with a point, sections and a menu.
+                    // =spotlight-editor: the same, with its code open too.
+                    let mode = std::env::var("SYMPHONY_SHOT_CODE").unwrap_or_default();
+                    let spotlight = mode.starts_with("spotlight");
+                    // The spotlight lights the whole frame: after the Composite.
+                    let node = if spotlight { s.doc.composite } else { node };
+                    // =invert: Invert on the layer, to see code in the Camera view.
+                    let example = match mode.as_str() {
+                        _ if spotlight => 7,
+                        "invert" => 1,
+                        _ => 2,
+                    };
+                    let mut source = symphony_code::EXAMPLES[example].1.to_owned();
                     // =mistake: a misspelt call, to show how errors look.
                     if std::env::var("SYMPHONY_SHOT_CODE").is_ok_and(|v| v == "mistake") {
                         source = source.replacen("smoothstep", "smothstep", 1);
                     }
-                    let code = s.doc.graph.add("Vignette", views::node::code_node(&source));
+                    let name = if spotlight { "Spotlight" } else { "Vignette" };
+                    let code = s.doc.graph.add(name, views::node::code_node(&source));
                     let out = s.doc.graph.links().iter().find(|l| l.from == node).copied();
                     if let Some(out) = out {
                         s.doc.graph.connect(code, out.to, out.port);
                     }
                     s.doc.graph.connect(node, code, 0);
                     s.select_graph_node(code, false);
-                    s.code_editor = Some(code);
+                    if spotlight {
+                        // Its centre is a handle on the picture.
+                        s.fit_tool_to_context();
+                    }
+                    if mode != "spotlight" {
+                        s.code_editor = Some(code);
+                    }
+                }
+            }
+            // SYMPHONY_SHOT_MOTION: a Bounce and a Pendulum on a peg over
+            // the selected layer, selected, on a frame mid-hop.
+            if std::env::var_os("SYMPHONY_SHOT_MOTION").is_some() {
+                if let Some(node) = s.doc.layers.get(s.selected).map(|l| l.node) {
+                    let mut kind = views::node::motion_pegs().nth(1).expect("Bounce");
+                    // =linked: a Spring and a Look at instead.
+                    let linked = std::env::var("SYMPHONY_SHOT_MOTION").is_ok_and(|v| v == "linked");
+                    if let symphony_core::graph::NodeKind::Peg(p) = &mut kind {
+                        use symphony_core::motion::Motion;
+                        if linked {
+                            let [spring, _, look] = Motion::linked_defaults();
+                            p.motions = vec![spring, look];
+                        } else {
+                            p.motions.push(Motion::defaults()[2].clone());
+                        }
+                    }
+                    views::node::insert_near(&mut s, node, kind);
+                    if let Some(peg) = s.doc.graph.input(node, 0) {
+                        s.select_graph_node(peg, false);
+                    }
+                    s.frame = 5;
                 }
             }
             // SYMPHONY_SHOT_WARP: a Mesh Warp on the selected layer with
@@ -3805,6 +3848,24 @@ impl SymphonyApp {
                 }
                 NodeKind::Peg(p) if p.shake.is_some() => {
                     "node create shake quake camera shake impact jitter vibrate tremble wiggle"
+                }
+                NodeKind::Peg(p) if p.motions.first().is_some_and(|m| !m.is_linked()) => {
+                    use symphony_core::motion::MotionKind;
+                    match p.motions[0].kind {
+                        MotionKind::Orbit { .. } => {
+                            "node create motion peg orbit circle round ellipse loop cycle"
+                        }
+                        MotionKind::Bounce { .. } => {
+                            "node create motion peg bounce hop jump ball squash cycle"
+                        }
+                        MotionKind::Pendulum { .. } => {
+                            "node create motion peg pendulum swing sway hang cycle"
+                        }
+                        MotionKind::Spin { .. } => {
+                            "node create motion peg spin rotate turn wheel propeller"
+                        }
+                        _ => "node create motion peg",
+                    }
                 }
                 NodeKind::Effect(Effect::Filter { filter, .. }) => {
                     filter_words = format!("node create insert effect filter {}", filter.words());
@@ -6623,6 +6684,12 @@ fn viewport() -> egui::ViewportBuilder {
 }
 
 fn main() -> eframe::Result {
+    // `symphony code …` checks and runs code nodes for coding agents,
+    // without the window (and without waiting on another open Symphony).
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|a| a == "code") {
+        std::process::exit(code_cli::run(&args[2..]));
+    }
     crash::install();
     let _version_lock = std::env::current_exe()
         .and_then(|exe| symphony_launcher::editor_lock(&exe))

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Symphony is a free, open-source 2D animation workspace for drawing, timing, and node-based compositing.">
+  <meta name="description" content="Symphony is free, open-source 2D animation software made for production: Harmony's way of working, plus Smart Charts, code nodes, smart rigs and a No AI used record.">
   <meta name="theme-color" content="#17181a">
   <link rel="icon" href="presentation/symphony.png" type="image/png">
   <title>Symphony — 2D animation</title>
@@ -134,11 +134,30 @@
       content: ""; position: absolute; left: 0; top: .62em;
       width: 6px; height: 6px; border-radius: 50%; background: var(--focus);
     }
+    .production {
+      margin: 0; padding: 0; list-style: none;
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px;
+    }
+    .production li {
+      padding: 16px 18px;
+      border-radius: var(--glass-radius);
+      background: var(--panel);
+      box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%);
+      color: var(--muted);
+    }
+    .production strong {
+      display: block; margin-bottom: 4px; color: var(--ink);
+      font: 600 1.08rem Bricolage, system-ui, sans-serif;
+    }
+    .wide { margin-top: 26px; }
     footer { border-top: 1px solid #303336; font-size: .85rem; }
+    @media (max-width: 900px) {
+      .production { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     @media (max-width: 640px) {
       .wrap { width: calc(100% - 28px); }
       dl { grid-template-columns: 1fr; gap: 18px; }
-      .small-features, .essentials { grid-template-columns: 1fr; }
+      .small-features, .essentials, .production { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -151,7 +170,7 @@
   <main class="wrap">
     <header class="intro">
       <h1>Symphony</h1>
-      <p>Free, open-source 2D animation software. Draw frame by frame, time it on a Timeline or Xsheet, rig it, and composite it in nodes.</p>
+      <p>Free, open-source 2D animation software, made for production. It works the way Harmony works, with tools you won’t find in any other animation app.</p>
       <a class="download" id="download" href="https://github.com/tdemers218/symphony/releases">Get the preview build</a>
       <p class="get-more" id="get-more" hidden></p>
     </header>
@@ -161,6 +180,19 @@
       </div>
       <figcaption>A bouncing ball following its Smart Chart, in Symphony’s default workspace.</figcaption>
     </figure>
+
+    <section aria-labelledby="production">
+      <h2 id="production">Made for real productions</h2>
+      <p class="lede">Draw frame by frame, time it on a Timeline or Xsheet, rig it, and composite it in nodes, with what a studio or a freelancer needs to deliver.</p>
+      <ul class="production">
+        <li><strong>Free for any work, for good</strong>No subscription, no account, no seats to count. Open source under the GPL, so your files and your tools stay yours.</li>
+        <li><strong>Harmony habits carry over</strong>The same views, pegs, exposures, palettes and node graph, and a shortcut profile with Harmony 27’s defaults. Harmony scenes open with their layers and timing.</li>
+        <li><strong>Proof your work is yours</strong>No generative AI, ever. Every scene records whether an assisted tool touched it, and the status bar says <em>No AI used</em> when none did, for clients and festivals that ask.</li>
+        <li><strong>Never lose a shot</strong>Autosave every two minutes and recovery after a crash. Exports use every core, and an interrupted export picks up where it stopped.</li>
+        <li><strong>Deliver what’s asked</strong>Export a movie at another frame rate and keep the shot’s length. GIF, PNG sequences and H.264, with sound clips and waveforms on the Timeline for lip sync.</li>
+        <li><strong>Your pen, on your system</strong>Mac, Windows and Linux, with pressure and tilt on all three. Bring PSD and Krita layers, image sequences, video, sound, and your brushes from Photoshop, Krita or Procreate.</li>
+      </ul>
+    </section>
 
     <section aria-labelledby="charts">
       <h2 id="charts">Smart Charts: timing charts that move your artwork</h2>
@@ -200,6 +232,36 @@
       </dl>
     </section>
 
+    <section aria-labelledby="code">
+      <h2 id="code">Write your own effects</h2>
+      <p class="lede">A code node is an effect you write in a few lines of a GLSL-like language, and it works like any built-in node: settings, keys, handles and all.</p>
+      <figure>
+        <div class="preview">
+          <img src="presentation/code-nodes.png" width="1180" height="833" loading="lazy" alt="The Spotlight code node’s editor, its code coloured by kind of word with numbered lines and a Runs status. Beside it, Node Properties shows the settings the code’s comments describe: a Centre point, a Size slider and a folding Light section with a Colour.">
+        </div>
+        <figcaption>The comments after each setting lay out the node’s panel: a point to drag on the picture, a slider, a folding section.</figcaption>
+      </figure>
+      <dl class="wide">
+        <div>
+          <dt>A few lines is enough</dt>
+          <dd>Return a colour for each pixel and the node runs. Start from one of the examples, or right-click a built-in effect such as Vignette or Glow and choose Open as code to change how it works. The code can’t reach your files, the network or anything outside the picture.</dd>
+        </div>
+        <div>
+          <dt>A node like the built-in ones</dt>
+          <dd>Settings appear in Node Properties as sliders, switches, colours and menus, animate with keys and curves in the Function view, and a point can be dragged right on the Camera view. Up to four pictures come in.</dd>
+        </div>
+        <div>
+          <dt>An editor that helps</dt>
+          <dd>Colours for each kind of word, completion, help for every function, and mistakes underlined with what to write instead. Working code applies a moment after you stop typing, and each change undoes in one step.</dd>
+        </div>
+        <div>
+          <dt>Share it, or find someone else’s</dt>
+          <dd>Save a node or a group of nodes as an extra, put it on GitHub with the <code>symphony-extra</code> topic, and anyone can find and install it from Preferences → Extra tools.</dd>
+        </div>
+      </dl>
+      <p><a class="more" href="manual/nodes.html#code-nodes">How code nodes work</a></p>
+    </section>
+
     <section aria-labelledby="features">
       <h2 id="features">More you won’t find elsewhere</h2>
       <dl class="feature-demos">
@@ -226,8 +288,8 @@
         <div>
           <dt>Light a colour to find its shades</dt>
           <dd>
-            The Colour Lab (Windows menu) puts your colour on a sphere or a cube under two lights you aim, with a cast shadow, light bouncing up from the floor and a highlight, smooth or in cel bands. Click any spot to add that shade to your palette, or to see which blend mode and opacity paint it over the base colour.
-            <img src="presentation/colour-lab.png" width="720" height="400" loading="lazy" alt="The Colour Lab shows a blue sphere lit by a warm main light and a cool second light, casting a shadow on a warm floor. A spot in its shadow is picked, and the panel beside it lists the shade’s hex code with Multiply, Linear Burn and Normal recipes for painting it over the blue.">
+            The Colour Lab puts your colour on a sphere, a cube, a cylinder, a cone, a torus or hanging cloth, under two lights you aim, with sky light, light bouncing up from the floor and a cast shadow, smooth or in cel bands. Turn its finish from matte paint to chrome, and it mirrors its surroundings, or any 360° photo you give it. Click a spot to add that shade to your palette, or to see which blend mode and opacity paint it over the base colour; Goes with suggests the colours around it.
+            <img src="presentation/colour-lab.png" width="720" height="400" loading="lazy" alt="The Colour Lab shows a blue sphere with a chrome finish, mirroring a photo studio’s softboxes and casting a shadow on a warm floor. A spot in its shade is picked, and the panel beside it lists the shade’s hex code with Multiply, Linear Burn and Normal recipes, then Goes with sets of colours.">
           </dd>
         </div>
         <div>
@@ -282,11 +344,21 @@
         </div>
       </dl>
       <ul class="small-features">
+        <li><strong>Hold a tool for a moment.</strong> Hold E, erase, let go, and you’re back on the brush. Tap the key and the tool stays.</li>
+        <li><strong>Adjust without a panel.</strong> Hold a letter over the canvas and scroll, or drag with the pen, to change the brush size, smoothing, colour and opacity, or step through frames.</li>
         <li><strong>Sketch art layer.</strong> Rough construction under the line and colour art, faint while you ink, left out of exports unless you include it.</li>
         <li><strong>Cutter.</strong> Split strokes and fills along a lasso and move the pieces inside.</li>
         <li><strong>Onion-skin alignment.</strong> Slide or turn the previous and next drawings to compare poses that moved across the screen.</li>
         <li><strong>Mesh Warp by points.</strong> Pin points on the artwork and bend it as rigidly as it can, moving only what’s connected.</li>
         <li><strong>Timeline bookmarks.</strong> Name a frame or a range, colour it, add notes, and jump there from Search.</li>
+        <li><strong>Phones and tablets as extra panels.</strong> Scan a code and your phone shows brushes, colours, playback and search over your own network. No app, no account, no cloud.</li>
+        <li><strong>Time-lapse.</strong> Replay how a scene was made, change by change, and export it as a movie to share.</li>
+        <li><strong>Reference board.</strong> Pictures and notes to work from, saved with the scene.</li>
+        <li><strong>Dynamic colours.</strong> Swatches that shift as you paint, and a colour editor that suggests colours that go with yours.</li>
+        <li><strong>Pixel brushes in any drawing.</strong> Paint texture under your vector lines in the same drawing, without a separate bitmap layer.</li>
+        <li><strong>Stylize filters.</strong> Halftone, Outline, Gradient Map, Kaleidoscope, Wave, Ripple and more, beside Harmony’s own.</li>
+        <li><strong>Pegs that move by themselves.</strong> Orbit, Bounce with squash, Pendulum, Spin, springy follow-through, Follow and Look at on any peg, keyable and combined, and Bake to plain keys when you want to tweak by hand.</li>
+        <li><strong>A Timeline that folds by connection.</strong> Rows nest under the pegs and nodes they connect to, and fold away.</li>
         <li><strong>A manual inside the app.</strong> Help → Manual, or search any topic with Tab. The same pages are <a href="manual/">on the web</a>.</li>
       </ul>
     </section>
@@ -296,15 +368,16 @@
       <p class="lede">Harmony habits carry over, and a Harmony shortcut profile follows Harmony 27’s published defaults.</p>
       <ul class="essentials">
         <li>Camera, Drawing, Timeline, Xsheet, Node and Function views in workspaces you rearrange</li>
-        <li>Vector Brush, Pencil, Line, Text and Eraser with pen pressure and tilt (macOS today)</li>
+        <li>Vector Brush, Pencil, Line, Text and Eraser with pen pressure and tilt</li>
         <li>Line Art and Colour Art, with Overlay and Underlay if you want them</li>
         <li>Palettes linked by colour: edit a swatch and every stroke and fill using it changes</li>
         <li>Paint, Paint Unpainted, Repaint and Unpaint, Close Gap and protected colours</li>
         <li>Exposures, holds, drawing substitution, clones and onion skin</li>
         <li>Pegs with keys and Bézier, linear or stop-motion curves</li>
         <li>Multiplane depth with a 3D View and camera moves</li>
-        <li>Masks, blurs, grain and 20 blend modes in the node graph</li>
-        <li>Import of PSD, Krita, OpenRaster, SVG, image sequences, video and sound</li>
+        <li>Harmony’s colour, blur, matte and distort filters, masks and 20 blend modes in the node graph, with groups</li>
+        <li>Skeletons and bones, Mesh Warp, and Shake on pegs</li>
+        <li>Import of PSD, Krita, OpenRaster, SVG, image sequences, video and sound, with sound clips you can step through for lip sync</li>
         <li>Export to GIF, PNG sequence and H.264 movie</li>
         <li>Autosave every two minutes, with recovery after a crash</li>
       </ul>
@@ -313,9 +386,11 @@
     <section aria-labelledby="next">
       <h2 id="next">What’s coming</h2>
       <ul class="essentials">
-        <li><strong>Draw on your tablet.</strong> Use an iPad with Apple Pencil or an Android tablet with S Pen as a drawing surface and control panel for Symphony, over your own network.</li>
+        <li><strong>Your own peg motions.</strong> Motions written in code, and expressions on any function.</li>
+        <li><strong>Plugins.</strong> New tools, panels and nodes from anyone, in a sandbox, with only the permissions you grant.</li>
+        <li><strong>Draw on your tablet.</strong> Use an iPad with Apple Pencil or an Android tablet with S Pen as a drawing surface for Symphony, over your own network.</li>
         <li><strong>Tracking built on Smart Charts.</strong> Charts that guide in-betweening, texture and lighting.</li>
-        <li><strong>More of Harmony.</strong> The Ink tool, gradients, the Library, more deformers and effects, scripting.</li>
+        <li><strong>More of Harmony.</strong> The Ink tool, gradients, the Library, more deformers and effects, full scene conversion, scripting.</li>
       </ul>
       <p><a class="more" href="manual/planned.html">Everything that’s planned</a></p>
     </section>

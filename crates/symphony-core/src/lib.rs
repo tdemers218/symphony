@@ -21,6 +21,7 @@ pub mod history;
 pub mod id;
 pub mod lab;
 pub mod math;
+pub mod motion;
 pub mod node_group;
 pub mod palette;
 pub mod puppet;
