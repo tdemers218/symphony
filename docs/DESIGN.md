@@ -256,6 +256,59 @@ always have an obvious place to go.
   change this map on purpose (a pull request to this section) rather
   than tucking it somewhere.
 
+### 3.5 Inside a view
+
+Every panel with settings (Tool Properties, Node Properties, Preferences,
+the Colour Lab, dialogs) is built from the same pieces, in the same order,
+so learning one panel teaches them all. The pieces are
+`symphony_ui::form`: `header`, `how`, `row`, `slider`, `choice`,
+`toggle`, `section`, `actions`. A panel doesn't draw its own label or
+hint styles.
+
+- **D3.25 One order, top to bottom.**
+  1. **Header**: the name of what's being edited (the tool, the node, the
+     page) in the heading size, with its on/off (Enabled) on the same row
+     and a **?** that opens its section of the manual. The header stays
+     pinned while the rest scrolls, with the Brush's stroke preview.
+  2. **How**: at most one short line on how to use it, or what the
+     current mode does. It wraps; it's never cut off.
+  3. **Essentials**: the two to four settings changed most (a brush's
+     size and smoothing; a node's defining choice). They're visible
+     without scrolling in the shortest default dock.
+  4. **Library**: presets or other things to pick from, if any.
+  5. **Sections** by subject, each with a heading that folds. Sections
+     used less often start folded, and a folded section stays folded.
+  6. **Actions** on the thing edited (Set Keyframe, Delete Keyframe,
+     Flip), on one row, with removal last (D3.21).
+- **D3.26 One row shape.** A setting is a row: its label in a left column
+  of fixed width (left-aligned), its control on the right, its value or
+  unit at the row's end. In a compact panel the label sits above the
+  control. A label never comes after its control, and labels never look
+  like hints.
+- **D3.27 The control follows the kind of choice.** On/off: a checkbox,
+  in the controls column. Two to four exclusive choices: a segmented
+  switch, which stacks only when it doesn't fit (it slides for three or
+  fewer, D9.4). Five or more: a menu. A number: a slider with its value
+  box, or a value box alone when the range is open. A colour: a swatch
+  that opens the colour editor. No radio-button lists.
+- **D3.28 Explanations don't crowd the controls.** What a setting does
+  goes in its label's tooltip and in the manual, which the header's **?**
+  opens, so nothing is only on hover (D8.1). The panel itself shows the
+  one "how" line (D3.25) and, for a choice with a real consequence, a
+  short line under it. Never a grey paragraph under every control.
+- **D3.29 Two levels of heading.** The header names the thing; section
+  headings name its parts. A section never repeats the header's name
+  ("Smart Chart" under "Smart Chart 2").
+- **D3.30 A setting looks the same everywhere.** The same setting has the
+  same label, control and place in every tool, node or page that has it
+  (Maximum size, then Minimum size, then Smoothing). A setting shown in
+  two places is the same setting with one home (D3.19): the pen's state
+  is in the status bar, pressure response in Preferences.
+- **D3.31 Edits apply as you make them.** No panel has an Apply button.
+  A drag, a click or a typed value applies when you let go or leave the
+  field, as one undo step (D8.4). Only dialogs that create something
+  (export, new scene) have a confirming button, named for what it does.
+
 ## 4. Colour
 
 ### 4.1 Tokens
@@ -684,6 +737,8 @@ finished.
 - [ ] It lives in one place, the one Harmony uses or the menu, view or
       Preferences page whose subject it shares, and everywhere else uses
       the same name (§3.4).
+- [ ] A settings panel follows §3.5: header, how, essentials first, rows
+      from `symphony_ui::form`, sections that fold, no Apply button.
 - [ ] Shortcuts are defined for both profiles. Any Symphony difference is
       logged in §11.1.
 - [ ] Clickable controls reuse the shared style for their role. Check that

@@ -5,7 +5,7 @@ use eframe::egui;
 use symphony_core::id::Id;
 use symphony_pen::DeviceInfo;
 use symphony_ui::icons::{self, Icon};
-use symphony_ui::{theme, widgets};
+use symphony_ui::{form, theme, widgets};
 
 use crate::keymap::{Action, Profile};
 use crate::presets::{self, Preset, PresetTool, Presets};
@@ -62,16 +62,12 @@ fn font_families(ctx: &egui::Context) -> Option<&'static [String]> {
 
 fn text_controls(ui: &mut egui::Ui, s: &mut Session) {
     use crate::vector_import::TextAlign;
-    section(ui, "Text");
-    hint(
+    form::how(
         ui,
-        "Click in the drawing to type, or click existing text to edit it. \
-         Cmd+Enter (Ctrl+Enter) finishes. Esc cancels.",
+        "Click in the drawing to type, or click text to edit it. Cmd+Enter (Ctrl+Enter) finishes, Esc cancels.",
     );
-    ui.add_space(4.0);
     let style = &mut s.text_style;
-    ui.horizontal(|ui| {
-        ui.label("Font");
+    form::row(ui, "Font", None, |ui| {
         let shown = if style.family.is_empty() {
             "System sans".to_owned()
         } else {
@@ -96,41 +92,44 @@ fn text_controls(ui: &mut egui::Ui, s: &mut Session) {
                     {
                         ui.selectable_value(&mut style.family, f.clone(), f);
                     }
+                    ui.separator();
+                    ui.hyperlink_to("Browse Google Fonts", "https://fonts.google.com/")
+                        .on_hover_text(
+                            "Install a font on your computer, then reopen Symphony to use it.",
+                        );
                 }
                 None => {
                     ui.label("Loading fonts…");
                 }
             });
     });
-    ui.hyperlink_to("Browse Google Fonts", "https://fonts.google.com/")
-        .on_hover_text("Install a font on your computer, then reopen Symphony to use it.");
     size_slider(ui, "Size", &mut style.size, 600.0);
     style.size = style.size.max(1.0);
-    ui.horizontal(|ui| {
+    form::row(ui, "Style", None, |ui| {
         widgets::checkbox(ui, &mut style.bold, "Bold");
         widgets::checkbox(ui, &mut style.italic, "Italic");
     });
-    ui.label("Alignment");
-    ui.horizontal(|ui| {
-        for (a, label) in [
+    form::choice(
+        ui,
+        "Alignment",
+        None,
+        &mut style.align,
+        &[
             (TextAlign::Left, "Left"),
-            (TextAlign::Center, "Center"),
+            (TextAlign::Center, "Centre"),
             (TextAlign::Right, "Right"),
-        ] {
-            if widgets::choice(ui, style.align == a, label).clicked() {
-                style.align = a;
-            }
-        }
-    });
+        ],
+    );
 }
 
 fn size_slider(ui: &mut egui::Ui, label: &str, v: &mut f32, recommended: f32) {
-    hint(ui, label);
-    // Past a point a longer track only adds travel: wide panels stop it.
-    ui.spacing_mut().slider_width = (ui.available_width() - 72.0).clamp(80.0, 420.0);
-    widgets::precise_slider(ui,
+    form::slider_row(
+        ui,
+        label,
+        None,
         egui::Slider::new(v, 0.0..=recommended)
-            .step_by(0.1).clamping(egui::SliderClamping::Never),
+            .step_by(0.1)
+            .clamping(egui::SliderClamping::Never),
     )
     .on_hover_text(format!(
         "The slider goes to {recommended:.0}, a size that stays fast. Type a bigger number to go up to {MAX_TOOL_SIZE:.0}."
@@ -138,21 +137,11 @@ fn size_slider(ui: &mut egui::Ui, label: &str, v: &mut f32, recommended: f32) {
     *v = v.clamp(0.0, MAX_TOOL_SIZE);
 }
 
+/// A slider row. Clamp (and round to the step) only what the artist edits:
+/// always clamping rounds a value just by drawing it (a preset's smoothing
+/// of 0.4 became 0.399 and read as "Changed from").
 fn slider(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>) {
-    hint(ui, label);
-    // Past a point a longer track only adds travel: wide panels stop it.
-    ui.spacing_mut().slider_width = (ui.available_width() - 72.0).clamp(80.0, 420.0);
-    let step = f64::from((range.end() - range.start()) / 200.0);
-    // Clamp (and round to the step) only what the artist edits. Always
-    // clamping rounds a value just by drawing it: a preset's smoothing of
-    // 0.4 became 0.399 and read as "Changed from" once Tool Properties
-    // showed it.
-    widgets::precise_slider(
-        ui,
-        egui::Slider::new(v, range)
-            .step_by(step)
-            .clamping(egui::SliderClamping::Edits),
-    );
+    form::slider(ui, label, None, v, range, true);
 }
 
 /// A sample stroke that shows what the settings will do: pressure rises
@@ -624,28 +613,43 @@ fn brush_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, pen
     } else {
         PresetTool::Brush
     };
-    // First the kind of brush, since it decides the list below.
+    // What's changed most comes first and stays in sight (D3.25): size and
+    // smoothing, then the kind of brush, since it decides the presets.
+    let mut b = if pencil { s.pencil } else { s.brush };
+    size_slider(ui, "Maximum size", &mut b.max_width, 60.0);
+    b.max_width = b.max_width.max(0.5);
+    size_slider(ui, "Minimum size", &mut b.min_width, 60.0);
+    b.min_width = b.min_width.min(b.max_width);
+    form::slider(
+        ui,
+        "Smoothing",
+        Some("Filters small wobbles out of the path."),
+        &mut b.smoothing,
+        0.0..=0.95,
+        true,
+    );
+    if pencil {
+        s.pencil = b;
+    } else {
+        s.brush = b;
+    }
     if !pencil {
         let kind = brush_kind(s);
         let mut want = kind;
         let options = BrushKind::ALL.map(|k| (k, k.title()));
-        // In a narrow panel the three kinds stack, rather than pushing the
-        // panel wider than it is (which cut off every slider's number).
-        let stacked = symphony_ui::adaptive::Fit::of(ui) == symphony_ui::adaptive::Fit::Compact;
-        widgets::segmented(ui, "brush-kind", &mut want, &options, stacked);
+        form::choice(
+            ui,
+            "Kind",
+            Some("Vector lines; Textured Vector lines stamped with a tip and grain; or Pixel, which paints pixels into the drawing (the Eraser erases them)."),
+            &mut want,
+            &options,
+        );
         if want != kind {
             select_kind(s, presets, want);
         }
-        if want == BrushKind::Pixel {
-            hint(
-                ui,
-                "Paints pixels into the drawing, with the brush's tip and grain. The Eraser erases them.",
-            );
-        }
-        ui.add_space(6.0);
     }
-    // The preview is pinned above (tool_properties); then the presets,
-    // then the settings, as in Harmony. With room, side by side.
+    ui.add_space(6.0);
+    // Then the presets, then the rest by subject. With room, side by side.
     let wide = symphony_ui::adaptive::Fit::of(ui) == symphony_ui::adaptive::Fit::Wide;
     let list_width = (ui.available_width() * 0.45).clamp(220.0, 360.0);
     symphony_ui::adaptive::columns(
@@ -653,102 +657,97 @@ fn brush_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, pen
         wide,
         list_width,
         &mut (s, presets),
-        |ui, (s, presets)| {
-            preset_list(ui, s, presets, tool);
-            if !wide {
-                ui.add_space(8.0);
-            }
-        },
+        |ui, (s, presets)| preset_list(ui, s, presets, tool),
         |ui, (s, _)| brush_settings(ui, s, pencil),
     );
 }
 
-/// The Brush or Pencil's own settings, under (or beside) its presets.
+/// The Brush or Pencil's settings past the essentials, in sections.
 fn brush_settings(ui: &mut egui::Ui, s: &mut Session, pencil: bool) {
     let mut b = if pencil { s.pencil } else { s.brush };
-    size_slider(ui, "Maximum size", &mut b.max_width, 60.0);
-    b.max_width = b.max_width.max(0.5);
-    size_slider(ui, "Minimum size", &mut b.min_width, 60.0);
-    b.min_width = b.min_width.min(b.max_width);
     use crate::session::Stabilization;
-    slider(ui, "Smoothing", &mut b.smoothing, 0.0..=0.95);
-    hint(ui, "Stabilization");
-    widgets::segmented(
-        ui,
-        "brush-stabilization",
-        &mut b.stabilization,
-        &[
-            (Stabilization::Off, "Off"),
-            (Stabilization::Light, "Light"),
-            (Stabilization::Strong, "Strong"),
-        ],
-        false,
-    );
-    ui.collapsing("Smoothing options", |ui| {
-        widgets::checkbox(ui, &mut b.preserve_corners, "Preserve sharp turns")
-            .on_hover_text("Use less smoothing when the pen changes direction sharply.");
-    });
-    hint(
-        ui,
-        if pencil && b.stencil.is_some() {
-            "This preset's thickness stencil sets the thickness between minimum and maximum, ignoring pen pressure."
-        } else {
-            "Pressure changes size. Smoothing filters small changes in the path. Stabilization lets the pen lead the stroke."
-        },
-    );
-    if !pencil {
-        if let Some(t) = &mut b.texture {
-            slider(ui, "Spacing", &mut t.spacing, 0.01..=3.0);
-            slider(ui, "Flow", &mut t.flow, 0.01..=1.0);
-            hint(
-                ui,
-                "Below 1, each stamp lays down a little and overlaps build up.",
-            );
-            if t.tip.is_none() {
-                slider(ui, "Hardness", &mut t.hardness, 0.0..=1.0);
+    form::section(ui, "brush-stroke", "Stroke", true, |ui| {
+        form::choice(
+            ui,
+            "Stabilization",
+            Some("Lets the pen lead the stroke, so lines come out steadier."),
+            &mut b.stabilization,
+            &[
+                (Stabilization::Off, "Off"),
+                (Stabilization::Light, "Light"),
+                (Stabilization::Strong, "Strong"),
+            ],
+        );
+        form::toggle(
+            ui,
+            &mut b.preserve_corners,
+            "Preserve sharp turns",
+            Some("Use less smoothing when the pen changes direction sharply."),
+        );
+        if b.texture.is_none() {
+            for (label, tip) in [
+                ("Start tip", &mut b.tips.start),
+                ("End tip", &mut b.tips.end),
+            ] {
+                form::choice(
+                    ui,
+                    label,
+                    None,
+                    tip,
+                    &[(Tip::Round, "Round"), (Tip::Flat, "Flat")],
+                );
             }
-            // One lever for how much light pressure fades the stroke.
-            let mut fade = 1.0 - t.opacity_by_pressure[0];
-            slider(ui, "Pressure fades opacity", &mut fade, 0.0..=1.0);
-            let fade = fade.clamp(0.0, 1.0);
-            let linear = [1.0 - fade, 1.0 - fade * 2.0 / 3.0, 1.0 - fade / 3.0, 1.0];
-            if (linear[0] - t.opacity_by_pressure[0]).abs() > 1e-4 {
-                t.opacity_by_pressure = linear;
-            }
-            slider(ui, "Tip angle", &mut t.angle, -180.0..=180.0);
-            widgets::checkbox(ui, &mut t.follow, "Turn tip with the stroke");
-            if t.grain.is_some() {
-                slider(ui, "Paper grain scale", &mut t.grain_scale, 0.1..=8.0);
-            }
-            hint(
-                ui,
-                "Strokes stay vector lines: move, scale or reshape them and the texture is redrawn, not stretched.",
-            );
         }
-    }
-    if b.texture.is_none() {
-        ui.add_space(4.0);
-        egui::Grid::new("pencil-tips")
-            .num_columns(3)
-            .spacing([8.0, 4.0])
-            .show(ui, |ui| {
-                for (label, tip) in [
-                    ("Start tip", &mut b.tips.start),
-                    ("End tip", &mut b.tips.end),
-                ] {
-                    hint(ui, label);
-                    widgets::segmented(
-                        ui,
-                        label,
-                        tip,
-                        &[(Tip::Round, "Round"), (Tip::Flat, "Flat")],
-                        false,
-                    );
-                    ui.end_row();
+        if b.stencil.is_some() {
+            form::actions(ui, |ui| {
+                if ui
+                    .button("Remove thickness stencil")
+                    .on_hover_text(
+                        "This preset's stencil sets the thickness between minimum and maximum, ignoring pen pressure.",
+                    )
+                    .clicked()
+                {
+                    b.stencil = None;
                 }
             });
-        if b.stencil.is_some() && ui.small_button("Remove thickness stencil").clicked() {
-            b.stencil = None;
+        }
+    });
+    if !pencil {
+        if let Some(t) = &mut b.texture {
+            form::section(ui, "brush-texture", "Texture", true, |ui| {
+                slider(ui, "Spacing", &mut t.spacing, 0.01..=3.0);
+                form::slider(
+                    ui,
+                    "Flow",
+                    Some("Below 1, each stamp lays down a little and overlaps build up."),
+                    &mut t.flow,
+                    0.01..=1.0,
+                    true,
+                );
+                if t.tip.is_none() {
+                    slider(ui, "Hardness", &mut t.hardness, 0.0..=1.0);
+                }
+                // One lever for how much light pressure fades the stroke.
+                let mut fade = 1.0 - t.opacity_by_pressure[0];
+                form::slider(
+                    ui,
+                    "Pressure fade",
+                    Some("How much light pressure fades the stroke's opacity."),
+                    &mut fade,
+                    0.0..=1.0,
+                    true,
+                );
+                let fade = fade.clamp(0.0, 1.0);
+                let linear = [1.0 - fade, 1.0 - fade * 2.0 / 3.0, 1.0 - fade / 3.0, 1.0];
+                if (linear[0] - t.opacity_by_pressure[0]).abs() > 1e-4 {
+                    t.opacity_by_pressure = linear;
+                }
+                slider(ui, "Tip angle", &mut t.angle, -180.0..=180.0);
+                form::toggle(ui, &mut t.follow, "Turn tip with the stroke", None);
+                if t.grain.is_some() {
+                    slider(ui, "Grain scale", &mut t.grain_scale, 0.1..=8.0);
+                }
+            });
         }
     }
     if pencil {
@@ -763,67 +762,70 @@ fn selected_brush_properties(ui: &mut egui::Ui, s: &mut Session, presets: &Prese
     if s.stylable_strokes().next().is_none() {
         return;
     }
-    section(ui, "Selected strokes");
-    ui.menu_button("Apply brush preset", |ui| {
-        for (label, textured) in [("Vector", false), ("Textured Vector", true)] {
-            ui.menu_button(label, |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(230.0)
-                    .show(ui, |ui| {
-                        for preset in brush_list(presets.list(PresetTool::Brush), textured) {
-                            if ui.button(&preset.name).clicked() {
-                                let settings = preset.settings;
-                                s.style_selected_strokes(|stroke| {
-                                    stroke.kind = symphony_core::stroke::StrokeKind::Brush;
-                                    stroke.min_width = settings.min_width;
-                                    stroke.max_width = settings.max_width;
-                                    stroke.texture = settings.texture;
-                                    stroke.tips = settings.tips;
-                                });
-                                ui.close();
+    form::section(ui, "selected-strokes", "Selected strokes", true, |ui| {
+        form::actions(ui, |ui| {
+            ui.menu_button("Apply brush preset", |ui| {
+                for (label, textured) in [("Vector", false), ("Textured Vector", true)] {
+                    ui.menu_button(label, |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(230.0)
+                            .show(ui, |ui| {
+                                for preset in brush_list(presets.list(PresetTool::Brush), textured)
+                                {
+                                    if ui.button(&preset.name).clicked() {
+                                        let settings = preset.settings;
+                                        s.style_selected_strokes(|stroke| {
+                                            stroke.kind = symphony_core::stroke::StrokeKind::Brush;
+                                            stroke.min_width = settings.min_width;
+                                            stroke.max_width = settings.max_width;
+                                            stroke.texture = settings.texture;
+                                            stroke.tips = settings.tips;
+                                        });
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    });
+                }
+            })
+            .response
+            .on_hover_text("Change the mark while keeping its path and palette colour.")
+        });
+        for (label, start) in [("Start tip", true), ("End tip", false)] {
+            let mut tips = s
+                .stylable_strokes()
+                .filter(|stroke| stroke.texture.is_none())
+                .map(|stroke| {
+                    if start {
+                        stroke.tips.start
+                    } else {
+                        stroke.tips.end
+                    }
+                });
+            let Some(first) = tips.next() else { continue };
+            let mut tip = tips.all(|tip| tip == first).then_some(first);
+            drop(tips);
+            if form::choice(
+                ui,
+                label,
+                None,
+                &mut tip,
+                &[(Some(Tip::Round), "Round"), (Some(Tip::Flat), "Flat")],
+            ) {
+                if let Some(tip) = tip {
+                    s.style_selected_strokes(|stroke| {
+                        if stroke.texture.is_none() {
+                            if start {
+                                stroke.tips.start = tip;
+                            } else {
+                                stroke.tips.end = tip;
                             }
                         }
                     });
-            });
-        }
-    })
-    .response
-    .on_hover_text("Change the mark while keeping its path and palette colour.");
-    for (label, start) in [("Start tip", true), ("End tip", false)] {
-        let mut tips = s
-            .stylable_strokes()
-            .filter(|stroke| stroke.texture.is_none())
-            .map(|stroke| {
-                if start {
-                    stroke.tips.start
-                } else {
-                    stroke.tips.end
                 }
-            });
-        let Some(first) = tips.next() else { continue };
-        let mut tip = tips.all(|tip| tip == first).then_some(first);
-        drop(tips);
-        hint(ui, label);
-        if widgets::segmented(
-            ui,
-            ("selected-tip", label),
-            &mut tip,
-            &[(Some(Tip::Round), "Round"), (Some(Tip::Flat), "Flat")],
-            false,
-        ) {
-            if let Some(tip) = tip {
-                s.style_selected_strokes(|stroke| {
-                    if stroke.texture.is_none() {
-                        if start {
-                            stroke.tips.start = tip;
-                        } else {
-                            stroke.tips.end = tip;
-                        }
-                    }
-                });
             }
         }
-    }
+    });
 }
 
 pub fn undo_history(ui: &mut egui::Ui, s: &mut Session) {
@@ -906,30 +908,52 @@ pub(super) fn rotation_3d(ui: &mut egui::Ui, s: &mut Session) {
     );
 }
 
+/// The tool's name and the manual section the header's "?" opens.
+fn tool_page(tool: Tool) -> (&'static str, &'static str, &'static str) {
+    match tool {
+        Tool::Select => ("Select", "drawing", "Select"),
+        Tool::Transform => ("Transform", "drawing", "Select"),
+        Tool::Brush => ("Brush", "drawing", "Brush"),
+        Tool::Line => ("Line", "drawing", "Line"),
+        Tool::Pencil => ("Pencil", "drawing", "Pencil"),
+        Tool::Eraser => ("Eraser", "drawing", "Eraser"),
+        Tool::Text => ("Text", "drawing", "Text"),
+        Tool::LineEditor => ("Line Editor", "drawing", "Line Editor"),
+        Tool::Paint => ("Paint", "colour", "Paint"),
+        Tool::CloseGap => ("Close Gap", "colour", "Close gaps"),
+        Tool::Dropper => ("Dropper", "colour", "Pick a colour"),
+        Tool::Hand => ("Hand", "workspace", "Navigate the canvas"),
+        Tool::Zoom => ("Zoom", "workspace", "Navigate the canvas"),
+    }
+}
+
 pub fn tool_properties(
     ui: &mut egui::Ui,
     s: &mut Session,
     presets: &mut Presets,
-    device: Option<&DeviceInfo>,
+    _device: Option<&DeviceInfo>,
 ) {
-    // Brush and Pencil: the name and stroke preview stay pinned at the top,
-    // so changing any setting below shows its effect right away.
-    if matches!(s.tool, Tool::Brush | Tool::Line | Tool::Pencil) {
-        let pencil = s.tool == Tool::Pencil;
-        padded(ui, |ui| {
-            section(ui, if pencil { "Pencil" } else { "Brush" });
+    // The header (and the Brush, Line and Pencil's stroke preview) stay
+    // pinned at the top, so changing any setting below shows its effect
+    // right away (D3.25).
+    let (title, page, heading) = tool_page(s.tool);
+    padded(ui, |ui| {
+        if form::header(ui, title, true) {
+            s.manual_request = Some((page, Some(symphony_manual::anchor(heading))));
+        }
+        if matches!(s.tool, Tool::Brush | Tool::Line | Tool::Pencil) {
             let pencil = s.tool == Tool::Pencil;
             let b = if pencil { s.pencil } else { s.brush };
             preview(ui, s, &b, pencil);
-        });
-        ui.separator();
-    }
+        }
+    });
+    ui.separator();
     // Long tool settings scroll instead of being cut off, and a soft fade
     // at an edge says there's more that way.
     let out = egui::ScrollArea::vertical()
         .id_salt("tool-properties")
         .auto_shrink([false, false])
-        .show(ui, |ui| tool_properties_body(ui, s, presets, device));
+        .show(ui, |ui| tool_properties_body(ui, s, presets));
     let view = out.inner_rect;
     let (offset, content) = (out.state.clamped_offset().y, out.content_size.y);
     let fade = 28.0_f32.min(view.height() * 0.25);
@@ -952,227 +976,173 @@ pub fn tool_properties(
     }
 }
 
-fn tool_properties_body(
-    ui: &mut egui::Ui,
-    s: &mut Session,
-    presets: &mut Presets,
-    device: Option<&DeviceInfo>,
-) {
-    padded(ui, |ui| {
-        match s.tool {
-            Tool::Brush => brush_controls(ui, s, presets, false),
-            Tool::Line => {
-                section(ui, "Line");
-                for shape in crate::session::LineShape::ALL {
-                    widgets::radio_value(ui, &mut s.line_shape, shape, shape.title());
-                }
-                hint(
-                    ui,
-                    if s.line_shape == crate::session::LineShape::Line {
-                        "Drag a straight line in the Brush's style. Hold Shift to snap to 22.5° steps, hold Alt to bend it into a curve."
-                    } else {
-                        "Drag from corner to corner, in the Brush's style. Hold Shift for a circle, square or equal-sided triangle, hold Alt to draw from the centre. The shape is closed, so Paint can fill it."
-                    },
-                );
-                ui.add_space(4.0);
-                brush_controls(ui, s, presets, false);
-            }
-            Tool::Pencil => brush_controls(ui, s, presets, true),
-            Tool::Text => text_controls(ui, s),
-            Tool::Eraser => {
-                section(ui, "Eraser");
-                let e = &mut s.eraser;
-                size_slider(ui, "Maximum size", &mut e.max_width, 120.0);
-                e.max_width = e.max_width.max(1.0);
-                size_slider(ui, "Minimum size", &mut e.min_width, 120.0);
-                e.min_width = e.min_width.min(e.max_width);
-                hint(ui, "Erases the lines and paint it passes over, on the current art layer unless the options below say otherwise. Pen pressure sets the size. The eraser end of your pen works with any tool.");
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    hint(ui, "Tip style");
-                    widgets::segmented(
-                        ui,
-                        "eraser-tip",
-                        &mut s.eraser_tip,
-                        &[(Tip::Round, "Round"), (Tip::Flat, "Flat")],
-                        false,
-                    );
-                });
-                hint(ui, "The shape left at the ends of a pencil line where you cut it. Brush lines and paint lose exactly the eraser's shape.");
-                ui.add_space(6.0);
-                widgets::checkbox(ui, &mut s.erase_all_art, "Apply to all art layers");
-                hint(ui, "Erase Line Art, Colour Art, Overlay and Underlay together, like Harmony's Apply to Line and Colour Art.");
-                widgets::checkbox(ui, &mut s.erase_all_layers, "Erase all layers");
-                hint(ui, "Erase through every visible layer under the eraser, not only the selected one.");
-                widgets::checkbox(ui, &mut s.erase_all_frames, "Erase all frames");
-                hint(ui, "Erase the same place in every drawing of the layer, not only the one at this frame.");
-            }
-            Tool::Select | Tool::Transform => {
-                let select = s.tool == Tool::Select;
-                section(ui, if select { "Select" } else { "Transform" });
-                if select {
-                    widgets::checkbox(ui, &mut s.cutter_mode, "Cutter")
-                        .on_hover_text("Draw a selection boundary to split the artwork and select the pieces inside.");
-                    widgets::checkbox(ui, &mut s.show_selected_points, "Show selected points");
-                    selected_brush_properties(ui, s, presets);
-                }
-
-                if !select {
-                    rotation_3d(ui, s);
-                }
-
-                widgets::segmented(
-                    ui,
-                    "select-mode",
-                    &mut s.marquee_mode,
-                    &[(false, "Lasso"), (true, "Marquee")],
-                    false,
-                );
-                hint(
-                    ui,
-                    "Hold Option/Alt to use the other mode for one selection.",
-                );
-                widgets::checkbox(ui, &mut s.easy_drag, "Easy drag");
-                hint(
-                    ui,
-                    "Drag the selection from anywhere inside its box, not only on the artwork.",
-                );
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Flip horizontal").clicked() {
-                        if select {
-                            s.flip_selection(true);
-                        } else {
-                            let l = s.selected;
-                            s.adjust_peg(l, |v| v.scale_x = -v.scale_x);
-                            s.end_gesture();
-                        }
-                    }
-                    if ui.button("Flip vertical").clicked() {
-                        if select {
-                            s.flip_selection(false);
-                        } else {
-                            let l = s.selected;
-                            s.adjust_peg(l, |v| v.scale_y = -v.scale_y);
-                            s.end_gesture();
-                        }
-                    }
-                });
-                if select {
-                    let n = s.selection.strokes.len();
-                    hint(
-                        ui,
-                        &format!("{n} stroke{} selected", if n == 1 { "" } else { "s" }),
-                    );
-                    if ui.add_enabled(n > 0, egui::Button::new("Delete")).clicked() {
-                        s.delete_selection();
-                    }
-                    let stencil = s.selected_stencil();
-                    let new_stencil = ui
-                        .add_enabled(
-                            stencil.is_some(),
-                            egui::Button::new("New thickness stencil"),
-                        )
-                        .on_hover_text("Save this pencil line's thickness as a Pencil preset")
-                        .on_disabled_hover_text("Select one pencil line first");
-                    if new_stencil.clicked() {
-                        if let Some(st) = stencil {
-                            let mut settings = s.pencil;
-                            settings.stencil = Some(st);
-                            let name = presets.add(PresetTool::Pencil, "Stencil", settings);
-                            s.notice = Some(format!("Added the pencil preset {name}"));
-                        }
-                    }
+/// Each tool's settings in the same order (D3.25): one line on how to use
+/// it, the settings changed most, then sections, then actions.
+fn tool_properties_body(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets) {
+    padded(ui, |ui| match s.tool {
+        Tool::Brush => brush_controls(ui, s, presets, false),
+        Tool::Pencil => brush_controls(ui, s, presets, true),
+        Tool::Line => {
+            use crate::session::LineShape;
+            form::how(
+                ui,
+                if s.line_shape == LineShape::Line {
+                    "Drag a line in the Brush's style. Shift snaps to 22.5° steps, Alt bends it into a curve."
                 } else {
-                    hint(ui, "Click artwork to pick its layer. Drag to move, corner handles to scale, just outside a corner to rotate. Auto-key records changes at the current frame.");
-                }
-            }
-            Tool::Paint => {
-                section(ui, "Paint");
-                for mode in [
-                    PaintMode::Paint,
-                    PaintMode::PaintUnpainted,
-                    PaintMode::Repaint,
-                    PaintMode::Unpaint,
-                ] {
-                    widgets::radio_value(ui, &mut s.paint_mode, mode, mode.title());
-                }
-                hint(ui, match s.paint_mode {
-                    PaintMode::Paint => "Fills a closed area, or recolours it if it's already painted. Click a line to recolour the line.",
-                    PaintMode::PaintUnpainted => "Fills only empty areas and leaves painted ones alone.",
+                    "Drag corner to corner in the Brush's style. Shift makes the sides equal, Alt draws from the centre."
+                },
+            );
+            let options = LineShape::ALL.map(|shape| (shape, shape.title()));
+            form::choice(
+                ui,
+                "Shape",
+                Some("Shapes are closed, so Paint can fill them."),
+                &mut s.line_shape,
+                &options,
+            );
+            brush_controls(ui, s, presets, false);
+        }
+        Tool::Text => text_controls(ui, s),
+        Tool::Eraser => {
+            form::how(
+                ui,
+                "Erases lines and paint it passes over. Pen pressure sets the size. The eraser end of your pen works with any tool.",
+            );
+            let e = &mut s.eraser;
+            size_slider(ui, "Maximum size", &mut e.max_width, 120.0);
+            e.max_width = e.max_width.max(1.0);
+            size_slider(ui, "Minimum size", &mut e.min_width, 120.0);
+            e.min_width = e.min_width.min(e.max_width);
+            form::choice(
+                ui,
+                "Tip",
+                Some("The shape left at the ends of a pencil line where you cut it. Brush lines and paint lose exactly the eraser's shape."),
+                &mut s.eraser_tip,
+                &[(Tip::Round, "Round"), (Tip::Flat, "Flat")],
+            );
+            form::section(ui, "eraser-reach", "Erase on", true, |ui| {
+                form::toggle(
+                    ui,
+                    &mut s.erase_all_art,
+                    "All art layers",
+                    Some("Line Art, Colour Art, Overlay and Underlay together, like Harmony's Apply to Line and Colour Art."),
+                );
+                form::toggle(
+                    ui,
+                    &mut s.erase_all_layers,
+                    "All layers",
+                    Some("Every visible layer under the eraser, not only the selected one."),
+                );
+                form::toggle(
+                    ui,
+                    &mut s.erase_all_frames,
+                    "All frames",
+                    Some("The same place in every drawing of the layer, not only the one at this frame."),
+                );
+            });
+        }
+        Tool::Select | Tool::Transform => select_controls(ui, s, presets),
+        Tool::Paint => {
+            form::how(
+                ui,
+                match s.paint_mode {
+                    PaintMode::Paint => {
+                        "Fills a closed area, or recolours it. Click a line to recolour the line."
+                    }
+                    PaintMode::PaintUnpainted => {
+                        "Fills only empty areas and leaves painted ones alone."
+                    }
                     PaintMode::Repaint => "Recolours only areas that are already painted.",
                     PaintMode::Unpaint => "Removes the colour from an area.",
-                });
-                widgets::checkbox(
-                    ui,
-                    &mut s.link_bucket_fills,
-                    "Keep new fills linked to lines",
-                )
-                .on_hover_text(
+                },
+            );
+            let options = [
+                PaintMode::Paint,
+                PaintMode::PaintUnpainted,
+                PaintMode::Repaint,
+                PaintMode::Unpaint,
+            ]
+            .map(|mode| (mode, mode.title()));
+            form::choice(ui, "Mode", None, &mut s.paint_mode, &options);
+            form::toggle(
+                ui,
+                &mut s.link_bucket_fills,
+                "Keep fills linked to lines",
+                Some(
                     "Refits the fill when its boundary moves or is reshaped with the Line Editor.",
-                );
-                ui.add_space(6.0);
-                widgets::checkbox(ui, &mut s.respect_protected, "Respect protected colours");
-                hint(
-                    ui,
-                    "Leaves colours marked as protected in the Colour view alone (Shift+S).",
-                );
-                widgets::checkbox(ui, &mut s.show_strokes, "Show strokes");
-                hint(ui, "Shows the invisible lines that close areas (K).");
+                ),
+            );
+            form::toggle(
+                ui,
+                &mut s.respect_protected,
+                "Respect protected colours",
+                Some("Leaves colours marked as protected in the Colour view alone (Shift+S)."),
+            );
+            form::toggle(
+                ui,
+                &mut s.show_strokes,
+                "Show strokes",
+                Some("Shows the invisible lines that close areas (K)."),
+            );
+        }
+        Tool::CloseGap => {
+            form::how(
+                ui,
+                "Draw a rough line near a gap: the two nearest line ends join with an invisible stroke, so the area can be painted.",
+            );
+            form::toggle(
+                ui,
+                &mut s.show_strokes,
+                "Show strokes",
+                Some("Shows the invisible lines that close areas (K)."),
+            );
+        }
+        Tool::LineEditor => {
+            use crate::session::LineSculpt;
+            form::how(
+                ui,
+                "Drag over lines to reshape them. Shift-drag selects points; then drag moves only those.",
+            );
+            let mut mode = if s.line_sculpt == LineSculpt::SmoothPressure {
+                LineSculpt::Smooth
+            } else {
+                s.line_sculpt
+            };
+            if form::choice(
+                ui,
+                "Mode",
+                Some("Thicken and Thin change local width without moving the path or changing pressure."),
+                &mut mode,
+                &[
+                    (LineSculpt::Push, "Push"),
+                    (LineSculpt::Smooth, "Smooth"),
+                    (LineSculpt::Thicken, "Thicken"),
+                    (LineSculpt::Thin, "Thin"),
+                ],
+            ) {
+                s.line_sculpt = mode;
+                s.line_points.clear();
             }
-            Tool::CloseGap => {
-                section(ui, "Close Gap");
-                hint(ui, "Draw a rough line near a gap. Symphony joins the two nearest line ends with an invisible stroke, so the area can be painted.");
-                widgets::checkbox(ui, &mut s.show_strokes, "Show strokes");
-            }
-            Tool::LineEditor => {
-                section(ui, "Line Editor");
-                use crate::session::LineSculpt;
-                let vertical = ui.available_width() < symphony_ui::adaptive::COMPACT_BELOW;
-                let mut mode = if s.line_sculpt == LineSculpt::SmoothPressure {
-                    LineSculpt::Smooth
-                } else {
-                    s.line_sculpt
-                };
-                if widgets::segmented(
+            if matches!(
+                s.line_sculpt,
+                LineSculpt::Smooth | LineSculpt::SmoothPressure
+            ) {
+                form::choice(
                     ui,
-                    "line-sculpt",
-                    &mut mode,
+                    "Smooth",
+                    None,
+                    &mut s.line_sculpt,
                     &[
-                        (LineSculpt::Push, "Push"),
-                        (LineSculpt::Smooth, "Smooth"),
-                        (LineSculpt::Thicken, "Thicken"),
-                        (LineSculpt::Thin, "Thin"),
+                        (LineSculpt::Smooth, "Path"),
+                        (LineSculpt::SmoothPressure, "Pressure"),
                     ],
-                    vertical,
-                ) {
-                    s.line_sculpt = mode;
-                    s.line_points.clear();
-                }
-
-                if matches!(
-                    s.line_sculpt,
-                    LineSculpt::Smooth | LineSculpt::SmoothPressure
-                ) {
-                    widgets::segmented(
-                        ui,
-                        "smooth-target",
-                        &mut s.line_sculpt,
-                        &[
-                            (LineSculpt::Smooth, "Path"),
-                            (LineSculpt::SmoothPressure, "Pressure"),
-                        ],
-                        false,
-                    );
-                }
-
-                size_slider(ui, "Radius", &mut s.line_edit_radius, 200.0);
-                s.line_edit_radius = s.line_edit_radius.max(1.0);
-                slider(ui, "Strength", &mut s.line_edit_strength, 0.05..=1.0);
-                hint(ui, "Drag over lines. Thicken and Thin change local width without moving the path or changing pressure.");
-                ui.add_space(4.0);
-                hint(ui, "Shift-drag to paint over points and select them. Then drag to move only those points.");
-                let n = s.line_points.len();
+                );
+            }
+            size_slider(ui, "Radius", &mut s.line_edit_radius, 200.0);
+            s.line_edit_radius = s.line_edit_radius.max(1.0);
+            slider(ui, "Strength", &mut s.line_edit_strength, 0.05..=1.0);
+            let n = s.line_points.len();
+            form::actions(ui, |ui| {
                 if ui
                     .add_enabled(
                         n > 0,
@@ -1182,38 +1152,123 @@ fn tool_properties_body(
                 {
                     s.line_points.clear();
                 }
-            }
-            Tool::Dropper => {
-                section(ui, "Dropper");
-                hint(ui, "Click a line or painted area to pick up its colour.");
-                #[cfg(target_os = "macos")]
+            });
+        }
+        Tool::Dropper => {
+            form::how(ui, "Click a line or painted area to pick up its colour.");
+            #[cfg(target_os = "macos")]
+            form::actions(ui, |ui| {
                 if ui.button("Pick colour from screen").clicked() {
                     crate::screen_colour::pick(ui.ctx(), s.key.clone());
                 }
-            }
-            Tool::Hand => {
-                section(ui, "Hand");
-                hint(
-                    ui,
-                    "Drag to pan. Hold Space with any tool to pan, Shift+Space to rotate.",
-                );
-            }
-            Tool::Zoom => {
-                section(ui, "Zoom");
-                hint(ui, "Click to zoom in, Option/Alt-click to zoom out. Pinch or Cmd/Ctrl+scroll also zoom.");
+            });
+        }
+        Tool::Hand => form::how(
+            ui,
+            "Drag to pan. Hold Space with any tool to pan, Shift+Space to rotate.",
+        ),
+        Tool::Zoom => form::how(
+            ui,
+            "Click to zoom in, Option/Alt-click to zoom out. Pinch or Cmd/Ctrl+scroll also zoom.",
+        ),
+    });
+}
+
+/// Select and Transform: how to use it, the mode, its options, then the
+/// actions on the selection.
+fn select_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets) {
+    let select = s.tool == Tool::Select;
+    form::how(
+        ui,
+        if select {
+            "Click or drag around artwork to select it, then drag, scale or rotate it. Option/Alt uses the other mode once."
+        } else {
+            "Click artwork to pick its layer. Drag to move, corner handles to scale, just outside a corner to rotate."
+        },
+    );
+    form::choice(
+        ui,
+        "Mode",
+        None,
+        &mut s.marquee_mode,
+        &[(false, "Lasso"), (true, "Marquee")],
+    );
+    if select {
+        form::toggle(
+            ui,
+            &mut s.cutter_mode,
+            "Cutter",
+            Some("Draw a boundary to split the artwork and select the pieces inside."),
+        );
+        form::toggle(
+            ui,
+            &mut s.show_selected_points,
+            "Show selected points",
+            None,
+        );
+    }
+    form::toggle(
+        ui,
+        &mut s.easy_drag,
+        "Easy drag",
+        Some("Drag the selection from anywhere inside its box, not only on the artwork."),
+    );
+    if !select {
+        rotation_3d(ui, s);
+    }
+    ui.add_space(4.0);
+    let n = s.selection.strokes.len();
+    if select {
+        form::value(
+            ui,
+            "Selected",
+            &format!("{n} stroke{}", if n == 1 { "" } else { "s" }),
+        );
+    }
+    form::actions(ui, |ui| {
+        for (label, horizontal) in [("Flip horizontal", true), ("Flip vertical", false)] {
+            if ui.button(label).clicked() {
+                if select {
+                    s.flip_selection(horizontal);
+                } else {
+                    let l = s.selected;
+                    s.adjust_peg(l, |v| {
+                        if horizontal {
+                            v.scale_x = -v.scale_x;
+                        } else {
+                            v.scale_y = -v.scale_y;
+                        }
+                    });
+                    s.end_gesture();
+                }
             }
         }
-        ui.add_space(12.0);
-        section(ui, "Tablet");
-        slider(ui, "Pressure response", &mut s.pressure_gamma, 0.3..=3.0);
-        hint(ui, "Lower makes light strokes heavier. 1.0 is linear.");
-        let text = match device {
-            Some(d) if d.in_proximity => "Pen in range",
-            Some(_) => "Pen input ready. Bring the pen near the tablet.",
-            None => "No pen support on this system yet. Using the mouse.",
-        };
-        hint(ui, text);
+        if select {
+            let stencil = s.selected_stencil();
+            let new_stencil = ui
+                .add_enabled(
+                    stencil.is_some(),
+                    egui::Button::new("New thickness stencil"),
+                )
+                .on_hover_text("Save this pencil line's thickness as a Pencil preset")
+                .on_disabled_hover_text("Select one pencil line first");
+            if new_stencil.clicked() {
+                if let Some(st) = stencil {
+                    let mut settings = s.pencil;
+                    settings.stencil = Some(st);
+                    let name = presets.add(PresetTool::Pencil, "Stencil", settings);
+                    s.notice = Some(format!("Added the pencil preset {name}"));
+                }
+            }
+            // Removing comes last (D3.21).
+            if ui.add_enabled(n > 0, egui::Button::new("Delete")).clicked() {
+                s.delete_selection();
+            }
+        }
     });
+    if select {
+        selected_brush_properties(ui, s, presets);
+    }
 }
 
 /// A colour chip edits the paint; its name selects the swatch for drawing.

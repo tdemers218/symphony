@@ -9,7 +9,7 @@ use std::sync::mpsc::{channel, Receiver};
 
 use eframe::egui::{self, Color32, Pos2, Sense, Stroke};
 use symphony_core::lab::{self, Lab, Light, Shape, Surface, RECIPE_MODES};
-use symphony_ui::{theme, widgets};
+use symphony_ui::{form, theme, widgets};
 
 use super::colour_picker as picker;
 use crate::session::Session;
@@ -328,13 +328,14 @@ fn picked_body(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
         ui.label(base_name);
     });
     let mut percent = state.opacity.unwrap_or(1.0) * 100.0;
-    if widgets::precise_slider(
+    if form::slider_row(
         ui,
+        "Opacity",
+        None,
         egui::Slider::new(&mut percent, 1.0..=100.0)
             .step_by(1.0)
             .fixed_decimals(0)
-            .suffix("%")
-            .text("Opacity"),
+            .suffix("%"),
     )
     .changed()
     {
@@ -436,16 +437,19 @@ fn light_controls(ui: &mut egui::Ui, light: &mut Light) {
                 ui.weak("Colour");
             });
             ui.spacing_mut().slider_width = 110.0;
-            widgets::precise_slider(
+            form::slider_row(
                 ui,
-                egui::Slider::new(&mut light.strength, 0.0..=2.0).text("Strength"),
+                "Strength",
+                None,
+                egui::Slider::new(&mut light.strength, 0.0..=2.0),
             );
-            widgets::precise_slider(
+            form::slider_row(
                 ui,
+                "Height",
+                None,
                 egui::Slider::new(&mut light.height, 0.0..=90.0)
                     .step_by(1.0)
-                    .suffix("°")
-                    .text("Height"),
+                    .suffix("°"),
             );
         });
     });
@@ -542,12 +546,13 @@ fn surroundings(ui: &mut egui::Ui, lab: &mut Lab, last: &mut Option<lab::Picture
         lab.picture = Some(chosen.clone());
         *last = Some(chosen);
     }
-    widgets::precise_slider(
+    form::slider_row(
         ui,
+        "Turn",
+        None,
         egui::Slider::new(&mut lab.picture_turn, -180.0..=180.0)
             .step_by(1.0)
-            .suffix("°")
-            .text("Turn"),
+            .suffix("°"),
     )
     .on_hover_text("Turn the picture around the object, to move its lights and horizon");
     if let Some(problem) = lab.picture.as_ref().and_then(pictures::problem) {
@@ -581,7 +586,7 @@ fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState, open: bool
             });
             if lab.bands >= 2 {
                 let mut tones = lab.bands;
-                widgets::precise_slider(ui, egui::Slider::new(&mut tones, 2..=5).text("Tones"));
+                form::slider_row(ui, "Tones", None, egui::Slider::new(&mut tones, 2..=5));
                 lab.bands = tones;
             }
 
@@ -597,22 +602,27 @@ fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState, open: bool
                         lab.object = [r, g, b];
                     }
                 });
-                widgets::precise_slider(
+                form::slider_row(
                     ui,
-                    egui::Slider::new(&mut lab.highlight, 0.0..=1.0).text("Highlight"),
+                    "Highlight",
+                    None,
+                    egui::Slider::new(&mut lab.highlight, 0.0..=1.0),
                 );
-                widgets::precise_slider(
+                form::slider_row(
                     ui,
-                    egui::Slider::new(&mut lab.gloss, 0.0..=1.0).text("Gloss"),
+                    "Gloss",
+                    None,
+                    egui::Slider::new(&mut lab.gloss, 0.0..=1.0),
                 );
                 // Named at its ends, since 0 and 100 are the finishes people
                 // know: matte paint and chrome.
                 let mut percent = lab.reflection * 100.0;
-                if widgets::precise_slider(
+                if form::slider_row(
                     ui,
+                    "Reflection",
+                    None,
                     egui::Slider::new(&mut percent, 0.0..=100.0)
                         .step_by(1.0)
-                        .text("Reflection")
                         .custom_formatter(|v, _| match v.round() as i32 {
                             0 => "Matte".to_owned(),
                             100 => "Chrome".to_owned(),
@@ -658,17 +668,21 @@ fn controls(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState, open: bool
                     picker::rgb(ui, &mut lab.ambient)
                         .on_hover_text("Sky colour: light from all around");
                     ui.spacing_mut().slider_width = 110.0;
-                    widgets::precise_slider(
+                    form::slider_row(
                         ui,
-                        egui::Slider::new(&mut lab.ambient_strength, 0.0..=1.0).text("Sky light"),
+                        "Sky light",
+                        None,
+                        egui::Slider::new(&mut lab.ambient_strength, 0.0..=1.0),
                     );
                 });
                 ui.horizontal(|ui| {
                     picker::rgb(ui, &mut lab.floor).on_hover_text("Floor colour");
                     ui.spacing_mut().slider_width = 110.0;
-                    widgets::precise_slider(
+                    form::slider_row(
                         ui,
-                        egui::Slider::new(&mut lab.bounce, 0.0..=1.0).text("Bounce"),
+                        "Bounce",
+                        None,
+                        egui::Slider::new(&mut lab.bounce, 0.0..=1.0),
                     )
                     .on_hover_text("Light the floor throws back up onto the object");
                 });

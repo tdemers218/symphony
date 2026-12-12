@@ -14,7 +14,7 @@ use crate::session::Session;
 
 const CABLE_WIDTH: f32 = 2.0;
 const ACTIVE_CABLE_WIDTH: f32 = 2.4;
-use symphony_ui::{theme, widgets};
+use symphony_ui::{form, theme, widgets};
 
 /// Node corner radius at 100% zoom: well rounded, scaled with zoom.
 const NODE_RADIUS: f32 = 9.0;
@@ -966,12 +966,11 @@ fn filter_form(ui: &mut egui::Ui, filter: &mut Filter, invert_matte: &mut bool) 
         text: &str,
         suffix: &str,
     ) -> egui::Response {
-        widgets::precise_slider(
+        form::slider_row(
             ui,
-            egui::Slider::new(value, range)
-                .step_by(step)
-                .text(text)
-                .suffix(suffix),
+            text,
+            None,
+            egui::Slider::new(value, range).step_by(step).suffix(suffix),
         )
     }
     let radius = |ui: &mut egui::Ui, r: &mut f32| slider(ui, r, 0.0..=128.0, 0.1, "Radius", " px");
@@ -1102,11 +1101,11 @@ fn filter_form(ui: &mut egui::Ui, filter: &mut Filter, invert_matte: &mut bool) 
             slider(ui, radius, 0.0..=16.0, 0.5, "Radius", " px");
         }
         Filter::Pixelate { factor } => {
-            widgets::precise_slider(
+            form::slider_row(
                 ui,
-                egui::Slider::new(factor, 0.001..=1.0)
-                    .logarithmic(true)
-                    .text("Factor"),
+                "Factor",
+                None,
+                egui::Slider::new(factor, 0.001..=1.0).logarithmic(true),
             );
             hint(ui, "The tile size, as a share of the picture's width.");
         }
@@ -1363,12 +1362,11 @@ fn height_form(ui: &mut egui::Ui, hm: &mut symphony_core::height::HeightMap) {
                   step: f64,
                   text: &str,
                   suffix: &str| {
-        widgets::precise_slider(
+        form::slider_row(
             ui,
-            egui::Slider::new(value, range)
-                .step_by(step)
-                .text(text)
-                .suffix(suffix),
+            text,
+            None,
+            egui::Slider::new(value, range).step_by(step).suffix(suffix),
         )
     };
     property_row(ui, "Source", |ui| {
@@ -1479,12 +1477,11 @@ fn distort_form(ui: &mut egui::Ui, d: &mut symphony_core::distort::Distort) {
         text: &str,
         suffix: &str,
     ) -> egui::Response {
-        widgets::precise_slider(
+        form::slider_row(
             ui,
-            egui::Slider::new(value, range)
-                .step_by(step)
-                .text(text)
-                .suffix(suffix),
+            text,
+            None,
+            egui::Slider::new(value, range).step_by(step).suffix(suffix),
         )
     }
     fn centre(ui: &mut egui::Ui, c: &mut [f32; 2]) {
@@ -1659,12 +1656,11 @@ fn blur_mode_form(ui: &mut egui::Ui, mode: &mut BlurMode) {
                   step: f64,
                   text: &str,
                   suffix: &str| {
-        widgets::precise_slider(
+        form::slider_row(
             ui,
-            egui::Slider::new(value, range)
-                .step_by(step)
-                .text(text)
-                .suffix(suffix),
+            text,
+            None,
+            egui::Slider::new(value, range).step_by(step).suffix(suffix),
         )
     };
     match mode {
@@ -1772,19 +1768,9 @@ fn hint(ui: &mut egui::Ui, text: &str) {
     );
 }
 
+/// The shared settings row (DESIGN D3.26), as in Tool Properties.
 fn property_row<R>(ui: &mut egui::Ui, label: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let text = egui::RichText::new(label).color(theme::TEXT_SECONDARY);
-    if ui.available_width() >= symphony_ui::adaptive::COMPACT_BELOW {
-        ui.horizontal(|ui| {
-            ui.add_sized([116.0, 24.0], egui::Label::new(text).truncate())
-                .on_hover_text(label);
-            control(ui)
-        })
-        .inner
-    } else {
-        ui.label(text);
-        control(ui)
-    }
+    form::row(ui, label, None, control)
 }
 
 /// Keep box selection away from the cards and their connection targets.
@@ -2373,7 +2359,7 @@ fn shake_form(
         false,
     );
     let number = |ui: &mut egui::Ui, label: &str, v: &mut f32, range, step: f64| {
-        widgets::precise_slider(ui, egui::Slider::new(v, range).step_by(step).text(label))
+        form::slider_row(ui, label, None, egui::Slider::new(v, range).step_by(step))
     };
     match sh.style {
         ShakeStyle::Shake => {
@@ -3038,11 +3024,11 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                         }
                     ));
                     ui.add_enabled_ui(warp.mesh.is_none(), |ui| {
-                        widgets::precise_slider(
+                        form::slider_row(
                             ui,
-                            egui::Slider::new(&mut warp.density, 6.0..=120.0)
-                                .text("Mesh detail")
-                                .suffix(" px"),
+                            "Mesh detail",
+                            None,
+                            egui::Slider::new(&mut warp.density, 6.0..=120.0).suffix(" px"),
                         )
                         .on_hover_text("Smaller triangles bend more finely.");
                     });
@@ -3131,11 +3117,12 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                 egui::CollapsingHeader::new(format!("Lens · {:.1}°", *fov))
                     .id_salt("camera-lens")
                     .show(ui, |ui| {
-                        widgets::precise_slider(
+                        form::slider_row(
                             ui,
+                            "Horizontal FOV",
+                            None,
                             egui::Slider::new(fov, 20.0..=120.0)
                                 .step_by(0.1)
-                                .text("Horizontal FOV")
                                 .suffix("°"),
                         );
                     });
@@ -3171,11 +3158,12 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
             };
             // A motion trail has no radius: it blends earlier poses.
             if !matches!(mode, BlurMode::Trail { .. }) {
-                widgets::precise_slider(
+                form::slider_row(
                     ui,
+                    label,
+                    None,
                     egui::Slider::new(radius, 0.0..=128.0)
                         .step_by(0.1)
-                        .text(label)
                         .suffix(suffix),
                 );
             }
@@ -3204,11 +3192,11 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
             );
         }
         NodeKind::Effect(Effect::Grain { amount, seed }) => {
-            widgets::precise_slider(
+            form::slider_row(
                 ui,
-                egui::Slider::new(amount, 0.0..=1.0)
-                    .step_by(0.01)
-                    .text("Amount"),
+                "Amount",
+                None,
+                egui::Slider::new(amount, 0.0..=1.0).step_by(0.01),
             );
             property_row(ui, "Seed", |ui| {
                 ui.add_sized([84.0, 24.0], egui::DragValue::new(seed))
@@ -3231,11 +3219,12 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                     }
                 });
             let mut percent = *amount * 100.0;
-            if widgets::precise_slider(
+            if form::slider_row(
                 ui,
+                "Opacity",
+                None,
                 egui::Slider::new(&mut percent, 0.0..=100.0)
                     .step_by(1.0)
-                    .text("Opacity")
                     .suffix("%"),
             )
             .changed()
@@ -3250,11 +3239,12 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
         }
         NodeKind::Effect(Effect::Opacity { amount }) => {
             let mut percent = *amount * 100.0;
-            if widgets::precise_slider(
+            if form::slider_row(
                 ui,
+                "Opacity",
+                None,
                 egui::Slider::new(&mut percent, 0.0..=100.0)
                     .step_by(1.0)
-                    .text("Opacity")
                     .suffix("%"),
             )
             .changed()
@@ -3269,11 +3259,12 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                 super::colour_picker::swatch(ui, &mut gradient.end);
                 ui.label("End");
             });
-            widgets::precise_slider(
+            form::slider_row(
                 ui,
+                "Angle",
+                None,
                 egui::Slider::new(&mut gradient.angle, 0.0..=360.0)
                     .step_by(0.1)
-                    .text("Angle")
                     .suffix("°"),
             );
         }
@@ -3357,21 +3348,15 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
     let changed =
         (draft.node != draft.initial || camera_changed) && !draft.node.name.trim().is_empty();
     let keyed = s.doc.graph.has_key(draft.id, s.frame);
-    let has_staged_controls = !matches!(
-        draft.node.kind,
-        NodeKind::Peg(_)
-            | NodeKind::Skeleton(_)
-            | NodeKind::Bone(_)
-            | NodeKind::MeshWarp(_)
-            | NodeKind::Chart(_)
-    );
     // A chart's timing lives in its points, not in node keys.
     let keyable = !matches!(draft.node.kind, NodeKind::Chart(_));
+    // Every node applies its edits as you make them (D3.15): once the
+    // pointer is up and no field is being typed in, so a drag or a typed
+    // name is one undo step.
+    let busy = ui.input(|i| i.pointer.any_down()) || ui.memory(|m| m.focused().is_some());
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
-        if (has_staged_controls || changed)
-            && widgets::primary_button(ui, "Apply changes", changed).clicked()
-        {
+        if changed && !busy {
             let animatable_changed = draft.node.enabled != draft.initial.enabled
                 || draft.node.kind != draft.initial.kind
                 || camera_changed;
@@ -3388,7 +3373,7 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
         if ui
             .add_enabled(
                 !draft.node.name.trim().is_empty(),
-                egui::Button::new(if keyed { "Update key" } else { "Set key" }),
+                egui::Button::new("Set Keyframe"),
             )
             .on_hover_text(format!("Frame {}", s.frame))
             .clicked()
@@ -3396,7 +3381,7 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
             apply_properties(s, draft, true, false);
         }
         if ui
-            .add_enabled(keyed, egui::Button::new("Delete key"))
+            .add_enabled(keyed, egui::Button::new("Delete Keyframe"))
             .clicked()
         {
             apply_properties(s, draft, false, true);
@@ -3413,7 +3398,6 @@ fn chart_form(
     id: NodeId,
 ) {
     use symphony_core::chart::Role;
-    property_heading(ui, "Smart Chart");
     property_row(ui, "Colour", |ui| {
         let shown = super::chart_edit::colour(chart, id);
         let mut rgb = [shown.r(), shown.g(), shown.b()];

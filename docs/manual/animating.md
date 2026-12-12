@@ -70,7 +70,7 @@ of those is selected; see [Rigs and deformers](rigging.md) and
 
 A key stores a value on a frame. Between keys, Symphony interpolates.
 
-- **Set a key**: select the node and click **Set key** in Node Properties,
+- **Set a key**: select the node and click **Set Keyframe** in Node Properties,
   or press `K` over the Timeline, or click the diamond button in the
   Timeline. On a frame that already has a key on that track, the button
   removes it.
@@ -91,7 +91,7 @@ The **Function** view shows the selected layer's animation curves.
 
 1. Tick a function on the left, such as **Position X**, to show its curve.
 2. Click a key to select it. Drag it to change its frame or value.
-3. Double-click a curve to add a key there, or click **Add key** to key
+3. Double-click a curve to add a key there, or click **Set Keyframe** to key
    the current frame.
 4. Choose how the segment after a key moves:
 

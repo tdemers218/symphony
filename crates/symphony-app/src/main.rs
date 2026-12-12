@@ -3330,8 +3330,19 @@ impl SymphonyApp {
                 .as_ref()
                 .is_some_and(|(_, since)| now - since > HOLD + 0.4);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if device.is_some_and(|pen| pen.in_proximity) {
-                    dense(ui, "Pen in range".into(), theme::STATE_OK);
+                // The pen's state lives here, in one place (D3.19).
+                match device {
+                    Some(pen) if pen.in_proximity => {
+                        dense(ui, "Pen in range".into(), theme::STATE_OK);
+                    }
+                    Some(_) => {}
+                    None => {
+                        dense(
+                            ui,
+                            "No pen support: using the mouse".into(),
+                            theme::TEXT_SECONDARY,
+                        );
+                    }
                 }
 
                 // Activity area (D17.5): background work stays visible.
@@ -5316,6 +5327,11 @@ impl eframe::App for SymphonyApp {
             self.s.use_screen_colour(rgb);
         }
         self.assisted_tools(ui.ctx());
+        // A panel's "?" asked for its manual section (DESIGN D3.25).
+        if let Some((page, anchor)) = self.s.manual_request.take() {
+            self.manual.open(page, anchor);
+            self.show_manual(ui.ctx());
+        }
         // Devices' messages wake the app (a repaint) when they arrive.
         for request in self.remote.poll(&mut self.s, &self.presets) {
             self.remote_request(ui.ctx(), request);

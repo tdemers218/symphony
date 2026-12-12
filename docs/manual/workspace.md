@@ -47,6 +47,13 @@ Open any view from the **Windows** menu.
 | Reference Board | Pictures and notes to work from, saved with the scene. See [Reference board](#reference-board). |
 | Library | **Planned**: templates and symbols. |
 
+Tool Properties, Node Properties, Preferences and the Colour Lab are laid
+out the same way: the name of what you're editing at the top, with a
+**?** that opens this manual at that tool or node; one line on how to use
+it; the settings you change most; then sections you can fold. Rest the
+pointer on a setting's name to see what it does. Changes apply as you
+make them, and each one undoes in one step.
+
 ## Reference board
 
 **Windows → Reference Board** opens a board for the pictures you work

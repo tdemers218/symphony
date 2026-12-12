@@ -581,6 +581,9 @@ pub struct Session {
     pub text_style: crate::vector_import::TextStyle,
     /// Last action, for the status bar ("Undo Brush stroke").
     pub notice: Option<String>,
+    /// A panel's "?" asked for the manual at this page and section; the
+    /// app opens it on the next frame.
+    pub manual_request: Option<(&'static str, Option<String>)>,
 }
 
 fn new_key() -> String {
@@ -698,6 +701,7 @@ impl Session {
             text_style: Default::default(),
             animate: true,
             notice: None,
+            manual_request: None,
         }
     }
 

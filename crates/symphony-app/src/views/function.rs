@@ -144,7 +144,7 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &Peg
         // Add a key at the current frame to the selected function, or to
         // every shown function when none is selected.
         if ui
-            .button("Add key")
+            .button("Set Keyframe")
             .on_hover_text("Add a key at the current frame to the selected function, or to every shown function")
             .clicked()
         {
@@ -165,7 +165,7 @@ fn toolbar(ui: &mut egui::Ui, s: &mut Session, st: &mut FunctionState, peg: &Peg
         }
         let sel = st.selected;
         if ui
-            .add_enabled(sel.is_some(), egui::Button::new("Delete key"))
+            .add_enabled(sel.is_some(), egui::Button::new("Delete Keyframe"))
             .clicked()
         {
             if let Some((param, f)) = sel {

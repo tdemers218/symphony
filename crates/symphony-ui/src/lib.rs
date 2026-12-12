@@ -3,6 +3,7 @@
 
 pub mod adaptive;
 pub mod feedback;
+pub mod form;
 pub mod icons;
 pub mod motion;
 pub mod theme;

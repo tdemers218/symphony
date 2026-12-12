@@ -10,14 +10,13 @@ Symphony reads the pen directly: pressure, tilt, and the eraser end.
 | Windows | Yes, new, untested | Through Windows Ink, which Wacom, XP-Pen, Huion and Surface pens use on Windows 8 and later: pressure, tilt, rotation, the side button and the eraser end. Tablets that only offer Wintab (older drivers) still work as a mouse. New in the next preview and not yet tried on a real tablet: please report how yours behaves. |
 | Linux | Yes, new | On Wayland (the `tablet-v2` protocol) and X11 (XInput2). New in 0.1.0 preview 4: please report any tablet that doesn't work. |
 
-**Tool Properties** shows the pen's state under **Tablet**: "Pen in
-range" while the pen is near the tablet, or "No pen support on this system
-yet. Using the mouse."
+The status bar shows the pen's state at its right end: "Pen in range"
+while the pen is near the tablet, or "No pen support: using the mouse" on
+a system Symphony can't read a pen on yet.
 
 ## Tune the pen
 
-- **Pen pressure response** (**Tool Properties → Tablet**, or
-  **Preferences → Drawing**): lower values make light strokes heavier; 1.0
+- **Pen pressure response** (**Preferences → Drawing**): lower values make light strokes heavier; 1.0
   is linear. Lower it if you press lightly and lines come out thin.
 - **Minimum size** and **Maximum size** on each brush set the width range
   that pressure moves through.

@@ -1,0 +1,234 @@
+//! The pieces every settings panel is made of (docs/DESIGN.md §3.5):
+//! a header naming what's edited, rows with the label on the left and the
+//! control on the right, and sections that fold. Tool Properties, Node
+//! Properties, Preferences and the Colour Lab all use these, so a setting
+//! looks and sits the same wherever it appears.
+
+use crate::adaptive::Fit;
+use crate::{theme, widgets};
+
+/// The label column's width in a row (D3.26).
+pub const LABEL_WIDTH: f32 = 104.0;
+
+/// The panel's header: what this panel edits, in the heading size (D3.25),
+/// with a "?" that opens its manual section. Returns true when "?" was
+/// clicked.
+pub fn header(ui: &mut egui::Ui, title: &str, help: bool) -> bool {
+    let mut asked = false;
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(title)
+                .font(egui::FontId::proportional(theme::SIZE_HEADING))
+                .color(theme::TEXT_PRIMARY),
+        );
+        if help {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                asked = ui
+                    .small_button("?")
+                    .on_hover_text(format!("Open the manual at {title}"))
+                    .clicked();
+            });
+        }
+    });
+    ui.add_space(2.0);
+    asked
+}
+
+/// One short line under the header saying what the tool or mode does, or
+/// how to use it on the canvas (D3.28). Wraps; never cut off.
+pub fn how(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .font(theme::dense())
+            .color(theme::TEXT_SECONDARY),
+    );
+    ui.add_space(4.0);
+}
+
+/// A section with a heading that folds (D3.29). Egui remembers whether it's
+/// open by `id`, so a folded section stays folded.
+pub fn section<R>(
+    ui: &mut egui::Ui,
+    id: &str,
+    title: &str,
+    default_open: bool,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    ui.add_space(6.0);
+    egui::CollapsingHeader::new(
+        egui::RichText::new(title)
+            .font(theme::body())
+            .color(theme::TEXT_PRIMARY),
+    )
+    .id_salt(("form-section", id))
+    .default_open(default_open)
+    .show(ui, add)
+    .body_returned
+}
+
+/// A row: the label in the left column and the control on the right; in a
+/// compact panel the label sits above (D3.26). `help` shows when the
+/// pointer rests on the label; it repeats the manual, never replaces it.
+pub fn row<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    help: Option<&str>,
+    control: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    labelled_row(ui, label, help, |ui, _| control(ui))
+}
+
+/// [`row`], also handing the control the label's id, so a control without
+/// its own words can be named by it for screen readers (`labelled_by`).
+pub fn labelled_row<R>(
+    ui: &mut egui::Ui,
+    label: &str,
+    help: Option<&str>,
+    control: impl FnOnce(&mut egui::Ui, egui::Id) -> R,
+) -> R {
+    let text = egui::RichText::new(label).color(theme::TEXT_SECONDARY);
+    let tip = help.unwrap_or(label);
+    if Fit::of(ui) == Fit::Compact {
+        let id = ui
+            .add(egui::Label::new(text).sense(egui::Sense::hover()))
+            .on_hover_text(tip)
+            .id;
+        // Side by side, wrapping only when they don't fit (Bold, Italic).
+        let out = ui.horizontal_wrapped(|ui| control(ui, id)).inner;
+        ui.add_space(2.0);
+        out
+    } else {
+        ui.horizontal(|ui| {
+            // Left-aligned in a fixed column, so every row's controls line up.
+            let id = ui
+                .allocate_ui_with_layout(
+                    egui::vec2(LABEL_WIDTH, 22.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(LABEL_WIDTH);
+                        ui.add(
+                            egui::Label::new(text)
+                                .truncate()
+                                .sense(egui::Sense::hover()),
+                        )
+                        .on_hover_text(tip)
+                        .id
+                    },
+                )
+                .inner;
+            control(ui, id)
+        })
+        .inner
+    }
+}
+
+/// A slider row: the slider and its value box, named by the row's label.
+pub fn slider_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    help: Option<&str>,
+    slider: egui::Slider<'_>,
+) -> egui::Response {
+    labelled_row(ui, label, help, |ui, id| {
+        // Past a point a longer track only adds travel: wide panels stop it.
+        ui.spacing_mut().slider_width = (ui.available_width() - 64.0).clamp(60.0, 360.0);
+        widgets::precise_slider(ui, slider).labelled_by(id)
+    })
+}
+
+/// A number with a slider and its value at the end (D3.27). `clamp`
+/// decides whether typing may go past the track.
+pub fn slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    help: Option<&str>,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    clamp: bool,
+) -> egui::Response {
+    let step = f64::from((range.end() - range.start()) / 200.0);
+    slider_row(
+        ui,
+        label,
+        help,
+        egui::Slider::new(value, range)
+            .step_by(step)
+            .clamping(if clamp {
+                egui::SliderClamping::Edits
+            } else {
+                egui::SliderClamping::Never
+            }),
+    )
+}
+
+/// A short set of exclusive choices (D3.27): a segmented switch in the
+/// control column; it stacks in a compact panel.
+pub fn choice<T: PartialEq + Copy>(
+    ui: &mut egui::Ui,
+    label: &str,
+    help: Option<&str>,
+    current: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    row(ui, label, help, |ui| {
+        // Stack the choices only when they don't fit on one line.
+        let needed: f32 = options
+            .iter()
+            .map(|(_, text)| {
+                ui.painter()
+                    .layout_no_wrap((*text).to_owned(), theme::body(), theme::TEXT_PRIMARY)
+                    .size()
+                    .x
+                    + 18.0
+            })
+            .sum();
+        let stacked = needed > ui.available_width();
+        widgets::segmented(ui, ("form-choice", label), current, options, stacked)
+    })
+}
+
+/// An on/off setting: a checkbox lined up with the controls column, so its
+/// words read like the other rows' controls (D3.27).
+pub fn toggle(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: &str,
+    help: Option<&str>,
+) -> egui::Response {
+    let indent = if Fit::of(ui) == Fit::Compact {
+        0.0
+    } else {
+        LABEL_WIDTH + ui.spacing().item_spacing.x
+    };
+    ui.horizontal(|ui| {
+        ui.add_space(indent);
+        let r = widgets::checkbox(ui, value, label);
+        match help {
+            Some(h) => r.on_hover_text(h),
+            None => r,
+        }
+    })
+    .inner
+}
+
+/// Buttons that act on what the panel edits, on one row lined up with the
+/// controls (D3.25).
+pub fn actions<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let indent = if Fit::of(ui) == Fit::Compact {
+        0.0
+    } else {
+        LABEL_WIDTH + ui.spacing().item_spacing.x
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(indent);
+        add(ui)
+    })
+    .inner
+}
+
+/// A read-only value: label and text, laid out like any row.
+pub fn value(ui: &mut egui::Ui, label: &str, text: &str) {
+    row(ui, label, None, |ui| {
+        ui.add(egui::Label::new(egui::RichText::new(text).color(theme::TEXT_PRIMARY)).truncate());
+    });
+}
