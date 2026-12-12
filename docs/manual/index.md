@@ -23,7 +23,7 @@ preview build. Anything that isn't built yet is marked **Planned**, and
 | Rig a character with bones | [Rigs and deformers](rigging.md) |
 | Plan motion with timing charts | [Smart Charts](smart-charts.md) |
 | Add effects or build the node graph | [Node view and effects](nodes.md) |
-| Write your own effect, or have an assistant write it | [Code nodes](nodes.md#code-nodes) |
+| Write your own effect | [Code nodes](nodes.md#code-nodes) |
 | Find and share node groups and tools | [Extra tools](workspace.md#extra-tools) |
 | See what Symphony has that Harmony doesn't | [Only in Symphony](harmony.md#only-in-symphony) |
 | Bring files in or render a movie | [Import and export](import-export.md) |

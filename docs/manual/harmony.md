@@ -85,7 +85,7 @@ and shows where they are.
   two-bone smart joints and stretchy bones. See [Rigs](rigging.md).
 - **Code nodes**: write your own effect in a GLSL-like language, with
   keyable settings, a panel laid out by its comments and handles on the
-  picture, or have your own assistant write it. See
+  picture. See
   [Code nodes](nodes.md#code-nodes).
 - **Extra tools**: find, install and share node groups and code nodes
   published on GitHub. See [Extra tools](workspace.md#extra-tools).
