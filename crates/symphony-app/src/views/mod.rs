@@ -1,5 +1,6 @@
 pub mod camera;
 pub mod chart_edit;
+mod code_editor;
 pub mod colour_lab;
 pub mod colour_picker;
 pub mod dynamics_editor;

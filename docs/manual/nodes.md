@@ -167,6 +167,28 @@ Code can't reach files, the network or anything outside the picture,
 and every loop has a ceiling, so a node someone shares can only change
 pixels.
 
+### The editor
+
+- **Colours** tell words apart: keywords, types, functions, built-in
+  values, your settings (uniforms), numbers and comments. Lines are
+  numbered.
+- **Mistakes** are underlined in red and their line number turns red.
+  Click the message above the code to put the cursor on it. A misspelt
+  name suggests the one you meant ("Did you mean sample?").
+- **Completion**: typing a name lists what fits, your own names first.
+  **Tab** or **Enter** takes the highlighted one, the arrows move, `Esc`
+  closes. **Ctrl+Space** lists names before you type.
+- **Help**: rest the pointer on a name to see what it is. While typing a
+  call, the line under the code shows what it takes, with the value
+  you're on in white.
+- **Typing**: **Enter** keeps the indent (one step more after `{`), and
+  `}` steps back out. **Tab** and **Shift+Tab** move the selected lines
+  in and out. **Cmd+/** (Ctrl+/ on Windows and Linux) comments lines out
+  or back in.
+- **Insert** lists every built-in by kind (Picture, Colour, Numbers,
+  Vectors, Noise…) with what it does; picking one types it at the
+  cursor. **Tidy** re-indents the whole code by its braces.
+
 ### The language
 
 ```glsl

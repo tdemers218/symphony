@@ -18,6 +18,8 @@
 //! or the system, and every loop has a ceiling, so code someone shares can
 //! only ever change pixels.
 
+pub mod tools;
+
 use std::fmt;
 use std::sync::Arc;
 
@@ -444,6 +446,20 @@ impl<'s> Compiler<'s> {
     fn here(&self) -> (usize, usize) {
         let t = &self.toks[self.at];
         (t.line, t.column)
+    }
+
+    /// Names in reach here, for "did you mean" after a typo.
+    fn known_names(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .scopes
+            .iter()
+            .flatten()
+            .map(|l| l.name.clone())
+            .chain(self.uniforms.iter().map(|u| u.name.clone()))
+            .chain(self.funcs.iter().map(|f| f.name.clone()))
+            .collect();
+        out.extend(tools::HELP.iter().map(|h| h.name.to_owned()));
+        out
     }
 
     fn fail<T>(&self, message: impl Into<String>) -> R<T> {
@@ -1174,6 +1190,11 @@ impl<'s> Compiler<'s> {
                     });
                 }
                 if self.is("(") {
+                    // A call that doesn't fit points at its name.
+                    let named = {
+                        let t = &self.toks[self.at - 1];
+                        (t.line, t.column)
+                    };
                     self.next();
                     let mut args = Vec::new();
                     if !self.is(")") {
@@ -1185,7 +1206,11 @@ impl<'s> Compiler<'s> {
                         }
                     }
                     self.expect(")")?;
-                    return self.call(&name, args);
+                    return self.call(&name, args).map_err(|e| Error {
+                        line: named.0,
+                        column: named.1,
+                        ..e
+                    });
                 }
                 if let Some((slot, ty)) = self.lookup(&name) {
                     return Ok(Expr {
@@ -1225,7 +1250,10 @@ impl<'s> Compiler<'s> {
                 };
                 match global {
                     Some((ty, f)) => Ok(Expr { ty, f }),
-                    None => self.fail(format!("{name} isn't defined.")),
+                    None => self.fail(format!(
+                        "{name} isn't defined.{}",
+                        tools::did_you_mean(&name, &self.known_names())
+                    )),
                 }
             }
             _ => self.fail("Expected a value here."),
@@ -1530,7 +1558,10 @@ impl<'s> Compiler<'s> {
                     }),
                 })
             }
-            _ => self.fail(format!("{name}(…) isn't a function Symphony knows.")),
+            _ => self.fail(format!(
+                "{name}(…) isn't a function Symphony knows.{}",
+                tools::did_you_mean(name, &self.known_names())
+            )),
         }
     }
 }

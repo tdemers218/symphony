@@ -2128,7 +2128,7 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
 pub fn windows(ctx: &egui::Context, s: &mut Session, state: &mut NodeViewState) {
     properties(ctx, s, state);
     preview(ctx, s, state);
-    code_editor(ctx, s);
+    super::code_editor::show(ctx, s);
 }
 
 fn properties(ctx: &egui::Context, s: &mut Session, state: &mut NodeViewState) {
@@ -6513,7 +6513,12 @@ fn code_equivalent(kind: &NodeKind) -> Option<&'static str> {
 }
 
 /// Change a node's kind as one undo step.
-fn set_code(s: &mut Session, id: NodeId, name: &str, change: impl FnOnce(&mut NodeKind)) {
+pub(super) fn set_code(
+    s: &mut Session,
+    id: NodeId,
+    name: &str,
+    change: impl FnOnce(&mut NodeKind),
+) {
     let Some(before) = s.doc.graph.node(id).cloned() else {
         return;
     };
@@ -6653,124 +6658,6 @@ fn save_code_as_extra(s: &mut Session, name: &str, source: &str) {
             extras::TOPIC
         )),
         Err(e) => s.note(e),
-    }
-}
-
-/// What the code editor holds between frames: the text, the source it
-/// last matched, and when it was last typed in.
-#[derive(Clone, Default)]
-struct EditorText {
-    text: String,
-    synced: String,
-    edited_at: Option<f64>,
-}
-
-/// The code editor: a window over the app. Code that runs applies itself
-/// a moment after you stop typing (one undo step each time); code with a
-/// mistake shows where, and the node keeps its last working code.
-fn code_editor(ctx: &egui::Context, s: &mut Session) {
-    let Some(id) = s.code_editor else { return };
-    let Some((name, source)) = s.doc.graph.node(id).and_then(|n| match &n.kind {
-        NodeKind::Code(code) => Some((n.name.clone(), code.source.clone())),
-        _ => None,
-    }) else {
-        s.code_editor = None;
-        return;
-    };
-    let key = egui::Id::unique("code-editor").with(id);
-    let mut ed: EditorText = ctx.data(|d| d.get_temp(key)).unwrap_or_default();
-    if ed.synced != source {
-        // Opened, undone or changed elsewhere: show what the node has.
-        ed = EditorText {
-            text: source.clone(),
-            synced: source.clone(),
-            edited_at: None,
-        };
-    }
-    let now = ctx.input(|i| i.time);
-    let mut open = true;
-    let mut manual = false;
-    egui::Window::new(format!("{name} · code"))
-        .id(egui::Id::unique("code-editor-window"))
-        .open(&mut open)
-        .collapsible(false)
-        // Over the middle of the window, clear of the menu bar.
-        .pivot(egui::Align2::CENTER_CENTER)
-        .default_pos(ctx.content_rect().center())
-        .default_size([560.0, 480.0])
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.menu_button("Start from", |ui| {
-                    if ui.button("Empty node").clicked() {
-                        ed.text = symphony_code::TEMPLATE.to_owned();
-                        ed.edited_at = Some(now);
-                        ui.close();
-                    }
-                    ui.separator();
-                    for (example, src) in symphony_code::EXAMPLES {
-                        if ui.button(example).clicked() {
-                            ed.text = src.to_owned();
-                            ed.edited_at = Some(now);
-                            ui.close();
-                        }
-                    }
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    manual = ui
-                        .small_button("?")
-                        .on_hover_text("Open the manual at Code nodes")
-                        .clicked();
-                });
-            });
-            match symphony_render::code::compiled(&ed.text) {
-                Ok(_) if ed.text == ed.synced => {
-                    ui.colored_label(theme::STATE_OK, "Runs");
-                }
-                Ok(_) => {
-                    ui.colored_label(theme::TEXT_SECONDARY, "Runs · applying…");
-                }
-                Err(e) => {
-                    ui.colored_label(theme::STATE_DANGER, e.to_string());
-                }
-            }
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let edit = ui.add(
-                    egui::TextEdit::multiline(&mut ed.text)
-                        .code_editor()
-                        .desired_rows(24)
-                        .desired_width(f32::INFINITY)
-                        .lock_focus(true),
-                );
-                if edit.changed() {
-                    ed.edited_at = Some(now);
-                }
-            });
-        });
-    // Apply working code once typing pauses.
-    if let Some(at) = ed.edited_at {
-        if now - at >= 0.4 {
-            ed.edited_at = None;
-            if ed.text != ed.synced && symphony_render::code::compiled(&ed.text).is_ok() {
-                let text = ed.text.clone();
-                set_code(s, id, "Edit code", |kind| {
-                    if let NodeKind::Code(code) = kind {
-                        code.source = text;
-                    }
-                });
-                ed.synced = ed.text.clone();
-            }
-        } else {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(0.4 - (now - at)));
-        }
-    }
-    if manual {
-        s.manual_request = Some(("nodes", Some(symphony_manual::anchor("Code nodes"))));
-    }
-    if open {
-        ctx.data_mut(|d| d.insert_temp(key, ed));
-    } else {
-        s.code_editor = None;
-        ctx.data_mut(|d| d.remove::<EditorText>(key));
     }
 }
 

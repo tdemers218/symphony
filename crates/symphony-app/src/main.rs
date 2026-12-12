@@ -1033,10 +1033,15 @@ impl SymphonyApp {
             }
             // SYMPHONY_SHOT_CODE: a code node (the Vignette example) after
             // the selected layer, selected, with its code editor open.
+            // =mistake misspells a call in it.
             if std::env::var_os("SYMPHONY_SHOT_CODE").is_some() {
                 if let Some(node) = s.doc.layers.get(s.selected).map(|l| l.node) {
-                    let source = symphony_code::EXAMPLES[2].1;
-                    let code = s.doc.graph.add("Vignette", views::node::code_node(source));
+                    let mut source = symphony_code::EXAMPLES[2].1.to_owned();
+                    // =mistake: a misspelt call, to show how errors look.
+                    if std::env::var("SYMPHONY_SHOT_CODE").is_ok_and(|v| v == "mistake") {
+                        source = source.replacen("smoothstep", "smothstep", 1);
+                    }
+                    let code = s.doc.graph.add("Vignette", views::node::code_node(&source));
                     let out = s.doc.graph.links().iter().find(|l| l.from == node).copied();
                     if let Some(out) = out {
                         s.doc.graph.connect(code, out.to, out.port);
