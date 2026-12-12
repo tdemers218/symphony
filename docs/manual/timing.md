@@ -24,6 +24,19 @@ and `Shift+,` jump to the last and first frames.
 Selecting a node in the Node view shows its track in the Timeline. **Show
 all node tracks** shows the tracks of nodes that aren't animated too.
 
+The Timeline follows how nodes are connected, as in Harmony: a peg's row
+holds the pegs and layers connected under it, indented, and a layer holds
+the effects after it. Layers that share a peg sit together under it.
+
+- Click the triangle at the start of a row to fold it shut or open it.
+  `Option`/`Alt`-click folds or opens every row inside it too. The same
+  choices are in the row's right-click menu (**Collapse**, **Expand**,
+  **Collapse all inside**, **Expand all inside**).
+- A folded row shows the keys of the rows inside it as small dots, so
+  animation never disappears from view.
+- Selecting something inside a folded row (in the Camera or Node view)
+  opens the rows above it, so its track shows.
+
 ## Change how long a drawing shows
 
 With the pointer over the Timeline or Xsheet:

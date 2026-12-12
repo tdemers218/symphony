@@ -39,9 +39,20 @@ pub struct TimingState {
     /// moved with when, so their row glows briefly.
     last_order: Vec<symphony_core::id::Id>,
     arrived: Vec<(symphony_core::id::Id, f64)>,
+    /// Rows folded shut: their children are hidden. Keyed by the row's
+    /// node (a layer by its drawing node).
+    collapsed: std::collections::HashSet<NodeId>,
+    /// The selection last frame, so a newly selected row inside a folded
+    /// parent is revealed once, and folding it again sticks.
+    last_selected: Option<NodeId>,
 }
 
 impl TimingState {
+    /// Fold the Timeline row of `node` shut.
+    pub fn fold(&mut self, node: NodeId) {
+        self.collapsed.insert(node);
+    }
+
     pub fn new_bookmark(&mut self, s: &Session) {
         self.bookmark = Some((
             s.key.clone(),
@@ -612,41 +623,199 @@ fn attached_nodes(s: &Session) -> std::collections::HashSet<NodeId> {
         .collect()
 }
 
-/// Timeline rows in hierarchy order: for each layer, its pegs above it
-/// (outermost first, indented like parents), the layer, then its effects;
-/// then sound; then the remaining nodes. A peg shared by several layers
-/// shows once, above the first.
-fn hierarchy_rows(s: &Session, tracks: &[NodeId], sounds: usize) -> Vec<(Slot, usize)> {
+/// One row of the Timeline's hierarchy.
+#[derive(Clone, Copy, Debug)]
+struct Row {
+    slot: Slot,
+    depth: usize,
+    /// The node the row stands for (a layer's drawing node), for folding.
+    key: Option<NodeId>,
+    /// The row it hangs under, as an index into the rows.
+    parent: Option<usize>,
+    has_children: bool,
+}
+
+/// Timeline rows following the node connections, as Harmony's Timeline
+/// does: each peg holds the pegs and layers connected under it, and a
+/// layer holds the effects after it. Layers sharing a peg sit together
+/// under it. Then sound, then the remaining nodes.
+fn hierarchy_rows(s: &Session, tracks: &[NodeId], sounds: usize) -> Vec<Row> {
+    struct Branch {
+        slot: Slot,
+        key: NodeId,
+        children: Vec<usize>,
+    }
     let index = |id: NodeId| tracks.iter().position(|&x| x == id);
-    let mut placed = std::collections::HashSet::new();
-    let mut out = Vec::new();
+    let mut tree: Vec<Branch> = Vec::new();
+    let mut roots = Vec::new();
+    let mut branch_of: std::collections::HashMap<NodeId, usize> = Default::default();
+    let attach =
+        |tree: &mut Vec<Branch>, roots: &mut Vec<usize>, parent: Option<usize>, b: Branch| {
+            tree.push(b);
+            let at = tree.len() - 1;
+            match parent {
+                Some(p) => tree[p].children.push(at),
+                None => roots.push(at),
+            }
+            at
+        };
     for i in 0..s.layer_count() {
         let (pegs, effects) = layer_chain(s, i);
-        let mut depth = 0;
+        let mut parent = None;
         for peg in pegs {
-            if let Some(j) = index(peg) {
-                if placed.insert(peg) {
-                    out.push((Slot::Node(j), depth));
+            let Some(j) = index(peg) else { continue };
+            let at = match branch_of.get(&peg) {
+                Some(&at) => at,
+                None => {
+                    let at = attach(
+                        &mut tree,
+                        &mut roots,
+                        parent,
+                        Branch {
+                            slot: Slot::Node(j),
+                            key: peg,
+                            children: Vec::new(),
+                        },
+                    );
+                    branch_of.insert(peg, at);
+                    at
                 }
-            }
-            depth += 1;
+            };
+            parent = Some(at);
         }
-        out.push((Slot::Layer(i), depth));
+        let layer = attach(
+            &mut tree,
+            &mut roots,
+            parent,
+            Branch {
+                slot: Slot::Layer(i),
+                key: s.doc.layers[i].node,
+                children: Vec::new(),
+            },
+        );
         for fx in effects {
-            if let Some(j) = index(fx) {
-                if placed.insert(fx) {
-                    out.push((Slot::Node(j), depth + 1));
-                }
+            if let (Some(j), false) = (index(fx), branch_of.contains_key(&fx)) {
+                let at = attach(
+                    &mut tree,
+                    &mut roots,
+                    Some(layer),
+                    Branch {
+                        slot: Slot::Node(j),
+                        key: fx,
+                        children: Vec::new(),
+                    },
+                );
+                branch_of.insert(fx, at);
             }
         }
     }
-    out.extend((0..sounds).map(|k| (Slot::Sound(k), 0)));
+    // Depth first, in the order things first appear in the layer stack.
+    fn walk(tree: &[Branch], at: usize, depth: usize, parent: Option<usize>, out: &mut Vec<Row>) {
+        let b = &tree[at];
+        out.push(Row {
+            slot: b.slot,
+            depth,
+            key: Some(b.key),
+            parent,
+            has_children: !b.children.is_empty(),
+        });
+        let me = out.len() - 1;
+        for &child in &b.children {
+            walk(tree, child, depth + 1, Some(me), out);
+        }
+    }
+    let mut out = Vec::new();
+    for &root in &roots {
+        walk(&tree, root, 0, None, &mut out);
+    }
+    let loose = |slot| Row {
+        slot,
+        depth: 0,
+        key: None,
+        parent: None,
+        has_children: false,
+    };
+    out.extend((0..sounds).map(|k| loose(Slot::Sound(k))));
     for (j, id) in tracks.iter().enumerate() {
-        if !placed.contains(id) {
-            out.push((Slot::Node(j), 0));
+        if !branch_of.contains_key(id) {
+            out.push(Row {
+                key: Some(*id),
+                ..loose(Slot::Node(j))
+            });
         }
     }
     out
+}
+
+/// The row a hidden row shows under: its nearest ancestor that's shown
+/// (None when the row itself is shown).
+fn folded_into(
+    rows: &[Row],
+    collapsed: &std::collections::HashSet<NodeId>,
+    at: usize,
+) -> Option<usize> {
+    let mut shown_at = None;
+    let mut cur = rows[at].parent;
+    while let Some(p) = cur {
+        if rows[p].key.is_some_and(|k| collapsed.contains(&k)) {
+            shown_at = Some(p);
+        }
+        cur = rows[p].parent;
+    }
+    // The outermost folded ancestor is the one on screen.
+    shown_at
+}
+
+/// Every row under `at`, at any depth.
+fn descendants(rows: &[Row], at: usize) -> Vec<usize> {
+    (at + 1..rows.len())
+        .take_while(|&r| rows[r].depth > rows[at].depth && rows[r].key.is_some())
+        .collect()
+}
+
+/// Fold or unfold a row; with `all`, its rows inside too.
+fn set_folded(t: &mut TimingState, rows: &[Row], at: usize, fold: bool, all: bool) {
+    let mut targets = vec![at];
+    if all {
+        targets.extend(
+            descendants(rows, at)
+                .into_iter()
+                .filter(|&r| rows[r].has_children),
+        );
+    }
+    for r in targets {
+        if let Some(key) = rows[r].key {
+            if fold {
+                t.collapsed.insert(key);
+            } else {
+                t.collapsed.remove(&key);
+            }
+        }
+    }
+}
+
+/// Right-click items for a row that has rows under it.
+fn fold_menu(ui: &mut egui::Ui, t: &mut TimingState, rows: &[Row], at: usize) {
+    if !rows[at].has_children {
+        return;
+    }
+    let folded = rows[at].key.is_some_and(|k| t.collapsed.contains(&k));
+    if ui
+        .button(if folded { "Expand" } else { "Collapse" })
+        .clicked()
+    {
+        set_folded(t, rows, at, !folded, false);
+        ui.close();
+    }
+    if ui.button("Expand all inside").clicked() {
+        set_folded(t, rows, at, false, true);
+        ui.close();
+    }
+    if ui.button("Collapse all inside").clicked() {
+        set_folded(t, rows, at, true, true);
+        ui.close();
+    }
+    ui.separator();
 }
 
 /// "Add node" from a Timeline row: the new node goes in the nearest place
@@ -951,24 +1120,75 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
         .map(|(id, name, frames)| (id, name.to_owned(), frames))
         .collect();
     let sound_rows = s.doc.sounds.len();
-    let track_count = rows + node_tracks.len() + sound_rows;
-    // Where each row goes, following the node hierarchy.
+    // Where each row goes, following the node hierarchy; rows inside a
+    // folded parent are hidden and count as being on that parent's row.
     let track_ids: Vec<NodeId> = node_tracks.iter().map(|(id, _, _)| *id).collect();
-    let layout = hierarchy_rows(s, &track_ids, sound_rows);
+    let tree = hierarchy_rows(s, &track_ids, sound_rows);
+    // A row selected elsewhere (Camera, Node view) inside a folded parent
+    // is revealed once, when it becomes selected.
+    if visible_node != t.last_selected {
+        t.last_selected = visible_node;
+        if let Some(at) = tree
+            .iter()
+            .position(|r| r.key.is_some() && r.key == visible_node)
+        {
+            let mut cur = tree[at].parent;
+            while let Some(p) = cur {
+                if let Some(k) = tree[p].key {
+                    t.collapsed.remove(&k);
+                }
+                cur = tree[p].parent;
+            }
+        }
+    }
+    let folded: Vec<Option<usize>> = (0..tree.len())
+        .map(|at| folded_into(&tree, &t.collapsed, at))
+        .collect();
+    let layout: Vec<Row> = tree
+        .iter()
+        .zip(&folded)
+        .filter(|(_, f)| f.is_none())
+        .map(|(r, _)| *r)
+        .collect();
+    let shown_slot = |at: usize| -> usize {
+        let on = folded[at].unwrap_or(at);
+        tree[..on]
+            .iter()
+            .zip(&folded)
+            .filter(|(_, f)| f.is_none())
+            .count()
+    };
+    let track_count = layout.len();
     let mut layer_slot = vec![0usize; rows];
     let mut layer_depth = vec![0usize; rows];
-    let mut node_slot = vec![0usize; node_tracks.len()];
+    let mut layer_hidden = vec![false; rows];
+    let mut node_slot = vec![usize::MAX; node_tracks.len()];
     let mut node_depth = vec![0usize; node_tracks.len()];
+    let mut node_hidden = vec![false; node_tracks.len()];
     let mut sound_slot = vec![0usize; sound_rows];
-    for (slot, &(row, depth)) in layout.iter().enumerate() {
-        match row {
+    // Folded rows' keys, shown faintly on the row they're folded into.
+    let mut folded_keys: Vec<(usize, std::collections::BTreeSet<u32>)> = Vec::new();
+    for (at, row) in tree.iter().enumerate() {
+        let slot = shown_slot(at);
+        let hidden = folded[at].is_some();
+        match row.slot {
             Slot::Layer(i) => {
                 layer_slot[i] = slot;
-                layer_depth[i] = depth;
+                layer_depth[i] = row.depth;
+                layer_hidden[i] = hidden;
             }
             Slot::Node(j) => {
-                node_slot[j] = slot;
-                node_depth[j] = depth;
+                if !hidden {
+                    node_slot[j] = slot;
+                }
+                node_depth[j] = row.depth;
+                node_hidden[j] = hidden;
+                if hidden {
+                    match folded_keys.iter_mut().find(|(s, _)| *s == slot) {
+                        Some((_, keys)) => keys.extend(node_tracks[j].2.iter().copied()),
+                        None => folded_keys.push((slot, node_tracks[j].2.clone())),
+                    }
+                }
             }
             Slot::Sound(k) => sound_slot[k] = slot,
         }
@@ -1120,7 +1340,62 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                 }
             }
 
+            // A folded row's triangle points right, an open one down.
+            let fold_mark = |painter: &egui::Painter, at: Pos2, open: bool| {
+                let r = 3.5;
+                let pts = if open {
+                    vec![
+                        Pos2::new(at.x - r, at.y - r * 0.6),
+                        Pos2::new(at.x + r, at.y - r * 0.6),
+                        Pos2::new(at.x, at.y + r * 0.8),
+                    ]
+                } else {
+                    vec![
+                        Pos2::new(at.x - r * 0.6, at.y - r),
+                        Pos2::new(at.x + r * 0.8, at.y),
+                        Pos2::new(at.x - r * 0.6, at.y + r),
+                    ]
+                };
+                painter.add(egui::Shape::convex_polygon(
+                    pts,
+                    theme::TEXT_SECONDARY,
+                    Stroke::NONE,
+                ));
+            };
+            for row in &layout {
+                if !row.has_children {
+                    continue;
+                }
+                let Some(key) = row.key else { continue };
+                let slot = match row.slot {
+                    Slot::Layer(i) => layer_slot[i],
+                    Slot::Node(j) => node_slot[j],
+                    Slot::Sound(_) => continue,
+                };
+                let y = o.y + header_height + slot as f32 * rh;
+                let x = o.x + 9.0 + row.depth as f32 * INDENT;
+                fold_mark(
+                    &painter,
+                    Pos2::new(x, y + rh / 2.0),
+                    !t.collapsed.contains(&key),
+                );
+            }
+            // What's folded away still shows when it's keyed: faint marks
+            // on the row it's folded into.
+            for (slot, keys) in &folded_keys {
+                let y = o.y + header_height + *slot as f32 * rh + rh / 2.0;
+                for f in keys.iter().copied().filter(|f| (1..=len).contains(f)) {
+                    painter.circle_filled(
+                        Pos2::new(frame_x(f) + cw / 2.0, y + rh * 0.3),
+                        1.8,
+                        theme::TEXT_SECONDARY.gamma_multiply(0.7),
+                    );
+                }
+            }
             for i in 0..rows {
+                if layer_hidden[i] {
+                    continue;
+                }
                 let y = o.y + header_height + layer_slot[i] as f32 * rh;
                 let indent = layer_depth[i] as f32 * INDENT;
                 let node = s.doc.layers[i].node;
@@ -1310,6 +1585,9 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                 }
             }
             for (index, (node, name, frames)) in node_tracks.iter().enumerate() {
+                if node_hidden[index] {
+                    continue;
+                }
                 let y = o.y + header_height + node_slot[index] as f32 * rh;
                 let indent = node_depth[index] as f32 * INDENT;
                 let row = Rect::from_min_size(
@@ -1510,7 +1788,7 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                 }
                 let r = ((p.y - o.y - header_height) / rh).floor();
                 (r >= 0.0)
-                    .then(|| layout.get(r as usize).map(|&(row, _)| row))
+                    .then(|| layout.get(r as usize).map(|row| row.slot))
                     .flatten()
             };
             let row_at = |p: Pos2| -> Option<usize> {
@@ -1534,13 +1812,15 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                 // The gap in the layer stack: layers whose row centre is
                 // above the pointer come before it.
                 let at = (p.y - o.y - header_height) / rh;
-                let gap = (0..rows)
-                    .filter(|&i| (layer_slot[i] as f32 + 0.5) < at)
-                    .count();
-                let line_slot = if gap < rows {
-                    layer_slot[gap]
-                } else {
-                    layer_slot.iter().max().map_or(0, |m| m + 1)
+                // Rows follow the hierarchy, not the stack order: drop
+                // before the first layer row below the pointer.
+                let below = (0..rows)
+                    .filter(|&i| !layer_hidden[i] && (layer_slot[i] as f32 + 0.5) >= at)
+                    .min_by_key(|&i| layer_slot[i]);
+                let gap = below.unwrap_or(rows);
+                let line_slot = match below {
+                    Some(i) => layer_slot[i],
+                    None => track_count,
                 };
                 let y = o.y + header_height + line_slot as f32 * rh;
                 painter.line_segment(
@@ -1561,9 +1841,30 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                 .filter(|_| t.layer_drag.is_none())
             {
                 let rel = p - o;
-                if let Some(row) = row_at(p) {
+                // The fold triangle: a click folds or unfolds the row;
+                // Option/Alt-click does every row inside it too.
+                let fold_hit = resp.clicked()
+                    && slot_at(p)
+                        .and_then(|slot| {
+                            let r = layout.iter().position(|r| r.slot == slot)?;
+                            let row = layout[r];
+                            let x = 9.0 + row.depth as f32 * INDENT;
+                            (row.has_children && (rel.x - x).abs() <= 7.0).then_some(row)
+                        })
+                        .is_some_and(|row| {
+                            if let Some(at) = tree.iter().position(|r| r.slot == row.slot) {
+                                let open = row.key.is_some_and(|k| !t.collapsed.contains(&k));
+                                let all = ui.input(|i| i.modifiers.alt);
+                                set_folded(t, &tree, at, open, all);
+                            }
+                            true
+                        });
+                if fold_hit {
+                    // The triangle only folds; it doesn't select.
+                } else if let Some(row) = row_at(p) {
                     if resp.clicked() || resp.drag_started() {
-                        if rel.x < 32.0 && resp.clicked() {
+                        let eye_x = 22.0 + layer_depth[row] as f32 * INDENT;
+                        if (rel.x - eye_x).abs() <= 9.0 && resp.clicked() {
                             s.toggle_visible(row);
                         }
                         s.select_graph_node(s.doc.layers[row].node, false);
@@ -1604,6 +1905,12 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                     if let Some(k) = t.menu_sound {
                         sound_menu(ui, s, k);
                         return;
+                    }
+                    if let Some(at) = t
+                        .menu_node
+                        .and_then(|node| tree.iter().position(|r| r.key == Some(node)))
+                    {
+                        fold_menu(ui, t, &tree, at);
                     }
                     if let Some(node) = t.menu_node {
                         add_node_menu(ui, s, node);
@@ -2053,7 +2360,10 @@ mod hierarchy_tests {
         assert_eq!(pegs, vec![old_peg, new_peg]);
         assert_eq!(effects, vec![fx]);
         let tracks = vec![fx, new_peg, old_peg];
-        let rows = hierarchy_rows(&s, &tracks, 0);
+        let rows: Vec<_> = hierarchy_rows(&s, &tracks, 0)
+            .iter()
+            .map(|r| (r.slot, r.depth))
+            .collect();
         assert_eq!(
             &rows[..4],
             &[
@@ -2067,5 +2377,39 @@ mod hierarchy_tests {
         s.undo();
         s.undo();
         assert_eq!(s.doc.graph.input(layer.node, 0), Some(old_peg));
+    }
+
+    /// Two layers on one peg sit together under it, and folding the peg
+    /// hides both and folds their rows into its row.
+    #[test]
+    fn layers_sharing_a_peg_fold_under_it() {
+        let mut s = Session::new_scene();
+        s.add_layer();
+        let first = s.doc.layers[0];
+        let second = s.doc.layers[1];
+        let peg = s.doc.graph.input(first.node, 0).unwrap();
+        // Hang the second layer's drawing on the first layer's peg.
+        s.doc.graph.connect(peg, second.node, 0);
+        let tracks: Vec<NodeId> = s
+            .doc
+            .graph
+            .nodes()
+            .filter(|(_, n)| !matches!(n.kind, NodeKind::Drawing { .. }))
+            .map(|(id, _)| id)
+            .collect();
+        let rows = hierarchy_rows(&s, &tracks, 0);
+        let at = rows.iter().position(|r| r.key == Some(peg)).unwrap();
+        assert!(rows[at].has_children);
+        let inside: Vec<_> = descendants(&rows, at)
+            .iter()
+            .map(|&r| rows[r].slot)
+            .collect();
+        assert!(inside.contains(&Slot::Layer(0)) && inside.contains(&Slot::Layer(1)));
+        let mut t = TimingState::default();
+        set_folded(&mut t, &rows, at, true, false);
+        for r in descendants(&rows, at) {
+            assert_eq!(folded_into(&rows, &t.collapsed, r), Some(at));
+        }
+        assert_eq!(folded_into(&rows, &t.collapsed, at), None);
     }
 }

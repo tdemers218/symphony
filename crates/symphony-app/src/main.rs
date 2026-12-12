@@ -1283,6 +1283,13 @@ impl SymphonyApp {
         });
         let (save_tx, save_rx) = channel();
         let version = s.doc.version;
+        // SYMPHONY_SHOT_FOLD=<node name>: that Timeline row folded.
+        let mut timing = timing::TimingState::default();
+        if let Ok(name) = std::env::var("SYMPHONY_SHOT_FOLD") {
+            if let Some((id, _)) = s.doc.graph.nodes().find(|(_, n)| n.name == name) {
+                timing.fold(id);
+            }
+        }
         SymphonyApp {
             perf_run: perf::Run::from_env(),
             perf_open: std::env::var_os("SYMPHONY_PERF_OPEN").map(PathBuf::from),
@@ -1338,7 +1345,7 @@ impl SymphonyApp {
             quick_colour: Default::default(),
             tool_holds: Default::default(),
             deferred_tap: None,
-            timing: Default::default(),
+            timing,
             export: Default::default(),
             timelapse: timelapse::Window::opened(
                 std::env::var_os("SYMPHONY_SHOT_TIMELAPSE").is_some(),
