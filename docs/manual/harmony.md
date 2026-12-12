@@ -83,7 +83,7 @@ and shows where they are.
   bitmap art on separate bitmap layers.
 - **Smart rigs**: Locked anchors that keep feet planted, Aim targets,
   two-bone smart joints and stretchy bones. See [Rigs](rigging.md).
-- **Motions on pegs**: Orbit, Bounce with squash, Pendulum, Spin, Spring
+- **Motions on pegs**: Shake, Orbit, Bounce with squash, Pendulum, Spin, Spring
   follow-through, Follow and Look at, keyable and combined, and **Bake to
   keys**. See
   [Motions](animating.md#motions).

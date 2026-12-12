@@ -30,6 +30,9 @@ pub struct Motion {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum MotionKind {
+    /// Random motion: camera shake, impacts, jitter (Harmony's Shake and
+    /// Quake, see shake.rs). Boxed: it has many settings.
+    Shake(Box<crate::shake::Shake>),
     /// Goes round an ellipse centred on where the peg is.
     Orbit {
         /// Half the ellipse's width and height, in stage pixels.
@@ -155,8 +158,9 @@ impl Motion {
     }
 
     /// The built-in motions with settings that show off what each does.
-    pub fn defaults() -> [Motion; 4] {
+    pub fn defaults() -> [Motion; 5] {
         [
+            Motion::new(MotionKind::Shake(Box::default())),
             Motion::new(MotionKind::Orbit {
                 radius: [Value::Constant(40.0), Value::Constant(20.0)],
                 period: 48.0,
@@ -204,6 +208,7 @@ impl Motion {
     /// The motion's name, as menus show it.
     pub fn name(&self) -> &'static str {
         match self.kind {
+            MotionKind::Shake(_) => "Shake",
             MotionKind::Orbit { .. } => "Orbit",
             MotionKind::Bounce { .. } => "Bounce",
             MotionKind::Pendulum { .. } => "Pendulum",
@@ -230,6 +235,20 @@ impl Motion {
             return out;
         }
         match &self.kind {
+            MotionKind::Shake(shake) => {
+                let ([dx, dy, dz], turn) = shake.offset(frame);
+                // It turns around its own pivot offset `o` from the peg's:
+                // the same as turning around the peg's pivot and moving by
+                // o - R·o.
+                let [ox, oy] = shake.pivot;
+                let (sin, cos) = turn.to_radians().sin_cos();
+                out.position = [
+                    dx + ox - (cos * ox - sin * oy),
+                    dy + oy - (sin * ox + cos * oy),
+                    dz,
+                ];
+                out.angle = turn;
+            }
             MotionKind::Orbit {
                 radius,
                 period,
@@ -293,6 +312,11 @@ impl Motion {
     /// The settings that can be keyed.
     pub fn values(&self) -> Vec<&Value> {
         match &self.kind {
+            MotionKind::Shake(s) => s
+                .position
+                .iter()
+                .chain([&s.rotation, &s.move_amplitude, &s.rotation_amplitude])
+                .collect(),
             MotionKind::Orbit { radius, .. } => radius.iter().collect(),
             MotionKind::Bounce { height, squash, .. } => vec![height, squash],
             MotionKind::Pendulum { angle, .. } => vec![angle],
@@ -342,8 +366,36 @@ pub fn total(motions: &[Motion], frame: u32) -> Offset {
 mod tests {
     use super::*;
 
+    /// The built-in motions after Shake: 0 Orbit, 1 Bounce, 2 Pendulum,
+    /// 3 Spin.
     fn kind(i: usize) -> Motion {
-        Motion::defaults()[i].clone()
+        Motion::defaults()[i + 1].clone()
+    }
+
+    #[test]
+    fn a_shake_turns_around_its_own_pivot_offset() {
+        let mut shake = crate::shake::Shake {
+            position: std::array::from_fn(|_| Value::Constant(0.0)),
+            rotation: Value::Constant(30.0),
+            pivot: [50.0, 0.0],
+            ..crate::shake::Shake::default()
+        };
+        shake.seed = 7;
+        let m = Motion::new(MotionKind::Shake(Box::new(shake.clone())));
+        let placed = Affine::translate(10.0, 20.0);
+        for f in 0..12 {
+            let (before, after, _) = m.offset(f).around(placed, (0.0, 0.0));
+            let (want, _) = shake.transform(f, (10.0, 20.0));
+            let got = before.compose(placed).compose(after);
+            let want = want.compose(placed);
+            for (x, y) in [(0.0, 0.0), (80.0, -30.0)] {
+                let (a, b) = (got.apply(x, y), want.apply(x, y));
+                assert!(
+                    (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3,
+                    "frame {f}"
+                );
+            }
+        }
     }
 
     #[test]

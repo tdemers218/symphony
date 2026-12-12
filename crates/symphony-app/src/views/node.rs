@@ -333,8 +333,6 @@ const GRID: f32 = 24.0;
 pub fn kind_label(kind: &NodeKind) -> &'static str {
     match kind {
         NodeKind::Drawing { .. } => "Drawing",
-        // A peg with a shake on comes from the library as Shake.
-        NodeKind::Peg(p) if p.shake.is_some() => "Shake",
         // Likewise a peg with a motion comes as that motion (Spring, Follow
         // and Look at aren't in the library: a peg with one is a Peg).
         NodeKind::Peg(p) if p.motions.first().is_some_and(|m| !m.is_linked()) => {
@@ -391,16 +389,8 @@ fn effect_nodes() -> impl Iterator<Item = NodeKind> {
     .chain(Filter::ALL.map(filter_node))
 }
 
-/// A peg that shakes (the library's Shake).
-pub fn shake_peg() -> NodeKind {
-    NodeKind::Peg(symphony_core::graph::PegParams {
-        shake: Some(Box::default()),
-        ..Default::default()
-    })
-}
-
-/// A peg that moves by itself with one motion (the library's Orbit,
-/// Bounce, Pendulum and Spin).
+/// A peg that moves by itself with one motion (the library's Shake,
+/// Orbit, Bounce, Pendulum and Spin).
 pub fn motion_pegs() -> impl Iterator<Item = NodeKind> {
     symphony_core::motion::Motion::defaults()
         .into_iter()
@@ -413,7 +403,7 @@ pub fn motion_pegs() -> impl Iterator<Item = NodeKind> {
 }
 
 pub fn addable_nodes() -> impl Iterator<Item = NodeKind> {
-    [NodeKind::Peg(Default::default()), shake_peg()]
+    [NodeKind::Peg(Default::default())]
         .into_iter()
         .chain(motion_pegs())
         .chain([
@@ -2702,25 +2692,14 @@ fn bone_drawings(
 }
 
 /// The peg's Shake section: off, or Shake / Quake with their settings.
-fn shake_form(
+/// A Shake motion's settings, as Harmony's Shake and Quake name them.
+fn shake_settings(
     ui: &mut egui::Ui,
-    shake: &mut Option<Box<symphony_core::shake::Shake>>,
+    sh: &mut symphony_core::shake::Shake,
     frame: u32,
     animate: bool,
 ) {
     use symphony_core::shake::ShakeStyle;
-    ui.add_space(8.0);
-    property_heading(ui, "Shake");
-    let mut on = shake.is_some();
-    if widgets::checkbox(ui, &mut on, "Shake")
-        .on_hover_text("Random motion on top of the peg's own: camera shake, impacts, jitter.")
-        .changed()
-    {
-        *shake = on.then(Box::default);
-    }
-    let Some(sh) = shake.as_deref_mut() else {
-        return;
-    };
     form::choice(
         ui,
         "Style",
@@ -2790,7 +2769,6 @@ fn shake_form(
         ui.add(egui::DragValue::new(&mut sh.pivot[0]).prefix("X "));
         ui.add(egui::DragValue::new(&mut sh.pivot[1]).prefix("Y "));
     });
-    hint(ui, "Key the amplitudes to start and stop the shake.");
 }
 
 /// The peg's motions: each in its own folding section, with a switch, its
@@ -2849,6 +2827,7 @@ fn motions_form(
 
 fn motion_tip(m: &symphony_core::motion::Motion) -> &'static str {
     match m.kind {
+        MotionKind::Shake(_) => "Random motion: camera shake, impacts, jitter.",
         MotionKind::Orbit { .. } => "Goes round an ellipse around where the peg is.",
         MotionKind::Bounce { .. } => "Hops and lands over and over, squashing as it lands.",
         MotionKind::Pendulum { .. } => "Swings back and forth around the pivot.",
@@ -2905,6 +2884,7 @@ fn motion_settings(
     };
     let offset = "Frames to shift it by, so copies don't move together.";
     match &mut m.kind {
+        MotionKind::Shake(sh) => shake_settings(ui, sh, frame, animate),
         MotionKind::Orbit {
             radius,
             period,
@@ -3297,7 +3277,9 @@ fn bone_batch_form(ui: &mut egui::Ui, s: &mut Session, ids: &[NodeId]) {
 /// The manual page and section about a kind of node.
 fn manual_page(kind: &NodeKind) -> (&'static str, &'static str) {
     match kind {
-        NodeKind::Peg(p) if p.shake.is_some() => ("animating", "Shake"),
+        NodeKind::Peg(p) if p.motions.first().is_some_and(|m| m.name() == "Shake") => {
+            ("animating", "Shake")
+        }
         NodeKind::Peg(p) if !p.motions.is_empty() => ("animating", "Motions"),
         NodeKind::Peg(_) => ("animating", "Pegs"),
         NodeKind::Skeleton(_) => ("rigging", "Build a skeleton"),
@@ -3388,7 +3370,6 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                         ui.add(egui::DragValue::new(&mut peg.pivot.1).prefix("Y "));
                     });
                 });
-                shake_form(ui, &mut peg.shake, s.frame, s.animate);
                 let targets: Vec<(NodeId, String)> = s
                     .doc
                     .graph
@@ -3406,7 +3387,7 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                     if ui
                         .button("Bake to keys")
                         .on_hover_text(
-                            "Turn the shake and motions into plain keys on every frame, \
+                            "Turn the motions into plain keys on every frame, \
                              to tweak by hand or export to Harmony",
                         )
                         .clicked()
@@ -6879,26 +6860,21 @@ fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
             "Artwork",
             "Exposes a drawing from the Timeline and sends it into the composite.",
         ),
-        NodeKind::Peg(p)
-            if p.shake.is_none() && p.motions.first().is_some_and(|m| !m.is_linked()) =>
-        {
-            (
-                "Motion",
-                match p.motions[0].kind {
-                    MotionKind::Orbit { .. } => "A peg that goes round and round by itself.",
-                    MotionKind::Bounce { .. } => {
-                        "A peg that hops and lands by itself, squashing as it lands."
-                    }
-                    MotionKind::Pendulum { .. } => "A peg that swings back and forth by itself.",
-                    MotionKind::Spin { .. } => "A peg that turns steadily by itself.",
-                    _ => "A peg that moves by itself.",
-                },
-            )
-        }
-        NodeKind::Peg(p) if p.shake.is_some() => (
+        NodeKind::Peg(p) if p.motions.first().is_some_and(|m| !m.is_linked()) => (
             "Motion",
-            "A peg that shakes: camera shake, impacts and jitter, smooth or in jumps \
-             (Harmony's Shake and Quake).",
+            match p.motions[0].kind {
+                MotionKind::Shake(_) => {
+                    "A peg that shakes: camera shake, impacts and jitter, smooth or in \
+                         jumps (Harmony's Shake and Quake)."
+                }
+                MotionKind::Orbit { .. } => "A peg that goes round and round by itself.",
+                MotionKind::Bounce { .. } => {
+                    "A peg that hops and lands by itself, squashing as it lands."
+                }
+                MotionKind::Pendulum { .. } => "A peg that swings back and forth by itself.",
+                MotionKind::Spin { .. } => "A peg that turns steadily by itself.",
+                _ => "A peg that moves by itself.",
+            },
         ),
         NodeKind::Peg(_) => (
             "Rigging",
@@ -7819,7 +7795,7 @@ mod tests {
     #[test]
     fn a_motion_peg_bakes_to_keys_and_undoes() {
         let mut s = Session::new_scene();
-        let bounce = motion_pegs().nth(1).expect("Bounce");
+        let bounce = motion_pegs().nth(2).expect("Bounce");
         assert_eq!(kind_label(&bounce), "Bounce");
         let id = s.doc.graph.add("Bounce", bounce);
         let moving = |s: &Session| match &s.doc.graph.node(id).unwrap().kind {

@@ -22,9 +22,10 @@ Y**, the **Pivot** and **Depth Z**. Each can be keyed.
 
 ### Shake
 
-Any peg can shake, for camera shake, impacts and jitter. Tick **Shake** in
-the peg's Node Properties, or search **Add Shake** (`Tab`) for a new peg
-that already shakes. Everything connected under it shakes: one drawing,
+Any peg can shake, for camera shake, impacts and jitter. Shake is one of
+the peg's [motions](#motions): **Add motion → Shake** in the peg's Node
+Properties, or search **Add Shake** (`Tab`) for a new peg that already
+shakes. Everything connected under it shakes: one drawing,
 or a peg that carries the whole scene.
 
 Pick how it moves. **Shake** and **Quake** are Harmony's two shaking
@@ -52,9 +53,10 @@ Not yet: Harmony's Shake rotation around X and Y.
 ### Motions
 
 A peg can move by itself, on top of its keys: **Add motion** in the
-peg's Node Properties, or search **Add Orbit**, **Add Bounce**, **Add
-Pendulum** or **Add Spin** (`Tab`) for a new peg that already does. Add
-several to one peg and they combine.
+peg's Node Properties, or search **Add Shake**, **Add Orbit**, **Add
+Bounce**, **Add Pendulum** or **Add Spin** (`Tab`) for a new peg that
+already does. Add several to one peg and they combine. **Shake** is
+described [above](#shake); the others:
 
 - **Orbit**: goes round an ellipse around where the peg is. **Width** and
   **Height** size it, **Period** is the frames for one turn (negative
@@ -90,11 +92,11 @@ move together. **On** holds a motion still and keeps its settings. Key
 a motion's size (Width, Height, Angle, Speed, Amount) to start and stop
 it.
 
-Like Shake, motions ride on top of the peg's own keys, which you can
-still move with the Transform tool.
+Motions ride on top of the peg's own keys, which you can still move with
+the Transform tool.
 
 **Bake to keys** (in Node Properties, or right-click the peg in the Node
-view) turns the shake and motions into plain keys on every frame of the
+view) turns the motions into plain keys on every frame of the
 scene, moving just as before, to tweak by hand or to export. Undo brings
 the motions back.
 

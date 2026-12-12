@@ -1081,16 +1081,19 @@ impl SymphonyApp {
             // the selected layer, selected, on a frame mid-hop.
             if std::env::var_os("SYMPHONY_SHOT_MOTION").is_some() {
                 if let Some(node) = s.doc.layers.get(s.selected).map(|l| l.node) {
-                    let mut kind = views::node::motion_pegs().nth(1).expect("Bounce");
+                    let mut kind = views::node::motion_pegs().nth(2).expect("Bounce");
                     // =linked: a Spring and a Look at instead.
                     let linked = std::env::var("SYMPHONY_SHOT_MOTION").is_ok_and(|v| v == "linked");
                     if let symphony_core::graph::NodeKind::Peg(p) = &mut kind {
                         use symphony_core::motion::Motion;
-                        if linked {
+                        // =shake: a Shake and a Bounce.
+                        if std::env::var("SYMPHONY_SHOT_MOTION").is_ok_and(|v| v == "shake") {
+                            p.motions.insert(0, Motion::defaults()[0].clone());
+                        } else if linked {
                             let [spring, _, look] = Motion::linked_defaults();
                             p.motions = vec![spring, look];
                         } else {
-                            p.motions.push(Motion::defaults()[2].clone());
+                            p.motions.push(Motion::defaults()[3].clone());
                         }
                     }
                     views::node::insert_near(&mut s, node, kind);
@@ -3846,12 +3849,13 @@ impl SymphonyApp {
                     "node create insert effect time posterize twos threes hold step stutter \
                      offset delay retime"
                 }
-                NodeKind::Peg(p) if p.shake.is_some() => {
-                    "node create shake quake camera shake impact jitter vibrate tremble wiggle"
-                }
                 NodeKind::Peg(p) if p.motions.first().is_some_and(|m| !m.is_linked()) => {
                     use symphony_core::motion::MotionKind;
                     match p.motions[0].kind {
+                        MotionKind::Shake(_) => {
+                            "node create motion peg shake quake camera shake impact jitter \
+                             vibrate tremble wiggle"
+                        }
                         MotionKind::Orbit { .. } => {
                             "node create motion peg orbit circle round ellipse loop cycle"
                         }
