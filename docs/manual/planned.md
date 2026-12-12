@@ -11,6 +11,10 @@ The long-term goal is everything Harmony does, plus the additions below.
 
 - **Ink tool**, **gradient and texture swatches**, and **palette lists**
   you can share between scenes.
+- **Smudge**: drag colour like a finger in wet paint. On pixel paint it
+  works as in any paint app. On vector art it pushes the lines along with
+  the stroke, and blends the fill colours it crosses as soft pixel paint
+  under the lines, so the drawing stays editable.
 - **Symmetry**: horizontal and vertical first, then radial and arbitrary.
 - **Guides that snap**: lines follow the perspective guides, and more
   guide types arrive (three-point, isometric, curved, fisheye).
