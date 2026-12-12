@@ -61,6 +61,25 @@ pub enum Command {
     OpenManual(&'static str, Option<String>),
 }
 
+impl Command {
+    pub fn available_in(&self, workspace: crate::workspace::Workspace) -> bool {
+        match self {
+            Self::Action(action) => workspace.allows_action(*action),
+            Self::ShowView(view) => workspace.allows_view(*view),
+            Self::GoToFrame(_)
+            | Self::AddBookmark
+            | Self::SetLength(_)
+            | Self::InsertInbetweens(_)
+            | Self::ReuseDrawing(_)
+            | Self::SetFrameRate(_)
+            | Self::FollowChart
+            | Self::EditChart(_)
+            | Self::ShowOnionAlignment => workspace != crate::workspace::Workspace::Drawing,
+            _ => true,
+        }
+    }
+}
+
 /// Settings that search can flip directly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {

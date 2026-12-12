@@ -62,6 +62,7 @@ pub struct CanvasState {
     strokes: super::textured::Cache,
     display: camera_render::Cache,
     pub render_effects: bool,
+    pub still_workspace: bool,
     /// The selected Mesh Warp's grid, being edited.
     warp_edit: super::warp_edit::WarpEdit,
     /// Smart Charts drawn over Camera, and the selected one being edited.
@@ -98,6 +99,7 @@ impl Default for CanvasState {
             strokes: Default::default(),
             display: Default::default(),
             render_effects: true,
+            still_workspace: false,
             warp_edit: Default::default(),
             chart_edit: Default::default(),
             rig_edit: Default::default(),
@@ -1343,144 +1345,147 @@ fn top_toolbar(
     profile: Profile,
     drawing_only: bool,
     render_effects: &mut bool,
+    still_workspace: bool,
 ) {
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(theme::CARD_PAD, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                let tip = keymap::tooltip(profile, Action::ToggleOnionSkin);
-                if icons::button(ui, Icon::Onion, s.onion.on, true, &tip).clicked() {
-                    s.onion.on = !s.onion.on;
-                }
-                // The details live in a small menu, so the bar keeps its
-                // room for view and drawing controls.
-                let summary = if s.onion.on {
-                    format!(
-                        "{} | {}{}",
-                        s.onion.before,
-                        s.onion.after,
-                        if onion_shifted(s) { " · Adjusted" } else { "" }
-                    )
-                } else {
-                    "Off".to_owned()
-                };
-                let settings = ui
-                    .button(egui::RichText::new(summary).font(theme::dense()))
-                    .on_hover_text("Onion skin settings");
-                egui::Popup::menu(&settings)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .show(|ui| {
-                        ui.set_min_width(220.0);
-                        let counts: [(&str, Action, Action, bool); 2] = [
-                            (
-                                "Previous drawings",
-                                Action::OnionLessPrevious,
-                                Action::OnionMorePrevious,
-                                true,
-                            ),
-                            (
-                                "Next drawings",
-                                Action::OnionLessNext,
-                                Action::OnionMoreNext,
-                                false,
-                            ),
-                        ];
-                        for (label, less, more, before) in counts {
-                            ui.horizontal(|ui| {
-                                dense_label(ui, label);
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        let n = if before {
-                                            s.onion.before
-                                        } else {
-                                            s.onion.after
-                                        };
-                                        if icons::button(
-                                            ui,
-                                            Icon::Plus,
-                                            false,
-                                            n < 9,
-                                            &keymap::tooltip(profile, more),
-                                        )
-                                        .clicked()
-                                        {
-                                            s.onion_step(before, 1);
-                                        }
-                                        dense_label(ui, n.to_string());
-                                        if icons::button(
-                                            ui,
-                                            Icon::Minus,
-                                            false,
-                                            n > 0,
-                                            &keymap::tooltip(profile, less),
-                                        )
-                                        .clicked()
-                                        {
-                                            s.onion_step(before, -1);
-                                        }
-                                    },
-                                );
-                            });
-                        }
-                        let mut percent = s.onion.opacity * 100.0;
-                        if symphony_ui::widgets::precise_slider(
-                            ui,
-                            egui::Slider::new(&mut percent, 5.0..=100.0)
-                                .step_by(1.0)
-                                .suffix("%")
-                                .text("Opacity"),
-                        )
-                        .changed()
-                        {
-                            s.onion.opacity = percent / 100.0;
-                        }
-                        ui.separator();
-                        if ui.button("Align onion skins").clicked() {
-                            s.begin_onion_alignment();
-                            ui.close();
-                        }
-                        if ui
-                            .add_enabled(onion_shifted(s), egui::Button::new("Reset alignment"))
-                            .clicked()
-                        {
-                            s.onion.alignment = Default::default();
-                        }
-                        if drawing_only {
-                            ui.separator();
-                            ui.checkbox(&mut s.light_table, "Light table")
-                                .on_hover_text("Show the other layers' drawings faintly");
-                        }
-                    });
-                if let Some((original, mut side)) = s.onion.alignment_edit {
-                    let enter = !ui.ctx().text_edit_focused()
-                        && ui.input_mut(|input| {
-                            input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
-                        });
-                    let escape = ui.input_mut(|input| {
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                    });
-                    ui.separator();
-                    ui.add_enabled_ui(s.onion.before > 0, |ui| {
-                        ui.selectable_value(&mut side, 0, "Previous")
-                    });
-                    ui.add_enabled_ui(s.onion.after > 0, |ui| {
-                        ui.selectable_value(&mut side, 1, "Next")
-                    });
-                    let done = ui
-                        .button("Done")
-                        .on_hover_text("Drag to move, Shift-drag to rotate. Enter to finish.");
-                    if escape {
-                        s.onion.alignment = original;
-                        s.onion.alignment_edit = None;
-                    } else if enter || done.clicked() {
-                        s.onion.alignment_edit = None;
-                    } else {
-                        s.onion.alignment_edit = Some((original, side));
+                if !still_workspace {
+                    let tip = keymap::tooltip(profile, Action::ToggleOnionSkin);
+                    if icons::button(ui, Icon::Onion, s.onion.on, true, &tip).clicked() {
+                        s.onion.on = !s.onion.on;
                     }
+                    // The details live in a small menu, so the bar keeps its
+                    // room for view and drawing controls.
+                    let summary = if s.onion.on {
+                        format!(
+                            "{} | {}{}",
+                            s.onion.before,
+                            s.onion.after,
+                            if onion_shifted(s) { " · Adjusted" } else { "" }
+                        )
+                    } else {
+                        "Off".to_owned()
+                    };
+                    let settings = ui
+                        .button(egui::RichText::new(summary).font(theme::dense()))
+                        .on_hover_text("Onion skin settings");
+                    egui::Popup::menu(&settings)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            ui.set_min_width(220.0);
+                            let counts: [(&str, Action, Action, bool); 2] = [
+                                (
+                                    "Previous drawings",
+                                    Action::OnionLessPrevious,
+                                    Action::OnionMorePrevious,
+                                    true,
+                                ),
+                                (
+                                    "Next drawings",
+                                    Action::OnionLessNext,
+                                    Action::OnionMoreNext,
+                                    false,
+                                ),
+                            ];
+                            for (label, less, more, before) in counts {
+                                ui.horizontal(|ui| {
+                                    dense_label(ui, label);
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let n = if before {
+                                                s.onion.before
+                                            } else {
+                                                s.onion.after
+                                            };
+                                            if icons::button(
+                                                ui,
+                                                Icon::Plus,
+                                                false,
+                                                n < 9,
+                                                &keymap::tooltip(profile, more),
+                                            )
+                                            .clicked()
+                                            {
+                                                s.onion_step(before, 1);
+                                            }
+                                            dense_label(ui, n.to_string());
+                                            if icons::button(
+                                                ui,
+                                                Icon::Minus,
+                                                false,
+                                                n > 0,
+                                                &keymap::tooltip(profile, less),
+                                            )
+                                            .clicked()
+                                            {
+                                                s.onion_step(before, -1);
+                                            }
+                                        },
+                                    );
+                                });
+                            }
+                            let mut percent = s.onion.opacity * 100.0;
+                            if symphony_ui::widgets::precise_slider(
+                                ui,
+                                egui::Slider::new(&mut percent, 5.0..=100.0)
+                                    .step_by(1.0)
+                                    .suffix("%")
+                                    .text("Opacity"),
+                            )
+                            .changed()
+                            {
+                                s.onion.opacity = percent / 100.0;
+                            }
+                            ui.separator();
+                            if ui.button("Align onion skins").clicked() {
+                                s.begin_onion_alignment();
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(onion_shifted(s), egui::Button::new("Reset alignment"))
+                                .clicked()
+                            {
+                                s.onion.alignment = Default::default();
+                            }
+                            if drawing_only {
+                                ui.separator();
+                                ui.checkbox(&mut s.light_table, "Light table")
+                                    .on_hover_text("Show the other layers' drawings faintly");
+                            }
+                        });
+                    if let Some((original, mut side)) = s.onion.alignment_edit {
+                        let enter = !ui.ctx().text_edit_focused()
+                            && ui.input_mut(|input| {
+                                input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                            });
+                        let escape = ui.input_mut(|input| {
+                            input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                        });
+                        ui.separator();
+                        ui.add_enabled_ui(s.onion.before > 0, |ui| {
+                            ui.selectable_value(&mut side, 0, "Previous")
+                        });
+                        ui.add_enabled_ui(s.onion.after > 0, |ui| {
+                            ui.selectable_value(&mut side, 1, "Next")
+                        });
+                        let done = ui
+                            .button("Done")
+                            .on_hover_text("Drag to move, Shift-drag to rotate. Enter to finish.");
+                        if escape {
+                            s.onion.alignment = original;
+                            s.onion.alignment_edit = None;
+                        } else if enter || done.clicked() {
+                            s.onion.alignment_edit = None;
+                        } else {
+                            s.onion.alignment_edit = Some((original, side));
+                        }
+                    }
+                    ui.add_space(10.0);
                 }
-                ui.add_space(10.0);
                 art_layer_toolbar(ui, s, profile);
                 s.guides.menu(ui);
                 if !drawing_only {
@@ -1661,7 +1666,14 @@ pub fn ui(
     drawing_only: bool,
     profile: Profile,
 ) {
-    top_toolbar(ui, s, profile, drawing_only, &mut state.render_effects);
+    top_toolbar(
+        ui,
+        s,
+        profile,
+        drawing_only,
+        &mut state.render_effects,
+        state.still_workspace,
+    );
     let canvas_size = ui.available_size() - Vec2::new(0.0, theme::TAB_ROW);
     let (response, painter) = ui.allocate_painter(canvas_size, Sense::click_and_drag());
     let rect = response.rect;
@@ -1693,7 +1705,8 @@ pub fn ui(
             || response.dragged()
             || crate::adjust::shot_held().is_some()))
     .then(|| crate::adjust::held(ui.ctx()))
-    .flatten();
+    .flatten()
+    .filter(|adjust| !state.still_workspace || *adjust != crate::adjust::Adjust::Frame);
     let middle = response.dragged_by(egui::PointerButton::Middle);
     let navigating = adjusting.is_none()
         && (space || middle || s.tool == Tool::Hand && s.onion.alignment_edit.is_none());
@@ -1784,7 +1797,7 @@ pub fn ui(
     state.last_rect = Some(rect);
     let px = 1.0 / scale_of(view).max(1e-6);
 
-    let aligning = s.onion.alignment_edit.is_some();
+    let aligning = !state.still_workspace && s.onion.alignment_edit.is_some();
     let navigating_now = aligning
         || navigating
         || adjusting.is_some()
@@ -1863,10 +1876,12 @@ pub fn ui(
         });
     let layer_world = projected_layer.unwrap_or(Affine::IDENTITY);
 
-    edit_onion_skin(ui, &response, s, view.compose(layer_world), navigating);
+    if aligning {
+        edit_onion_skin(ui, &response, s, view.compose(layer_world), navigating);
+    }
 
     // Onion skin: neighbouring drawings of the selected layer, tinted.
-    if s.onion.on && projected_layer.is_some() {
+    if !state.still_workspace && s.onion.on && projected_layer.is_some() {
         let (before, after) = s.onion_drawings();
         let tints = [
             CanvasColours::get(colours.onion_before),

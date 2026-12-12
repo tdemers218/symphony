@@ -1873,6 +1873,9 @@ impl SymphonyApp {
     }
 
     fn run(&mut self, ctx: &egui::Context, action: Action) {
+        if !self.workspace.allows_action(action) {
+            return;
+        }
         match action {
             Action::NewScene => self.guard(ctx, Pending::New),
             Action::Open => self.guard(ctx, Pending::Open),
@@ -2248,6 +2251,7 @@ impl SymphonyApp {
                     Action::Copy | Action::Cut | Action::Paste | Action::Delete
                 );
             if !allowed
+                || !self.workspace.allows_action(action)
                 || board_keys
                 || (action == Action::ArrangeNodes && self.node_view.setup.open.is_some())
                 || (control_focused && matches!(action, Action::Delete | Action::PlayPause))
@@ -2334,6 +2338,9 @@ impl SymphonyApp {
     /// The menu bar, drawn from `menu::BAR` (docs/DESIGN.md §3.4).
     fn menus(&mut self, ui: &mut egui::Ui) {
         for (title, items) in menu::BAR {
+            if self.workspace == Workspace::Drawing && matches!(*title, "Play" | "Scene") {
+                continue;
+            }
             ui.menu_button(*title, |ui| self.menu_items(ui, items));
         }
     }
@@ -2369,6 +2376,9 @@ impl SymphonyApp {
     }
 
     fn menu_do(&mut self, ui: &mut egui::Ui, action: Action) {
+        if !self.workspace.allows_action(action) {
+            return;
+        }
         match action {
             Action::Undo | Action::Redo => {
                 let history = &self.s.history;
@@ -2529,7 +2539,8 @@ impl SymphonyApp {
                 });
             }
             M::Views => {
-                for v in View::ALL {
+                let workspace = self.workspace;
+                for v in View::ALL.into_iter().filter(|v| workspace.allows_view(*v)) {
                     if ui.button(v.title()).clicked() {
                         self.show_floating(ui.ctx(), v);
                         ui.close();
@@ -3568,6 +3579,10 @@ impl SymphonyApp {
         if self.workspace != workspace {
             self.workspace = workspace;
             self.maximised = None;
+            if workspace == Workspace::Drawing {
+                self.s.playing = false;
+                self.s.animate = false;
+            }
             if let Some(art) = workspace.preferred_art() {
                 self.s.set_art(art);
             }
@@ -4336,6 +4351,7 @@ impl SymphonyApp {
                 _ => {}
             }
         }
+        out.retain(|entry| entry.command.available_in(self.workspace));
         out
     }
 
@@ -4344,6 +4360,7 @@ impl SymphonyApp {
         let Some(mut st) = self.palette.take() else {
             return;
         };
+        st.workspace = self.workspace;
         let mut entries = self.search_entries();
         if st.query.trim().eq_ignore_ascii_case("undo") {
             let applied: Vec<_> = self
@@ -4384,6 +4401,9 @@ impl SymphonyApp {
     }
 
     fn run_command(&mut self, ctx: &egui::Context, cmd: search::Command) {
+        if !cmd.available_in(self.workspace) {
+            return;
+        }
         use search::{Command, Setting};
         match cmd {
             Command::LineShape(shape) => {
@@ -5114,12 +5134,16 @@ impl SymphonyApp {
 
 fn add_tab_menu(
     ui: &mut egui::Ui,
+    workspace: Workspace,
     section: egui_dock::NodePath,
     locations: &[(egui_dock::NodePath, View)],
 ) -> Option<View> {
     let mut chosen = None;
     ui.menu_button("Add Tab", |ui| {
-        for view in View::ALL {
+        for view in View::ALL
+            .into_iter()
+            .filter(|view| workspace.allows_view(*view))
+        {
             let here = locations.contains(&(section, view));
             let elsewhere = locations.iter().any(|(_, existing)| *existing == view);
             let option = ui.add_enabled(!here, egui::Button::new(view.title()));
@@ -5186,7 +5210,7 @@ fn tab_strip_menu(
     egui::Popup::new(popup, ctx.clone(), pos, ui.layer_id())
         .kind(egui::PopupKind::Menu)
         .open_memory(None)
-        .show(|ui| add_tab_menu(ui, section, locations))
+        .show(|ui| add_tab_menu(ui, workspace, section, locations))
         .and_then(|response| response.inner.map(|view| (section, view)))
 }
 
@@ -5247,8 +5271,16 @@ impl Viewer<'_> {
 
     fn view_body(&mut self, ui: &mut egui::Ui, v: View) {
         match v {
-            View::Camera => camera::ui(ui, self.s, self.camera, self.samples, false, self.profile),
-            View::Drawing => camera::ui(ui, self.s, self.drawing, self.samples, true, self.profile),
+            View::Camera | View::Drawing => {
+                let drawing = v == View::Drawing;
+                let state = if drawing {
+                    &mut *self.drawing
+                } else {
+                    &mut *self.camera
+                };
+                state.still_workspace = self.workspace == Workspace::Drawing;
+                camera::ui(ui, self.s, state, self.samples, drawing, self.profile);
+            }
             View::Timeline => timing::timeline(ui, self.s, self.timing, self.profile),
             View::Xsheet => timing::xsheet(ui, self.s, self.timing, self.profile),
             View::Node => node::ui(ui, self.s, self.node_view),
@@ -5308,7 +5340,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
     }
 
     fn context_menu(&mut self, ui: &mut egui::Ui, _tab: &mut View, path: egui_dock::NodePath) {
-        if let Some(view) = add_tab_menu(ui, path, &self.tab_locations) {
+        if let Some(view) = add_tab_menu(ui, self.workspace, path, &self.tab_locations) {
             self.tab_request = Some((path, view));
         }
     }

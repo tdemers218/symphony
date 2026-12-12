@@ -108,6 +108,55 @@ impl Workspace {
     pub const PRODUCTION_LAYOUTS: [Self; 4] =
         [Self::Rough, Self::Clean, Self::Colour, Self::Drawing];
 
+    pub fn allows_view(self, view: View) -> bool {
+        self != Self::Drawing || !matches!(view, View::Timeline | View::Xsheet | View::Function)
+    }
+
+    pub fn allows_action(self, action: crate::keymap::Action) -> bool {
+        use crate::keymap::Action::*;
+        self != Self::Drawing
+            || !matches!(
+                action,
+                PrevFrame
+                    | NextFrame
+                    | FirstFrame
+                    | LastFrame
+                    | PlayPause
+                    | IncreaseExposure
+                    | DecreaseExposure
+                    | SetPlayStart
+                    | SetPlayEnd
+                    | ClearPlayRange
+                    | ToggleLoop
+                    | SubstituteNext
+                    | SubstitutePrevious
+                    | GoToNextDrawing
+                    | GoToPreviousDrawing
+                    | ToggleAutoKey
+                    | ChartRole
+                    | ChartHold
+                    | ChartEarlier
+                    | ChartLater
+                    | ChartPose
+                    | ChartEvenSpacing
+                    | ChartUnfollow
+                    | ChartsVisible
+                    | ToggleOnionSkin
+                    | OnionMorePrevious
+                    | OnionLessPrevious
+                    | OnionMoreNext
+                    | OnionLessNext
+                    | OnionPrevious1
+                    | OnionPrevious2
+                    | OnionPrevious3
+                    | OnionNoPrevious
+                    | OnionNext1
+                    | OnionNext2
+                    | OnionNext3
+                    | OnionNoNext
+            ) && !matches!(action, Timeline(a) if a != crate::views::timing::TimelineAction::DeleteLayer)
+    }
+
     pub fn preferred_art(self) -> Option<symphony_core::stroke::ArtLayer> {
         use symphony_core::stroke::ArtLayer;
         match self {
@@ -176,6 +225,22 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drawing_workspace_gates_timing_without_gating_drawing_commands() {
+        use crate::{keymap::Action, search::Command};
+        for command in [
+            Command::GoToFrame(12),
+            Command::InsertInbetweens(2),
+            Command::Action(Action::PlayPause),
+            Command::ShowView(View::Timeline),
+        ] {
+            assert!(!command.available_in(Workspace::Drawing));
+            assert!(command.available_in(Workspace::Rough));
+        }
+        assert!(Command::Action(Action::ToolBrush).available_in(Workspace::Drawing));
+        assert!(Command::ShowView(View::Colour).available_in(Workspace::Drawing));
+    }
 
     #[test]
     fn production_presets_keep_timing_in_shot_workspaces() {

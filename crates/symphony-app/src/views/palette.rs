@@ -12,6 +12,7 @@ use crate::workspace::View;
 
 pub struct PaletteState {
     pub query: String,
+    pub workspace: crate::workspace::Workspace,
     /// Where it opened (the mouse), in screen points.
     pub at: Pos2,
     /// The view the mouse was over, for ranking.
@@ -68,6 +69,7 @@ impl PaletteState {
     pub fn new(at: Pos2, here: Option<View>) -> Self {
         PaletteState {
             query: String::new(),
+            workspace: crate::workspace::Workspace::Default,
             at,
             here,
             selected: 0,
@@ -240,6 +242,7 @@ pub fn ui(
     } else {
         Vec::new()
     };
+    results.retain(|entry| entry.command.available_in(st.workspace));
     // Whether a result answers every word typed (a phrase like "frame 12"
     // does).
     let mut complete = !results.is_empty();
