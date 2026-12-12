@@ -2274,13 +2274,14 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                             show_selected_properties(s, state);
                             ui.close();
                         }
+                        layer_connections_menu(ui, s, node);
                         for (enabled, title, target) in [
                             (index > 0, "Move up", index.saturating_sub(1)),
                             (index + 1 < s.layer_count(), "Move down", index + 1),
                         ] {
                             let item = ui.add_enabled(can_restack && enabled, egui::Button::new(title));
                             if !can_restack {
-                                item.clone().on_disabled_hover_text("Composite cables determine stacking in this graph. Switch to Nodes to change them.");
+                                item.clone().on_disabled_hover_text("Composite connections determine stacking. Open the Composite’s Inputs menu to change them.");
                             }
                             if item.clicked() {
                                 move_to = Some((node, target));
@@ -2303,39 +2304,48 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                         move_to = Some((source, index));
                     }
                 }
-                if selected {
-                    let graph = &s.doc.graph;
-                    let driver = graph.input(node, 0);
-                    let mut related: Vec<_> = driver.into_iter().collect();
-                    let mut source = node;
-                    // Show the straight image chain inline. Branches and
-                    // composites stay visible in the Nodes presentation.
-                    loop {
-                        let mut links = graph.links().iter().filter(|link| link.from == source);
-                        let Some(link) = links.next().filter(|link| link.port == 0) else { break };
-                        if links.next().is_some() || related.contains(&link.to)
-                            || !graph.node(link.to).is_some_and(|node| matches!(node.kind,
-                                NodeKind::Effect(_) | NodeKind::Code(_)))
-                        {
-                            break;
-                        }
-                        related.push(link.to);
-                        source = link.to;
-                    }
-                    for id in related {
-                        let Some(name) = s.doc.graph.node(id).map(|node| node.name.clone()) else { continue };
-                        ui.indent(("layer-node", id.0), |ui| {
-                            let row = ui.selectable_label(s.selected_node == Some(id), name);
-                            if row.clicked() || row.double_clicked() {
-                                s.select_graph_node(id, true);
-                                select_nodes(state, &[id]);
-                            }
-                            if row.double_clicked() {
-                                show_selected_properties(s, state);
-                            }
-                        });
-                    }
+            });
+        }
+        let layer_ids: BTreeSet<_> = s.doc.layers.iter().map(|layer| layer.node).collect();
+        let scene_nodes: Vec<_> = s.doc.graph.nodes()
+            .filter(|(id, _)| !layer_ids.contains(id))
+            .map(|(id, node)| {
+                let groups = &s.doc.node_groups;
+                let path = groups.chain(groups.group_of(id)).into_iter().rev()
+                    .filter_map(|group| groups.get(group).map(|group| group.name.as_str()))
+                    .collect::<Vec<_>>().join(" / ");
+                (id, node_name(node).to_owned(), kind_label(&node.kind), path)
+            }).collect();
+        if !scene_nodes.is_empty() {
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new("Scene nodes").font(theme::dense()).color(theme::TEXT_SECONDARY));
+        }
+        for (id, name, kind, group) in scene_nodes {
+            ui.push_id(id.0, |ui| {
+                let description = if group.is_empty() { kind.to_owned() } else { format!("{kind} · {group}") };
+                let row = ui.add_sized([ui.available_width(), 28.0],
+                    egui::Button::selectable(s.selected_node == Some(id), &name).truncate()
+                ).on_hover_text(format!("{name}\n{description}"));
+                if row.clicked() || row.secondary_clicked() || row.double_clicked() {
+                    s.select_graph_node(id, true);
+                    select_nodes(state, &[id]);
                 }
+                if row.double_clicked() {
+                    show_selected_properties(s, state);
+                }
+                row.context_menu(|ui| {
+                    if ui.button("Properties").clicked() {
+                        s.select_graph_node(id, true);
+                        select_nodes(state, &[id]);
+                        show_selected_properties(s, state);
+                        ui.close();
+                    }
+                    layer_connections_menu(ui, s, id);
+                    if ui.add_enabled(undeletable(s, id).is_none(), egui::Button::new("Delete node")).clicked() {
+                        delete_nodes(s, &[id]);
+                        ui.close();
+                    }
+                });
             });
         }
     });
@@ -2377,6 +2387,61 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
             state.layer_thumbs.remove(&layer.node);
         }
         s.delete_layer(index);
+    }
+}
+
+/// A list presentation of the graph's typed input ports. The same
+/// undoable connection operation serves this menu and cable gestures.
+fn layer_connections_menu(ui: &mut egui::Ui, s: &mut Session, id: NodeId) {
+    let graph = &s.doc.graph;
+    let Some(node) = graph.node(id) else { return };
+    let has_chart = graph
+        .nodes()
+        .any(|(_, node)| matches!(node.kind, NodeKind::Chart(_)));
+    let ports = node_ports(graph, id, node, has_chart, true);
+    if ports.is_empty() {
+        return;
+    }
+    let mut change = None;
+    ui.menu_button("Inputs", |ui| {
+        for port in ports {
+            let current = graph.input(id, port);
+            let title = match &node.kind {
+                NodeKind::Peg(_) if port == symphony_core::graph::MOTION_PORT => "Motion".into(),
+                NodeKind::Effect(effect) if effect.has_matte_port() && port == 1 => "Matte".into(),
+                NodeKind::Composite | NodeKind::Code(_) => format!("Input {}", port + 1),
+                _ => "Input".into(),
+            };
+            let source = current
+                .and_then(|id| graph.node(id))
+                .map_or("Unconnected", node_name);
+            ui.menu_button(format!("{title} · {source}"), |ui| {
+                if ui
+                    .add_enabled(current.is_some(), egui::Button::new("Disconnect"))
+                    .clicked()
+                {
+                    change = Some((None, port));
+                    ui.close();
+                }
+                ui.separator();
+                for (source, node) in graph
+                    .nodes()
+                    .filter(|(source, _)| graph.can_connect_to(*source, id, port))
+                {
+                    if ui
+                        .selectable_label(current == Some(source), node_name(node))
+                        .clicked()
+                        && current != Some(source)
+                    {
+                        change = Some((Some(source), port));
+                        ui.close();
+                    }
+                }
+            });
+        }
+    });
+    if let Some((source, port)) = change {
+        edit_link(s, source, (id, port), None);
     }
 }
 
@@ -7366,6 +7431,31 @@ mod tests {
         assert!(pix.data().chunks(4).filter(|p| p[3] > 0).count() > 50);
     }
     use egui_kittest::Harness;
+
+    #[test]
+    fn layers_view_can_select_unconnected_graph_nodes() {
+        use egui_kittest::kittest::Queryable;
+        let mut session = Session::new_scene();
+        let loose = session.doc.graph.add(
+            "Unconnected blur",
+            NodeKind::Effect(Effect::Blur {
+                radius: 8.0,
+                mode: BlurMode::default(),
+            }),
+        );
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(700.0, 600.0))
+            .build_ui_state(
+                |ui, (session, state)| layer_stack(ui, session, state),
+                (session, NodeViewState::default()),
+            );
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Composite").is_some());
+        harness.get_by_label("Unconnected blur").click();
+        harness.run_steps(2);
+        assert_eq!(harness.state().0.selected_node, Some(loose));
+        assert!(harness.state().1.selection.contains(&loose));
+    }
 
     #[test]
     fn wheel_zoom_anchors_the_pointer_and_resize_keeps_the_graph_origin() {
