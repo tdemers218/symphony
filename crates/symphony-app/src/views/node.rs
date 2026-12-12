@@ -398,7 +398,7 @@ pub fn addable_nodes() -> impl Iterator<Item = NodeKind> {
 pub fn code_node(source: &str) -> NodeKind {
     NodeKind::Code(Box::new(symphony_core::graph::CodeNode {
         source: source.to_owned(),
-        values: Default::default(),
+        ..Default::default()
     }))
 }
 
@@ -3585,6 +3585,19 @@ fn apply_properties(s: &mut Session, draft: &mut PropertyDraft, key: bool, delet
             }
             after.kind = NodeKind::Bone(bone);
         }
+        if let NodeKind::Code(code) = if delete {
+            &before.kind
+        } else {
+            &draft.node.kind
+        } {
+            let mut code = code.clone();
+            if delete {
+                code.remove_keys(s.frame);
+            } else {
+                code.key_all(s.frame, &code_defaults(&code.source));
+            }
+            after.kind = NodeKind::Code(code);
+        }
         if let NodeKind::MeshWarp(warp) = if delete {
             &before.kind
         } else {
@@ -4262,8 +4275,9 @@ fn node_ports(
         used
     } else if matches!(node.kind, NodeKind::Gradient(_) | NodeKind::Chart(_)) {
         vec![]
+    } else if let NodeKind::Code(code) = &node.kind {
+        (0..code_inputs(code).len()).collect()
     } else if matches!(&node.kind, NodeKind::Effect(e) if e.has_matte_port())
-        || matches!(node.kind, NodeKind::Code(_))
         || (matches!(node.kind, NodeKind::Peg(_)) && has_chart)
     {
         vec![0, 1]
@@ -5861,14 +5875,18 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         let node = s.doc.graph.node(input.0);
         let peg = node.is_some_and(|n| matches!(n.kind, NodeKind::Peg(_)));
         let motion = peg && input.1 == symphony_core::graph::MOTION_PORT;
-        if zoom >= 0.75
-            && node
-                .is_some_and(|node| matches!(&node.kind, NodeKind::Effect(e) if e.has_matte_port()))
-        {
+        let port_name = match node.map(|n| &n.kind) {
+            Some(NodeKind::Effect(e)) if e.has_matte_port() => {
+                Some(if input.1 == 0 { "Image" } else { "Matte" }.to_owned())
+            }
+            Some(NodeKind::Code(code)) => code_inputs(code).get(input.1).cloned(),
+            _ => None,
+        };
+        if let Some(port_name) = port_name.filter(|_| zoom >= 0.75) {
             painter.text(
                 point - Vec2::Y * 8.0,
                 Align2::CENTER_BOTTOM,
-                if input.1 == 0 { "Image" } else { "Matte" },
+                port_name,
                 theme::dense(),
                 theme::TEXT_SECONDARY,
             );
@@ -6534,7 +6552,7 @@ pub(super) fn set_code(
 }
 
 /// A setting's name from code ("glow_radius") as words ("Glow radius").
-fn setting_label(name: &str) -> String {
+pub(super) fn setting_label(name: &str) -> String {
     let words = name.replace('_', " ");
     let mut chars = words.chars();
     match chars.next() {
@@ -6543,8 +6561,9 @@ fn setting_label(name: &str) -> String {
     }
 }
 
-/// A code node's Node Properties: the settings its code declares, then
-/// its code (D3.25).
+/// A code node's Node Properties: what its code says it does, the
+/// settings it declares (grouped by its `@section`s, each as its comment
+/// asks), then its code (D3.25). Settings key like any node's.
 fn code_form(
     ui: &mut egui::Ui,
     s: &mut Session,
@@ -6552,7 +6571,6 @@ fn code_form(
     id: NodeId,
     name: &str,
 ) {
-    use symphony_code::Ty;
     match symphony_render::code::compiled(&code.source) {
         Err(e) => {
             ui.colored_label(theme::STATE_DANGER, e.to_string());
@@ -6562,53 +6580,45 @@ fn code_form(
             );
         }
         Ok(program) => {
+            if let Some(about) = &program.meta.about {
+                form::how(ui, about);
+            }
             if program.uniforms.is_empty() {
                 hint(
                     ui,
                     "No settings yet. Add one to the code: uniform float amount = 0.5; // 0..1",
                 );
             }
+            let (frame, animate) = (s.frame, s.animate);
+            // Loose settings first, then each section in the code's order.
+            let mut sections: Vec<Option<&str>> = vec![None];
             for u in &program.uniforms {
-                let mut v = code.values.get(&u.name).copied().unwrap_or(u.default);
-                let before = v;
-                let label = setting_label(&u.name);
-                match u.ty {
-                    Ty::Bool => {
-                        let mut on = v[0] != 0.0;
-                        form::toggle(ui, &mut on, &label, None);
-                        v[0] = if on { 1.0 } else { 0.0 };
-                    }
-                    Ty::Float => match u.range {
-                        Some((lo, hi)) => {
-                            form::slider_row(
-                                ui,
-                                &label,
-                                None,
-                                egui::Slider::new(&mut v[0], lo..=hi),
-                            );
-                        }
-                        None => {
-                            form::row(ui, &label, None, |ui| {
-                                ui.add(egui::DragValue::new(&mut v[0]).speed(0.01))
-                            });
-                        }
-                    },
-                    Ty::Vec3 | Ty::Vec4 => {
-                        form::row(ui, &label, None, |ui| {
-                            let mut rgb = [v[0], v[1], v[2]];
-                            egui::color_picker::color_edit_button_rgb(ui, &mut rgb);
-                            v[..3].copy_from_slice(&rgb);
-                        });
-                    }
-                    Ty::Vec2 => {
-                        form::row(ui, &label, None, |ui| {
-                            ui.add(egui::DragValue::new(&mut v[0]).speed(0.01).prefix("X "));
-                            ui.add(egui::DragValue::new(&mut v[1]).speed(0.01).prefix("Y "));
-                        });
-                    }
+                if !sections.contains(&u.section.as_deref()) {
+                    sections.push(u.section.as_deref());
                 }
-                if v != before {
-                    code.values.insert(u.name.clone(), v);
+            }
+            for section in sections {
+                let mut settings = program
+                    .uniforms
+                    .iter()
+                    .filter(|u| u.section.as_deref() == section)
+                    .peekable();
+                if settings.peek().is_none() {
+                    continue;
+                }
+                match section {
+                    None => {
+                        for u in settings {
+                            code_setting(ui, code, u, frame, animate);
+                        }
+                    }
+                    Some(title) => {
+                        form::section(ui, &format!("code-{}-{title}", id.0), title, true, |ui| {
+                            for u in settings {
+                                code_setting(ui, code, u, frame, animate);
+                            }
+                        });
+                    }
                 }
             }
         }
@@ -6625,6 +6635,159 @@ fn code_form(
             save_code_as_extra(s, name, &code.source);
         }
     });
+}
+
+/// One setting of a code node, edited the way its comment asks.
+fn code_setting(
+    ui: &mut egui::Ui,
+    code: &mut symphony_core::graph::CodeNode,
+    u: &symphony_code::Uniform,
+    frame: u32,
+    animate: bool,
+) {
+    use symphony_code::{Control, Ty};
+    let mut v = code.value_at(&u.name, frame).unwrap_or(u.default);
+    let before = v;
+    let mut label = u.label.clone().unwrap_or_else(|| setting_label(&u.name));
+    if code.keys.contains_key(&u.name) {
+        // Animated: say so, as the Timeline's diamonds do.
+        label.push_str(" ◆");
+    }
+    let help = u.help.as_deref();
+    let step = u.step.unwrap_or(if u.whole { 1.0 } else { 0.0 });
+    match (&u.control, u.ty) {
+        (Control::Choice(items), _) if !items.is_empty() => {
+            let mut pick = (v[0].round().max(0.0) as usize).min(items.len() - 1);
+            if items.len() <= 3 {
+                let options: Vec<(usize, &str)> = items
+                    .iter()
+                    .enumerate()
+                    .map(|(k, t)| (k, t.as_str()))
+                    .collect();
+                form::choice(ui, &label, help, &mut pick, &options);
+            } else {
+                form::row(ui, &label, help, |ui| {
+                    egui::ComboBox::from_id_salt(("code-choice", &u.name))
+                        .selected_text(&items[pick])
+                        .show_ui(ui, |ui| {
+                            for (k, item) in items.iter().enumerate() {
+                                ui.selectable_value(&mut pick, k, item);
+                            }
+                        });
+                });
+            }
+            v[0] = pick as f32;
+        }
+        (Control::Angle, _) => {
+            let (lo, hi) = u.range.unwrap_or((-180.0, 180.0));
+            form::slider_row(
+                ui,
+                &label,
+                help,
+                egui::Slider::new(&mut v[0], lo..=hi)
+                    .suffix("°")
+                    .step_by(f64::from(step.max(0.0))),
+            );
+        }
+        (_, Ty::Bool) => {
+            let mut on = v[0] != 0.0;
+            form::toggle(ui, &mut on, &label, help);
+            v[0] = if on { 1.0 } else { 0.0 };
+        }
+        (_, Ty::Float) => match u.range {
+            Some((lo, hi)) => {
+                let mut slider = egui::Slider::new(&mut v[0], lo..=hi);
+                if step > 0.0 {
+                    slider = slider.step_by(f64::from(step));
+                }
+                if u.whole {
+                    slider = slider.integer();
+                }
+                form::slider_row(ui, &label, help, slider);
+            }
+            None => {
+                form::row(ui, &label, help, |ui| {
+                    let mut drag =
+                        egui::DragValue::new(&mut v[0]).speed(if step > 0.0 { step } else { 0.01 });
+                    if u.whole {
+                        drag = drag.fixed_decimals(0);
+                    }
+                    ui.add(drag)
+                });
+                if u.whole {
+                    v[0] = v[0].round();
+                }
+            }
+        },
+        (_, Ty::Vec3) => {
+            form::row(ui, &label, help, |ui| {
+                let mut rgb = [v[0], v[1], v[2]];
+                egui::color_picker::color_edit_button_rgb(ui, &mut rgb);
+                v[..3].copy_from_slice(&rgb);
+            });
+        }
+        (_, Ty::Vec4) => {
+            form::row(ui, &label, help, |ui| {
+                // Straight colour in the code, so alpha stays separate.
+                let mut c = egui::Rgba::from_rgba_unmultiplied(v[0], v[1], v[2], v[3]);
+                let edited = egui::color_picker::color_edit_button_rgba(
+                    ui,
+                    &mut c,
+                    egui::color_picker::Alpha::OnlyBlend,
+                )
+                .changed();
+                // Only on an edit: the round trip isn't exact.
+                if edited {
+                    let a = c.a();
+                    v = if a > 0.0 {
+                        [c.r() / a, c.g() / a, c.b() / a, a]
+                    } else {
+                        [v[0], v[1], v[2], 0.0]
+                    };
+                }
+            });
+        }
+        (control, Ty::Vec2) => {
+            let point = *control == Control::Point;
+            let speed = if step > 0.0 { step } else { 0.01 };
+            let help = match (help, point) {
+                (Some(h), _) => Some(h),
+                (None, true) => Some("A point on the picture: drag it on the Camera view."),
+                (None, false) => None,
+            };
+            form::row(ui, &label, help, |ui| {
+                ui.add(egui::DragValue::new(&mut v[0]).speed(speed).prefix("X "));
+                ui.add(egui::DragValue::new(&mut v[1]).speed(speed).prefix("Y "));
+            });
+        }
+    }
+    if v != before {
+        code.set(&u.name, v, frame, animate);
+    }
+}
+
+/// Each setting a code node's code declares, with its default: what
+/// Set Keyframe keys.
+fn code_defaults(source: &str) -> Vec<(String, [f32; 4])> {
+    symphony_render::code::compiled(source).map_or_else(
+        |_| Vec::new(),
+        |p| {
+            p.uniforms
+                .iter()
+                .map(|u| (u.name.clone(), u.default))
+                .collect()
+        },
+    )
+}
+
+/// The names of a code node's input ports: from its `@inputs`, else
+/// Image and a second picture.
+pub fn code_inputs(code: &symphony_core::graph::CodeNode) -> Vec<String> {
+    symphony_render::code::compiled(&code.source)
+        .ok()
+        .map(|p| p.meta.inputs.clone())
+        .filter(|i| !i.is_empty())
+        .unwrap_or_else(|| vec!["Image".into(), "Second".into()])
 }
 
 /// Save a code node as an extra: a new node others can install.

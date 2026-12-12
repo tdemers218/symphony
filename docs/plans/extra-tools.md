@@ -30,7 +30,7 @@ Each extra shows three facts before you install it:
 | --- | --- | --- | --- |
 | Node group | Built-in nodes, their settings, keys and connections, saved together. Inserts as a group card. | No, data only | 1 (built) |
 | Model | A file an assisted tool uses (Height Map's Estimate). Uses AI. | No; Symphony's own code runs it | 1 (moved here) |
-| Node | A node written from scratch in code (`code.glsl`): a per-pixel effect in Symphony's GLSL-style language (crates/symphony-code). The language can't reach files, the network or the system, and loops have a ceiling; code that doesn't compile isn't installed. | Code, sandboxed by the language | 2 (built) |
+| Node | A node written from scratch in code (`code.glsl`): a per-pixel effect in Symphony's GLSL-style language (crates/symphony-code), with keyable settings, a panel laid out by its comments (labels, help, sections, menus), points to drag on the Camera view, and up to four inputs. The language can't reach files, the network or the system, and loops have a ceiling; code that doesn't compile isn't installed. | Code, sandboxed by the language | 2 (built) |
 | Plugin | New tools, views or importers. WebAssembly only, in a sandbox, with permissions you grant (read the scene, change the scene, files, network). Never native code. | Yes, sandboxed | 3 |
 
 Data-only kinds can't harm a computer, so they're safe to offer
@@ -99,7 +99,6 @@ a pull request to that file.
 ## Not yet
 
 - Nodes from groups with exposed settings (a group shown as one node).
-- Animating a code node's settings with keys.
 - Phase 3: the WebAssembly plugin sandbox.
 - Updates: an installed extra doesn't update by itself yet. Reinstall to
   update.

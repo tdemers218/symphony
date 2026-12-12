@@ -1036,19 +1036,30 @@ impl SymphonyApp {
             // =mistake misspells a call in it.
             if std::env::var_os("SYMPHONY_SHOT_CODE").is_some() {
                 if let Some(node) = s.doc.layers.get(s.selected).map(|l| l.node) {
-                    let mut source = symphony_code::EXAMPLES[2].1.to_owned();
+                    // =spotlight: the example with a point, sections and a menu.
+                    let spotlight =
+                        std::env::var("SYMPHONY_SHOT_CODE").is_ok_and(|v| v == "spotlight");
+                    let mut source = symphony_code::EXAMPLES[if spotlight { 7 } else { 2 }]
+                        .1
+                        .to_owned();
                     // =mistake: a misspelt call, to show how errors look.
                     if std::env::var("SYMPHONY_SHOT_CODE").is_ok_and(|v| v == "mistake") {
                         source = source.replacen("smoothstep", "smothstep", 1);
                     }
-                    let code = s.doc.graph.add("Vignette", views::node::code_node(&source));
+                    let name = if spotlight { "Spotlight" } else { "Vignette" };
+                    let code = s.doc.graph.add(name, views::node::code_node(&source));
                     let out = s.doc.graph.links().iter().find(|l| l.from == node).copied();
                     if let Some(out) = out {
                         s.doc.graph.connect(code, out.to, out.port);
                     }
                     s.doc.graph.connect(node, code, 0);
                     s.select_graph_node(code, false);
-                    s.code_editor = Some(code);
+                    if spotlight {
+                        // Its centre is a handle on the picture.
+                        s.fit_tool_to_context();
+                    } else {
+                        s.code_editor = Some(code);
+                    }
                 }
             }
             // SYMPHONY_SHOT_WARP: a Mesh Warp on the selected layer with

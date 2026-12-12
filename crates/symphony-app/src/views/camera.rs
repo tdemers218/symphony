@@ -64,6 +64,7 @@ pub struct CanvasState {
     pub render_effects: bool,
     /// The selected Mesh Warp's grid, being edited.
     warp_edit: super::warp_edit::WarpEdit,
+    code_handles: super::code_handles::CodeHandles,
     /// Smart Charts drawn over Camera, and the selected one being edited.
     pub(crate) chart_edit: super::chart_edit::ChartEdit,
     rig_edit: super::rig_edit::RigEdit,
@@ -99,6 +100,7 @@ impl Default for CanvasState {
             display: Default::default(),
             render_effects: true,
             warp_edit: Default::default(),
+            code_handles: Default::default(),
             chart_edit: Default::default(),
             rig_edit: Default::default(),
             text: None,
@@ -2252,9 +2254,16 @@ pub fn ui(
             &mut state.chart_edit,
             chart_space,
         );
+    // A code node's @point settings, dragged on the picture.
+    let code_busy = !tilt_busy
+        && !navigating_now
+        && !chart_busy
+        && !drawing_only
+        && super::code_handles::ui(ui, &response, &painter, s, &mut state.code_handles, view);
     let warp_busy = !tilt_busy
         && !navigating_now
         && !chart_busy
+        && !code_busy
         && super::warp_edit::ui(ui, &response, &painter, s, &mut state.warp_edit, view);
     let rig_busy = if !tilt_busy && !navigating_now && !drawing_only {
         super::rig_edit::ui(ui, &response, &painter, s, &mut state.rig_edit, view)
@@ -2265,6 +2274,7 @@ pub fn ui(
     if matches!(s.tool, Tool::Select | Tool::Transform)
         && !navigating_now
         && !warp_busy
+        && !code_busy
         && !chart_busy
         && !tilt_busy
         && !rig_busy

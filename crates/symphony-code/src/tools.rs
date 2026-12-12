@@ -294,6 +294,20 @@ pub const HELP: &[Help] = &[
         "The colour of the picture on port 1 at uv. Transparent when nothing is connected.",
         "sample2($)",
     ),
+    f(
+        "sample3",
+        Group::Picture,
+        "vec4 sample3(vec2 uv)",
+        "The picture on port 2. Declare the ports with // @inputs Image, Matte, Light.",
+        "sample3($)",
+    ),
+    f(
+        "sample4",
+        Group::Picture,
+        "vec4 sample4(vec2 uv)",
+        "The picture on port 3, the last a code node can have.",
+        "sample4($)",
+    ),
     // Colour
     f(
         "luma",

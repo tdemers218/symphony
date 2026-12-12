@@ -280,15 +280,24 @@ fn render_display(
                     ),
                 }
             }
-            RenderCommand::EndCode {
-                code,
-                frame,
-                second,
-            } => {
-                let second = if second { Some(layers.pop()?) } else { None };
+            RenderCommand::EndCode { code, frame, more } => {
+                // Pushed in port order, so they come off last first.
+                let mut pics: [Option<Pixmap>; 3] = Default::default();
+                for (slot, on) in pics.iter_mut().zip(more).rev() {
+                    if on {
+                        *slot = Some(layers.pop()?);
+                    }
+                }
                 let image = layers.pop()?;
-                let out = code::run(&code, &image, second.as_ref(), frame, scene.settings.fps, k)
-                    .unwrap_or(image);
+                let out = code::run(
+                    &code,
+                    &image,
+                    [pics[0].as_ref(), pics[1].as_ref(), pics[2].as_ref()],
+                    frame,
+                    scene.settings.fps,
+                    k,
+                )
+                .unwrap_or(image);
                 layers.last_mut()?.draw_pixmap(
                     0,
                     0,
@@ -1636,7 +1645,7 @@ mod tests {
             "Invert",
             NodeKind::Code(Box::new(CodeNode {
                 source: source.into(),
-                values: Default::default(),
+                ..Default::default()
             })),
         );
         scene.graph.disconnect_inputs(scene.composite);
@@ -1650,6 +1659,23 @@ mod tests {
         }
         let img = render_frame(&scene, 1, 40, 20).unwrap();
         assert_eq!(img[(20, 10)].0, [200, 40, 10, 255], "amount 0 leaves it");
+        // Keyed: 0 on frame 1, 1 on frame 3, so halfway on frame 2.
+        if let Some(NodeKind::Code(c)) = scene.graph.node_mut(code).map(|n| &mut n.kind) {
+            c.set("amount", [0.0; 4], 1, true);
+            c.set("amount", [1.0; 4], 3, true);
+        }
+        let img = render_frame(&scene, 3, 40, 20).unwrap();
+        assert_eq!(
+            img[(20, 10)].0,
+            [55, 215, 245, 255],
+            "keyed to 1 on frame 3"
+        );
+        let img = render_frame(&scene, 2, 40, 20).unwrap();
+        assert_eq!(img[(20, 10)].0[1], 128, "halfway between keys");
+        if let Some(NodeKind::Code(c)) = scene.graph.node_mut(code).map(|n| &mut n.kind) {
+            c.keys.clear();
+            c.values.insert("amount".into(), [0.0; 4]);
+        }
         // Code with a mistake lets the picture through.
         if let Some(NodeKind::Code(c)) = scene.graph.node_mut(code).map(|n| &mut n.kind) {
             c.source = "vec4 pixel(vec2 uv) { return oops; }".into();

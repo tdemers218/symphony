@@ -44,7 +44,7 @@ fn view(p: &Pixmap) -> Image<'_> {
 pub fn run(
     code: &CodeNode,
     image: &Pixmap,
-    second: Option<&Pixmap>,
+    more: [Option<&Pixmap>; symphony_code::MAX_INPUTS - 1],
     frame: u32,
     fps: f32,
     scale: f32,
@@ -52,7 +52,7 @@ pub fn run(
     let program = compiled(&code.source).ok()?;
     let inputs = Inputs {
         image: view(image),
-        second: second.map(view),
+        more: more.map(|m| m.map(view)),
         frame: frame as f32,
         fps,
         scale,

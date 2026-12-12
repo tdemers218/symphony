@@ -151,13 +151,111 @@ impl PegParams {
     }
 }
 
+/// Input ports a code node can have (symphony_code::MAX_INPUTS).
+pub const CODE_PORTS: usize = 4;
+
 /// A code node: its source, and the values set for its uniforms by name
-/// (any not set use the default the code gives).
+/// (any not set use the default the code gives). A setting with keys is
+/// animated: each of its parts is a function of its own, like a peg's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CodeNode {
     pub source: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub values: BTreeMap<String, [f32; 4]>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<String, [Value; 4]>,
+}
+
+impl CodeNode {
+    /// A setting's value on `frame`: from its keys, else as set; `None`
+    /// when it still has the code's default.
+    pub fn value_at(&self, name: &str, frame: u32) -> Option<[f32; 4]> {
+        match self.keys.get(name) {
+            Some(parts) => Some(std::array::from_fn(|i| parts[i].at(frame))),
+            None => self.values.get(name).copied(),
+        }
+    }
+
+    pub fn has_key(&self, frame: u32) -> bool {
+        self.keys
+            .values()
+            .any(|parts| parts.iter().any(|p| p.has_key(frame)))
+    }
+
+    /// Every frame with a key on some setting, in order.
+    pub fn key_frames(&self) -> Vec<u32> {
+        let mut out: Vec<u32> = self
+            .keys
+            .values()
+            .flat_map(|parts| parts.iter().flat_map(|p| p.keys().iter().map(|k| k.frame)))
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Set a setting on `frame`. An animated setting (or any, while
+    /// `animate` is on) takes a key; otherwise the value just changes.
+    pub fn set(&mut self, name: &str, value: [f32; 4], frame: u32, animate: bool) {
+        if let Some(parts) = self.keys.get_mut(name) {
+            for (part, v) in parts.iter_mut().zip(value) {
+                part.set_key(frame, v);
+            }
+        } else if animate {
+            let mut parts = value.map(Value::Constant);
+            for (part, v) in parts.iter_mut().zip(value) {
+                part.set_key(frame, v);
+            }
+            self.keys.insert(name.to_owned(), parts);
+            self.values.remove(name);
+        } else {
+            self.values.insert(name.to_owned(), value);
+        }
+    }
+
+    /// Key every setting on `frame` at its current value. `current` gives
+    /// each setting the code declares, with its value when unset.
+    pub fn key_all(&mut self, frame: u32, current: &[(String, [f32; 4])]) {
+        for (name, default) in current {
+            let v = self.value_at(name, frame).unwrap_or(*default);
+            self.set(name, v, frame, true);
+        }
+    }
+
+    /// Remove every setting's key on `frame`. A setting left without keys
+    /// keeps the value it had there.
+    pub fn remove_keys(&mut self, frame: u32) {
+        let names: Vec<String> = self.keys.keys().cloned().collect();
+        for name in names {
+            let Some(parts) = self.keys.get_mut(&name) else {
+                continue;
+            };
+            for part in parts.iter_mut() {
+                part.remove_key(frame);
+            }
+            if parts.iter().all(|p| p.keys().is_empty()) {
+                let v = std::array::from_fn(|i| parts[i].at(frame));
+                self.keys.remove(&name);
+                self.values.insert(name, v);
+            }
+        }
+    }
+
+    /// This node as it is on `frame`: every animated setting at its value
+    /// there, so running it needs no keys.
+    pub fn at_frame(&self, frame: u32) -> CodeNode {
+        let mut values = self.values.clone();
+        for name in self.keys.keys() {
+            if let Some(v) = self.value_at(name, frame) {
+                values.insert(name.clone(), v);
+            }
+        }
+        CodeNode {
+            source: self.source.clone(),
+            values,
+            keys: BTreeMap::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -547,12 +645,12 @@ pub enum RenderCommand {
         mode: BlurMode,
         matte: bool,
     },
-    /// Closes a code node: its input after a `BeginEffect`, and with
-    /// `second`, port 1's picture after another.
+    /// Closes a code node: its input after a `BeginEffect`, then each
+    /// connected port of 1 to 3 (`more`) after one of its own, in order.
     EndCode {
         code: Box<CodeNode>,
         frame: u32,
-        second: bool,
+        more: [bool; 3],
     },
     /// Closes a motion trail: the last `samples` layers are the input at
     /// earlier times, newest first; they blend, fading by `falloff`.
@@ -851,6 +949,7 @@ impl Graph {
                 NodeKind::Peg(peg) | NodeKind::Skeleton(peg) => peg.has_key(frame),
                 NodeKind::Bone(bone) => bone.has_key(frame),
                 NodeKind::MeshWarp(warp) => warp.has_key(frame),
+                NodeKind::Code(code) => code.has_key(frame),
                 _ => false,
             })
     }
@@ -952,7 +1051,14 @@ impl Graph {
         if chart != (peg && port == MOTION_PORT) {
             return false;
         }
-        let last = if peg { MOTION_PORT } else { usize::from(mask) };
+        let last = if peg {
+            MOTION_PORT
+        } else if matches!(target.kind, NodeKind::Code(_)) {
+            // Up to four pictures; the node shows the ports its code names.
+            CODE_PORTS - 1
+        } else {
+            usize::from(mask)
+        };
         if !matches!(target.kind, NodeKind::Composite) && port > last {
             return false;
         }
@@ -1146,18 +1252,18 @@ impl Graph {
                     }
                     out.push(RenderCommand::BeginEffect);
                     self.eval_image(image, xs, frame, depth + 1, matte_pass, out)?;
-                    let second = match self.input(id, 1) {
-                        Some(second) => {
+                    let mut more = [false; 3];
+                    for (port, on) in more.iter_mut().enumerate() {
+                        if let Some(src) = self.input(id, port + 1) {
                             out.push(RenderCommand::BeginEffect);
-                            self.eval_image(second, xs, frame, depth + 1, matte_pass, out)?;
-                            true
+                            self.eval_image(src, xs, frame, depth + 1, matte_pass, out)?;
+                            *on = true;
                         }
-                        None => false,
-                    };
+                    }
                     out.push(RenderCommand::EndCode {
-                        code: code.clone(),
+                        code: Box::new(code.at_frame(frame)),
                         frame,
-                        second,
+                        more,
                     });
                 }
             }
