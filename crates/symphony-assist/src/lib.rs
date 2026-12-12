@@ -4,7 +4,7 @@
 //! - runs here, on the processor, and never sends anything anywhere;
 //! - is downloaded only when the artist asks, from its own publisher,
 //!   checked against a pinned SHA-256, and can be removed again;
-//! - does nothing while Preferences → AI-free → **Use no AI** is on
+//! - does nothing while Preferences → Extra tools → **Use no AI** is on
 //!   (`set_enabled(false)`), which is the default.
 //!
 //! Symphony ships no model files. The app tells this crate where models
@@ -99,7 +99,7 @@ pub const DEPTH_LARGE: ModelInfo = ModelInfo {
 
 pub const MODELS: [&ModelInfo; 3] = [&DEPTH, &DEPTH_BASE, &DEPTH_LARGE];
 
-/// The depth model Estimate uses, by file name (Preferences → AI-free).
+/// The depth model Estimate uses, by file name (Preferences → Extra tools).
 static CHOSEN_DEPTH: Mutex<Option<String>> = Mutex::new(None);
 
 /// Pick the depth model Estimate uses (by `ModelInfo::file`).
@@ -301,7 +301,7 @@ impl DepthMap {
 /// processor: call it from a worker thread.
 pub fn estimate_depth(rgb: &[u8], w: usize, h: usize) -> Result<DepthMap, String> {
     if !enabled() {
-        return Err("AI is off (Preferences → AI-free → Use no AI).".into());
+        return Err("AI is off (Preferences → Extra tools → Use no AI).".into());
     }
     if w == 0 || h == 0 || rgb.len() < w * h * 3 {
         return Err("The picture is empty.".into());
@@ -332,7 +332,7 @@ fn run_depth(
         *model = None;
         let file = path(info)
             .filter(|p| p.is_file())
-            .ok_or("The depth model isn't downloaded (Preferences → AI-free).")?;
+            .ok_or("The depth model isn't downloaded (Preferences → Extra tools).")?;
         let vb = candle_nn::VarBuilder::from_pth(&file, DType::F32, &device)
             .map_err(|e| format!("Couldn't read the depth model ({e})."))?;
         let encoder = match info.size {

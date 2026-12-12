@@ -52,6 +52,8 @@ pub enum Command {
     ToggleSmartJoint(symphony_core::graph::NodeId),
     AddDrawingNode,
     AddNode(symphony_core::graph::NodeKind),
+    /// An installed node group extra, by its folder.
+    AddExtra(std::path::PathBuf),
     FollowChart,
     EditChart(symphony_core::graph::NodeId),
     /// A manual page, at a heading if given.

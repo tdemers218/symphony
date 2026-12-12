@@ -1385,10 +1385,10 @@ fn height_form(ui: &mut egui::Ui, hm: &mut symphony_core::height::HeightMap) {
             let model = depth_model();
             // Assisted tools are marked wherever they appear (AI-POLICY).
             let state = if !enabled() {
-                "Assisted: off while Use no AI is on (Preferences → AI-free). Shows \
+                "Assisted: off while Use no AI is on (Preferences → Extra tools). Shows \
                  Inflate until then."
             } else if !installed(model) {
-                "Assisted: download the depth model in Preferences → AI-free. Shows \
+                "Assisted: download the depth model in Preferences → Extra tools. Shows \
                  Inflate until then."
             } else if symphony_render::assist_pending() {
                 "Assisted: working out heights on this computer…"
@@ -5675,6 +5675,17 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
                         group_action = Some(("ungroup", g));
                         ui.close();
                     }
+                    ui.separator();
+                    if ui
+                        .button("Save as extra…")
+                        .on_hover_text(
+                            "Save this group to share on GitHub (Preferences → Extra tools)",
+                        )
+                        .clicked()
+                    {
+                        group_action = Some(("share", g));
+                        ui.close();
+                    }
                     return;
                 }
                 if let Some(input) = input {
@@ -5776,6 +5787,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
             state.group_selection = BTreeSet::from([g]);
             ungroup_selected(s, state);
         }
+        Some(("share", g)) => save_group_as_extra(s, g),
         _ => {}
     }
     if let Some(ids) = delete {
@@ -6384,6 +6396,42 @@ pub fn convert_drawing(s: &mut Session, id: NodeId) {
             after: !before,
         }],
     );
+}
+
+/// Save a group as a node group extra, in a folder ready to put on GitHub
+/// (docs/plans/extra-tools.md).
+fn save_group_as_extra(s: &mut Session, group: symphony_core::node_group::GroupId) {
+    use crate::extras;
+    let file = match extras::from_group(s, group) {
+        Ok(file) => file,
+        Err(e) => return s.note(e),
+    };
+    let Some(folder) = rfd::FileDialog::new()
+        .set_title("Save the group as an extra in…")
+        .pick_folder()
+    else {
+        return;
+    };
+    let manifest = extras::Manifest {
+        name: file.name.clone(),
+        kind: extras::NODE_GROUP.into(),
+        version: "1.0.0".into(),
+        description: String::new(),
+        author: String::new(),
+        licence: String::new(),
+        uses_ai: false,
+        symphony: env!("CARGO_PKG_VERSION").into(),
+        files: vec![extras::GROUP_FILE.into()],
+    };
+    match extras::save(&folder, &manifest, &file) {
+        Ok(at) => s.note(format!(
+            "Saved {} to {}. Put that folder on GitHub with the topic {} to share it.",
+            file.name,
+            at.display(),
+            extras::TOPIC
+        )),
+        Err(e) => s.note(e),
+    }
 }
 
 #[cfg(test)]

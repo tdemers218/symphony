@@ -10,6 +10,7 @@ mod backdrop;
 mod brush_import;
 mod codec;
 mod crash;
+mod extras;
 mod guide_search;
 mod import;
 mod keymap;
@@ -90,8 +91,9 @@ impl PrefsPage {
             PrefsPage::Workflow => "Workflow and shortcuts",
             PrefsPage::Video => "Video",
             PrefsPage::Devices => "Devices",
-            // The page promises no generative AI; "AI" alone read like a feature.
-            PrefsPage::Ai => "AI-free",
+            // Additions you choose: other people's, and Symphony's own AI
+            // models (docs/plans/extra-tools.md).
+            PrefsPage::Ai => "Extra tools",
         }
     }
 }
@@ -338,8 +340,12 @@ struct SymphonyApp {
     layouts: Vec<(Workspace, DockState<View>)>,
     profile: Profile,
     use_no_ai: bool,
-    /// Assisted-tool model downloads (Preferences → AI-free).
+    /// Assisted-tool model downloads (Preferences → Extra tools).
     models: panels::Models,
+    /// Installed extras (Preferences → Extra tools), read at start and
+    /// after each install or removal.
+    extras: Vec<extras::Installed>,
+    extras_browser: extras::Browser,
     /// Phones and tablets as extra panels (Preferences → Devices).
     remote: remote::Remote,
     /// The pairing link the Devices page shows as a QR code.
@@ -1314,6 +1320,8 @@ impl SymphonyApp {
             profile,
             use_no_ai,
             models: panels::Models::default(),
+            extras: extras::installed(),
+            extras_browser: extras::Browser::default(),
             remote: remote::Remote::with_devices(saved_devices),
             pairing: None,
             pen,
@@ -2411,6 +2419,32 @@ impl SymphonyApp {
                         }
                     });
                 }
+            }
+            M::ExtraGroups => {
+                let groups: Vec<(String, PathBuf)> = self
+                    .extras
+                    .iter()
+                    .filter(|e| e.manifest.kind == extras::NODE_GROUP)
+                    .map(|e| (e.manifest.name.clone(), e.dir.clone()))
+                    .collect();
+                ui.menu_button("Extra tools", |ui| {
+                    if groups.is_empty() {
+                        ui.add_enabled(false, egui::Button::new("None installed"));
+                    }
+                    for (name, dir) in groups {
+                        if ui.button(name).clicked() {
+                            let ctx = ui.ctx().clone();
+                            ui.close();
+                            self.run_command(&ctx, search::Command::AddExtra(dir));
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Find more…").clicked() {
+                        self.prefs_page = PrefsPage::Ai;
+                        self.show_preferences = true;
+                        ui.close();
+                    }
+                });
             }
             M::InsertFrames => {
                 ui.menu_button("Insert in-betweens", |ui| {
@@ -3805,6 +3839,25 @@ impl SymphonyApp {
             entry.context.clone_from(&node_views);
             out.push(entry);
         }
+        for extra in self
+            .extras
+            .iter()
+            .filter(|e| e.manifest.kind == extras::NODE_GROUP)
+        {
+            out.push(
+                Entry::new(
+                    &format!("Add {}", extra.manifest.name),
+                    Kind::Node,
+                    Command::AddExtra(extra.dir.clone()),
+                    &format!("extra.{}", extra.manifest.name),
+                )
+                .words(&format!(
+                    "extra tool node group {}",
+                    extra.manifest.description
+                ))
+                .ctx(&node_views),
+            );
+        }
         let mut drawing = Entry::new(
             "Add Drawing node",
             Kind::Node,
@@ -4233,6 +4286,7 @@ impl SymphonyApp {
                     entry.place = format!("Insert → {}", views::node::library_group(kind));
                 }
                 Command::AddDrawingNode => entry.place = "Insert".into(),
+                Command::AddExtra(_) => entry.place = "Insert → Extra tools".into(),
                 _ => {}
             }
         }
@@ -4315,6 +4369,26 @@ impl SymphonyApp {
                 self.show_floating(ctx, v);
             }
             Command::OpenPreferences => self.show_preferences = true,
+            Command::AddExtra(dir) => {
+                let found = self.extras.iter().find(|e| e.dir == dir);
+                match found.map(extras::load_group) {
+                    Some(Ok(group)) => {
+                        // To the right of everything already in the graph.
+                        let right = self
+                            .s
+                            .doc
+                            .node_positions
+                            .values()
+                            .map(|p| p[0])
+                            .fold(0.0_f32, f32::max);
+                        extras::insert(&mut self.s, &group, [right + 220.0, 100.0]);
+                    }
+                    Some(Err(e)) => self.s.note(e),
+                    None => self
+                        .s
+                        .note("That extra isn't installed any more.".to_owned()),
+                }
+            }
             Command::OpenExport(f) => self.export.open(f, &self.s),
             Command::Setting(s) => {
                 let flip = |b: &mut bool, name: &str, notice: &mut Option<String>| {
@@ -5827,9 +5901,14 @@ impl SymphonyApp {
                                 // Every page starts with its name and a "?"
                                 // to the manual (D3.25).
                                 if symphony_ui::form::header(ui, self.prefs_page.title(), true) {
+                                    let section = if self.prefs_page == PrefsPage::Ai {
+                                        "Extra tools"
+                                    } else {
+                                        "Preferences"
+                                    };
                                     self.s.manual_request = Some((
                                         "workspace",
-                                        Some(symphony_manual::anchor("Preferences")),
+                                        Some(symphony_manual::anchor(section)),
                                     ));
                                 }
                                 match self.prefs_page {
@@ -5888,9 +5967,13 @@ impl SymphonyApp {
                                     }
                                     PrefsPage::Video => self.video_preferences(ui),
                                     PrefsPage::Devices => self.prefs_devices(ui),
-                                    PrefsPage::Ai => {
-                                        panels::prefs_ai(ui, &mut self.use_no_ai, &mut self.models)
-                                    }
+                                    PrefsPage::Ai => panels::prefs_extras(
+                                        ui,
+                                        &mut self.use_no_ai,
+                                        &mut self.models,
+                                        &mut self.extras_browser,
+                                        &mut self.extras,
+                                    ),
                                 }
                             })
                         });

@@ -1873,13 +1873,210 @@ fn megabytes(bytes: u64) -> String {
 }
 
 /// Preferences > AI.
-pub fn prefs_ai(ui: &mut egui::Ui, use_no_ai: &mut bool, models: &mut Models) {
+/// One extra, as a card: its name, its facts, what it does, and actions.
+fn extra_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(6.0);
+    egui::Frame::new()
+        .fill(theme::BG_RAISED)
+        .corner_radius(theme::RADIUS_CONTROL)
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+}
+
+/// The facts every extra shows before and after it's installed
+/// (docs/plans/extra-tools.md): review, AI, licence.
+fn extra_facts(ui: &mut egui::Ui, approved: bool, uses_ai: bool, licence: &str, from: &str) {
+    ui.horizontal_wrapped(|ui| {
+        if approved {
+            ui.colored_label(theme::STATE_OK, "Approved");
+        } else {
+            ui.colored_label(theme::TEXT_SECONDARY, "Not reviewed")
+                .on_hover_text("Symphony hasn't checked this one. It's data only, so it can't run code, but check where it comes from.");
+        }
+        if uses_ai {
+            ui.colored_label(theme::STATE_DANGER, "Uses AI");
+        }
+        let mut rest = Vec::new();
+        if !licence.is_empty() {
+            rest.push(format!("Licence {licence}"));
+        }
+        if !from.is_empty() {
+            rest.push(from.to_owned());
+        }
+        if !rest.is_empty() {
+            hint(ui, &rest.join(" · "));
+        }
+    });
+}
+
+/// Preferences → Extra tools: what you've added, Symphony's optional AI
+/// models, extras other people share on GitHub, and how to make one.
+pub fn prefs_extras(
+    ui: &mut egui::Ui,
+    use_no_ai: &mut bool,
+    models: &mut Models,
+    browser: &mut crate::extras::Browser,
+    installed: &mut Vec<crate::extras::Installed>,
+) {
+    use crate::extras;
+    browser.poll();
+    if std::mem::take(&mut browser.changed) {
+        *installed = extras::installed();
+    }
+    form::how(
+        ui,
+        "Symphony includes only what it has reviewed, with no AI. Everything else is an extra: \
+         a separate download you choose, labelled, and removable any time.",
+    );
+    form::heading(ui, "AI");
+    form::toggle(ui, use_no_ai, "Use no AI", Some("Symphony has no generative AI: it never makes art, colours or poses for you. Search understands plain words with a hand-written word list, not AI. With this on, every extra that uses AI does nothing."));
+
+    form::section(ui, "extras-installed", "Installed", true, |ui| {
+        if installed.is_empty() {
+            hint(ui, "No extras yet.");
+        }
+        let mut removed = None;
+        for (i, extra) in installed.iter().enumerate() {
+            extra_card(ui, |ui| {
+                let m = &extra.manifest;
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(&m.name).strong());
+                    hint(ui, m.kind_title().unwrap_or("Unknown kind"));
+                });
+                let from = if extra.source.repo.is_empty() {
+                    "From a folder".to_owned()
+                } else {
+                    format!("From {}", extra.source.repo)
+                };
+                extra_facts(
+                    ui,
+                    extra.source.approved.is_some(),
+                    m.uses_ai,
+                    &m.licence,
+                    &from,
+                );
+                if !m.description.is_empty() {
+                    ui.label(&m.description);
+                }
+                form::actions(ui, |ui| {
+                    if ui.button("Remove").clicked() {
+                        removed = Some(i);
+                    }
+                });
+            });
+        }
+        if let Some(i) = removed {
+            if let Err(e) = extras::remove(&installed[i]) {
+                browser.error = Some(e);
+            }
+            *installed = extras::installed();
+        }
+    });
+
+    form::section(ui, "extras-symphony", "From Symphony", true, |ui| {
+        hint(ui, "Optional models for assisted tools. They use AI, so they're separate downloads: get one only if you want it.");
+        model_cards(ui, *use_no_ai, models);
+    });
+
+    form::section(ui, "extras-github", "Find on GitHub", true, |ui| {
+        hint(ui, "Node groups other people share, found by the GitHub topic symphony-extra. Nothing is sent until you press Look on GitHub.");
+        form::actions(ui, |ui| {
+            if ui
+                .add_enabled(!browser.busy(), egui::Button::new("Look on GitHub"))
+                .clicked()
+            {
+                browser.search(ui.ctx());
+            }
+            if ui
+                .button("Add from a folder…")
+                .on_hover_text(
+                    "Install an extra from this computer, for trying yours before you publish it",
+                )
+                .clicked()
+            {
+                if let Some(folder) = rfd::FileDialog::new()
+                    .set_title("Add an extra")
+                    .pick_folder()
+                {
+                    match extras::install_folder(&folder) {
+                        Ok(_) => *installed = extras::installed(),
+                        Err(e) => browser.error = Some(e),
+                    }
+                }
+            }
+        });
+        if browser.busy() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                hint(
+                    ui,
+                    &match browser.installing() {
+                        Some(repo) => format!("Installing {repo}…"),
+                        None => "Looking on GitHub…".to_owned(),
+                    },
+                );
+            });
+        }
+        if let Some(e) = &browser.error {
+            ui.colored_label(theme::STATE_DANGER, e);
+        }
+        let mut install = None;
+        if let Some(results) = &browser.results {
+            if results.is_empty() {
+                hint(
+                    ui,
+                    "Nothing shared yet. Yours could be the first: see Make your own.",
+                );
+            }
+            for listing in results {
+                extra_card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(&listing.repo).strong());
+                        hint(ui, &format!("★ {}", listing.stars));
+                    });
+                    extra_facts(ui, listing.approved.is_some(), false, "", "");
+                    if !listing.description.is_empty() {
+                        ui.label(&listing.description);
+                    }
+                    form::actions(ui, |ui| {
+                        let label = if listing.approved.is_some() {
+                            "Install"
+                        } else {
+                            "Install (not reviewed)"
+                        };
+                        if ui
+                            .add_enabled(!browser.busy(), egui::Button::new(label))
+                            .clicked()
+                        {
+                            install = Some(listing.clone());
+                        }
+                        ui.hyperlink_to("Page", &listing.url);
+                    });
+                });
+            }
+        }
+        if let Some(listing) = install {
+            browser.install(ui.ctx(), listing);
+        }
+    });
+
+    form::section(ui, "extras-make", "Make your own", false, |ui| {
+        hint(ui, "In the Node view, right-click a group and choose Save as extra…. Put the folder it makes on GitHub as its own repository, and add the topic symphony-extra so others can find it here. To have it marked Approved, open a pull request adding it to extras/approved.json in Symphony's repository.");
+    });
+    ui.add_space(8.0);
+    ui.hyperlink_to(
+        "How Symphony uses AI",
+        "https://github.com/tdemers218/symphony/blob/main/docs/AI-POLICY.md",
+    );
+}
+
+/// Symphony's own optional models (Height Map's Estimate), as extras.
+fn model_cards(ui: &mut egui::Ui, use_no_ai: bool, models: &mut Models) {
     use std::sync::atomic::Ordering;
     models.collect();
-    form::toggle(ui, use_no_ai, "Use no AI", Some("Symphony has no generative AI: it never makes art, colours or poses for you. Search understands plain words with a hand-written word list, not AI. With this on, assisted tools do nothing."));
-    ui.add_space(12.0);
-    ui.label(egui::RichText::new("Assisted tools").strong());
-    hint(ui, "Small models that help with a chore, run on this computer and never send your work anywhere. Symphony doesn't include them: download one only if you want it, and remove it any time.");
     for model in symphony_assist::MODELS {
         ui.add_space(8.0);
         egui::Frame::new()
@@ -1894,6 +2091,8 @@ pub fn prefs_ai(ui: &mut egui::Ui, use_no_ai: &mut bool, models: &mut Models) {
                         ui.colored_label(theme::STATE_DANGER, "Non-commercial only");
                     }
                 });
+                // The same facts as any extra: Symphony's own, and AI.
+                extra_facts(ui, true, true, "", "By Symphony");
                 ui.label(model.purpose);
                 if !model.commercial {
                     hint(
@@ -1955,15 +2154,11 @@ pub fn prefs_ai(ui: &mut egui::Ui, use_no_ai: &mut bool, models: &mut Models) {
                 if let Some((_, e)) = models.errors.iter().find(|(t, _)| *t == model.title) {
                     ui.colored_label(theme::STATE_DANGER, e);
                 }
-                if *use_no_ai && symphony_assist::installed(model) {
+                if use_no_ai && symphony_assist::installed(model) {
                     hint(ui, "Downloaded, but off while Use no AI is on.");
                 }
             });
     }
-    ui.hyperlink_to(
-        "How Symphony uses AI",
-        "https://github.com/tdemers218/symphony/blob/main/docs/AI-POLICY.md",
-    );
 }
 
 /// Help > Icon sheet: every icon side by side for review (D7.7).

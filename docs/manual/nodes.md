@@ -131,6 +131,14 @@ Selecting a layer in the Timeline whose node is in a group opens that
 group, so the selection is never hidden. Not yet: groups in the
 Timeline's layer list, and Harmony's Group with Composite.
 
+
+### Share a group
+
+Right-click a group and choose **Save as extra…** to save it, with its
+nodes, settings, keys and connections, as an extra others can install.
+Groups with drawings, rigs or the camera can't be shared yet. See
+[Extra tools](workspace.md#extra-tools).
+
 ## Filters
 
 Filter nodes change the colours or pixels of what's connected to them.
@@ -204,7 +212,7 @@ The height comes from a **Source**:
 
 **Estimate** is an assisted tool ([AI policy](../AI-POLICY.md)). It does
 nothing until you turn off **Use no AI** and download a depth model on
-Preferences → AI-free: Small (99 MB, any use), or Base or Large (finer,
+Preferences → Extra tools: Small (99 MB, any use), or Base or Large (finer,
 slower, **non-commercial work only**). It runs on your computer and takes
 a second or more the first time it sees each picture; until it's done,
 and whenever AI is off, the node shows Inflate. Exports wait for it.

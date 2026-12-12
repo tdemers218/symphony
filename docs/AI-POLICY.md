@@ -17,13 +17,13 @@ exactly where AI is and isn't used, so you never have to guess.
   - is **off until you turn it on**,
   - is clearly marked wherever it appears,
   - is listed on this page with what it does and how.
-- One switch, **Preferences → AI → Use no AI**, turns off every assisted
+- One switch, **Preferences → Extra tools → Use no AI**, turns off every assisted
   tool at once. It's on by default.
 - Each scene records whether any assisted tool was ever used on it. If
   none were, the status bar shows **No AI used**, and that record goes
   with the file, so you can show your work is entirely yours.
 - Models are never bundled. Each is downloaded only when you click
-  **Download** on Preferences → AI-free, straight from its publisher,
+  **Download** on Preferences → Extra tools, straight from its publisher,
   checked against a fixed SHA-256, and **Remove** deletes it again.
 - Some models are licensed for **non-commercial work only**. Symphony
   offers them because they can be better, but says so on the download
@@ -31,6 +31,12 @@ exactly where AI is and isn't used, so you never have to guess.
   scene one works on is marked **non-commercial model** for good, so it
   isn't sold or used for paid work by mistake. The Symphony app itself
   stays free for any use.
+- Anything Symphony hasn't reviewed, or that uses AI, is an **extra**
+  (Preferences → Extra tools): a separate download you choose, never
+  part of Symphony itself. An extra that uses AI must say so, is labelled
+  **Uses AI** before you install it, and does nothing while Use no AI is
+  on. Shared node groups are data only and can't contain AI. See
+  [docs/plans/extra-tools.md](plans/extra-tools.md).
 
 ## What isn't AI
 Many tools in an animation app are ordinary algorithms that follow fixed

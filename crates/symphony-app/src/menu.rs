@@ -29,6 +29,8 @@ pub enum Special {
     Preferences,
     /// Insert: one submenu per Node Library group, in the library's order.
     NodeGroups,
+    /// Insert: installed node group extras.
+    ExtraGroups,
     /// Scene: how many frames to insert, then insert them.
     InsertFrames,
     /// Scene: the frame rate, as a submenu of rates.
@@ -173,7 +175,13 @@ pub const BAR: &[(&str, &[Item])] = &[
     ),
     (
         "Insert",
-        &[Do(Action::AddLayer), Sep, Sp(Special::NodeGroups)],
+        &[
+            Do(Action::AddLayer),
+            Sep,
+            Sp(Special::NodeGroups),
+            Sep,
+            Sp(Special::ExtraGroups),
+        ],
     ),
     (
         "Scene",
