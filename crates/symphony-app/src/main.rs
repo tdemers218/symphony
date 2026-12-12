@@ -1038,11 +1038,18 @@ impl SymphonyApp {
             if std::env::var_os("SYMPHONY_SHOT_CODE").is_some() {
                 if let Some(node) = s.doc.layers.get(s.selected).map(|l| l.node) {
                     // =spotlight: the example with a point, sections and a menu.
-                    let spotlight =
-                        std::env::var("SYMPHONY_SHOT_CODE").is_ok_and(|v| v == "spotlight");
-                    let mut source = symphony_code::EXAMPLES[if spotlight { 7 } else { 2 }]
-                        .1
-                        .to_owned();
+                    // =spotlight-editor: the same, with its code open too.
+                    let mode = std::env::var("SYMPHONY_SHOT_CODE").unwrap_or_default();
+                    let spotlight = mode.starts_with("spotlight");
+                    // The spotlight lights the whole frame: after the Composite.
+                    let node = if spotlight { s.doc.composite } else { node };
+                    // =invert: Invert on the layer, to see code in the Camera view.
+                    let example = match mode.as_str() {
+                        _ if spotlight => 7,
+                        "invert" => 1,
+                        _ => 2,
+                    };
+                    let mut source = symphony_code::EXAMPLES[example].1.to_owned();
                     // =mistake: a misspelt call, to show how errors look.
                     if std::env::var("SYMPHONY_SHOT_CODE").is_ok_and(|v| v == "mistake") {
                         source = source.replacen("smoothstep", "smothstep", 1);
@@ -1058,7 +1065,8 @@ impl SymphonyApp {
                     if spotlight {
                         // Its centre is a handle on the picture.
                         s.fit_tool_to_context();
-                    } else {
+                    }
+                    if mode != "spotlight" {
                         s.code_editor = Some(code);
                     }
                 }
