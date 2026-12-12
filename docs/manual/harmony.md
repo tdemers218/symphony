@@ -83,6 +83,9 @@ and shows where they are.
   bitmap art on separate bitmap layers.
 - **Smart rigs**: Locked anchors that keep feet planted, Aim targets,
   two-bone smart joints and stretchy bones. See [Rigs](rigging.md).
+- **Motions on pegs**: Orbit, Bounce with squash, Pendulum and Spin,
+  keyable and combined, and **Bake to keys**. See
+  [Motions](animating.md#motions).
 - **Code nodes**: write your own effect in a GLSL-like language, with
   keyable settings, a panel laid out by its comments and handles on the
   picture. See

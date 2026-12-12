@@ -49,6 +49,37 @@ can still move and key the peg with the Transform tool.
 
 Not yet: Harmony's Shake rotation around X and Y.
 
+### Motions
+
+A peg can move by itself, on top of its keys: **Add motion** in the
+peg's Node Properties, or search **Add Orbit**, **Add Bounce**, **Add
+Pendulum** or **Add Spin** (`Tab`) for a new peg that already does. Add
+several to one peg and they combine.
+
+- **Orbit**: goes round an ellipse around where the peg is. **Width** and
+  **Height** size it, **Period** is the frames for one turn (negative
+  goes the other way), and **Face along the path** turns it to follow
+  the curve.
+- **Bounce**: hops **Height** pixels and lands every **Period** frames,
+  in a thrown ball's arc. **Squash** (0 to 0.9) flattens it as it lands
+  and keeps its volume. Put the peg's pivot at the feet.
+- **Pendulum**: swings **Angle** degrees each way around the pivot, there
+  and back every **Period** frames. Put the pivot where it hangs from.
+- **Spin**: turns **Speed** degrees per frame around the pivot. Key the
+  speed to ease in and out; the turn follows smoothly.
+
+**Offset** shifts a cycle by some frames, so copies of one motion don't
+move together. **On** holds a motion still and keeps its settings. Key
+a motion's size (Width, Height, Angle, Speed) to start and stop it.
+
+Like Shake, motions ride on top of the peg's own keys, which you can
+still move with the Transform tool.
+
+**Bake to keys** (in Node Properties, or right-click the peg in the Node
+view) turns the shake and motions into plain keys on every frame of the
+scene, moving just as before, to tweak by hand or to export. Undo brings
+the motions back.
+
 ## Move artwork with the Transform tool
 
 Choose **Transform** (`X` [`Shift+T`]).

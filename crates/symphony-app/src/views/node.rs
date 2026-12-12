@@ -6,6 +6,7 @@ use symphony_core::{
     filter::{Channel, Filter},
     graph::{BlendMode, BlurMode, Effect, Link, Node, NodeId, NodeKey, NodeKind},
     history::Edit,
+    motion::MotionKind,
     node_group::{GroupId, NodeGroups, Place},
 };
 
@@ -322,6 +323,8 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
         NodeKind::Drawing { .. } => "Drawing",
         // A peg with a shake on comes from the library as Shake.
         NodeKind::Peg(p) if p.shake.is_some() => "Shake",
+        // Likewise a peg with a motion comes as that motion.
+        NodeKind::Peg(p) if !p.motions.is_empty() => p.motions[0].name(),
         NodeKind::Peg(_) => "Peg",
         NodeKind::Skeleton(_) => "Skeleton",
         NodeKind::Bone(_) => "Bone",
@@ -381,17 +384,30 @@ pub fn shake_peg() -> NodeKind {
     })
 }
 
+/// A peg that moves by itself with one motion (the library's Orbit,
+/// Bounce, Pendulum and Spin).
+pub fn motion_pegs() -> impl Iterator<Item = NodeKind> {
+    symphony_core::motion::Motion::defaults()
+        .into_iter()
+        .map(|m| {
+            NodeKind::Peg(symphony_core::graph::PegParams {
+                motions: vec![m],
+                ..Default::default()
+            })
+        })
+}
+
 pub fn addable_nodes() -> impl Iterator<Item = NodeKind> {
-    [
-        NodeKind::Peg(Default::default()),
-        shake_peg(),
-        NodeKind::Skeleton(Default::default()),
-        mesh_warp(1920, 1080),
-        NodeKind::Composite,
-        code_node(symphony_code::TEMPLATE),
-    ]
-    .into_iter()
-    .chain(effect_nodes())
+    [NodeKind::Peg(Default::default()), shake_peg()]
+        .into_iter()
+        .chain(motion_pegs())
+        .chain([
+            NodeKind::Skeleton(Default::default()),
+            mesh_warp(1920, 1080),
+            NodeKind::Composite,
+            code_node(symphony_code::TEMPLATE),
+        ])
+        .chain(effect_nodes())
 }
 
 /// A code node with `source`, at its uniforms' defaults.
@@ -2454,6 +2470,151 @@ fn shake_form(
     hint(ui, "Key the amplitudes to start and stop the shake.");
 }
 
+/// The peg's motions: each in its own folding section, with a switch, its
+/// settings and a remove button, then **Add motion**.
+fn motions_form(
+    ui: &mut egui::Ui,
+    motions: &mut Vec<symphony_core::motion::Motion>,
+    frame: u32,
+    animate: bool,
+) {
+    use symphony_core::motion::Motion;
+    ui.add_space(8.0);
+    property_heading(ui, "Motions");
+    let mut remove = None;
+    for (i, m) in motions.iter_mut().enumerate() {
+        let id = format!("peg-motion-{i}");
+        form::section(ui, &id, m.name(), true, |ui| {
+            ui.horizontal(|ui| {
+                widgets::checkbox(ui, &mut m.on, "On")
+                    .on_hover_text("Off keeps its settings but holds it still.");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(i);
+                    }
+                });
+            });
+            motion_settings(ui, m, frame, animate);
+        });
+    }
+    if let Some(i) = remove {
+        motions.remove(i);
+    }
+    ui.menu_button("Add motion", |ui| {
+        for m in Motion::defaults() {
+            let tip = motion_tip(&m);
+            if ui.button(m.name()).on_hover_text(tip).clicked() {
+                motions.push(m);
+                ui.close();
+            }
+        }
+    })
+    .response
+    .on_hover_text("Movement the peg makes by itself, on top of its keys");
+    if !motions.is_empty() {
+        hint(ui, "Key a motion's size to start and stop it.");
+    }
+}
+
+fn motion_tip(m: &symphony_core::motion::Motion) -> &'static str {
+    match m.kind {
+        MotionKind::Orbit { .. } => "Goes round an ellipse around where the peg is.",
+        MotionKind::Bounce { .. } => "Hops and lands over and over, squashing as it lands.",
+        MotionKind::Pendulum { .. } => "Swings back and forth around the pivot.",
+        MotionKind::Spin { .. } => "Turns steadily around the pivot.",
+    }
+}
+
+fn motion_settings(
+    ui: &mut egui::Ui,
+    m: &mut symphony_core::motion::Motion,
+    frame: u32,
+    animate: bool,
+) {
+    let frames = |ui: &mut egui::Ui, label: &str, v: &mut f32, tip: &str| {
+        property_row(ui, label, |ui| {
+            ui.add_sized(
+                [84.0, 24.0],
+                egui::DragValue::new(v).speed(0.25).suffix(" f"),
+            )
+        })
+        .on_hover_text(tip.to_owned());
+    };
+    let offset = "Frames to shift it by, so copies don't move together.";
+    match &mut m.kind {
+        MotionKind::Orbit {
+            radius,
+            period,
+            offset: shift,
+            turn,
+        } => {
+            let [rx, ry] = radius;
+            peg_value(ui, "Width", rx, frame, animate);
+            peg_value(ui, "Height", ry, frame, animate);
+            frames(
+                ui,
+                "Period",
+                period,
+                "Frames for one turn. Negative goes the other way.",
+            );
+            frames(ui, "Offset", shift, offset);
+            widgets::checkbox(ui, turn, "Face along the path");
+        }
+        MotionKind::Bounce {
+            height,
+            period,
+            offset: shift,
+            squash,
+        } => {
+            peg_value(ui, "Height", height, frame, animate);
+            frames(ui, "Period", period, "Frames from one landing to the next.");
+            frames(ui, "Offset", shift, offset);
+            peg_value(ui, "Squash", squash, frame, animate);
+            hint(ui, "Squash 0 to 0.9. Put the pivot at the feet.");
+        }
+        MotionKind::Pendulum {
+            angle,
+            period,
+            offset: shift,
+        } => {
+            peg_value(ui, "Angle", angle, frame, animate);
+            frames(ui, "Period", period, "Frames for a swing there and back.");
+            frames(ui, "Offset", shift, offset);
+            hint(
+                ui,
+                "It swings around the pivot: put it where it hangs from.",
+            );
+        }
+        MotionKind::Spin { speed } => {
+            peg_value(ui, "Speed", speed, frame, animate);
+            hint(ui, "Degrees per frame. Key it to ease in and out.");
+        }
+    }
+}
+
+/// Turn peg `id`'s shake and motions into plain keys over the scene, in
+/// one undo step.
+pub fn bake_motions(s: &mut Session, id: NodeId) -> bool {
+    let last = s.length().max(1);
+    let Some(baked) = s.doc.graph.bake_motions(id, 1..=last) else {
+        return false;
+    };
+    let Some(before) = s.doc.graph.node(id).cloned() else {
+        return false;
+    };
+    let mut after = before.clone();
+    match &mut after.kind {
+        NodeKind::Peg(p) | NodeKind::Skeleton(p) => *p = baked,
+        _ => return false,
+    }
+    s.history.apply(
+        &mut s.doc,
+        "Bake motions",
+        vec![Edit::SetNodeProperties { id, before, after }],
+    );
+    true
+}
+
 fn bone_number(
     ui: &mut egui::Ui,
     label: &str,
@@ -2727,6 +2888,7 @@ fn bone_batch_form(ui: &mut egui::Ui, s: &mut Session, ids: &[NodeId]) {
 fn manual_page(kind: &NodeKind) -> (&'static str, &'static str) {
     match kind {
         NodeKind::Peg(p) if p.shake.is_some() => ("animating", "Shake"),
+        NodeKind::Peg(p) if !p.motions.is_empty() => ("animating", "Motions"),
         NodeKind::Peg(_) => ("animating", "Pegs"),
         NodeKind::Skeleton(_) => ("rigging", "Build a skeleton"),
         NodeKind::Bone(_) => ("rigging", "Pose the rig"),
@@ -2817,6 +2979,24 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                     });
                 });
                 shake_form(ui, &mut peg.shake, s.frame, s.animate);
+                motions_form(ui, &mut peg.motions, s.frame, s.animate);
+                if peg.moves_by_itself() {
+                    ui.add_space(4.0);
+                    if ui
+                        .button("Bake to keys")
+                        .on_hover_text(
+                            "Turn the shake and motions into plain keys on every frame, \
+                             to tweak by hand or export to Harmony",
+                        )
+                        .clicked()
+                    {
+                        bake_motions(s, draft.id);
+                        if let Some(current) = PropertyDraft::new(s, draft.id) {
+                            *draft = current;
+                        }
+                        return;
+                    }
+                }
             }
             if let Some((chart, _)) = s.doc.graph.followed_chart(draft.id) {
                 ui.add_space(8.0);
@@ -4139,7 +4319,7 @@ fn card_width(graph: &symphony_core::graph::Graph, id: NodeId) -> f32 {
 /// (danger) are kept for their meanings. Types beyond the table reuse a
 /// table colour shifted lighter or darker, so they read as related.
 pub fn kind_colour(kind: &NodeKind) -> egui::Color32 {
-    const TABLE: [(&str, (u8, u8, u8)); 16] = [
+    const TABLE: [(&str, (u8, u8, u8)); 20] = [
         ("Drawing", (111, 194, 168)),
         ("Peg", (186, 150, 222)),
         ("Skeleton", (181, 139, 196)),
@@ -4156,6 +4336,11 @@ pub fn kind_colour(kind: &NodeKind) -> egui::Color32 {
         ("Smart Chart", (240, 122, 160)),
         ("Time", (120, 200, 180)),
         ("Shake", (236, 186, 96)),
+        // Motions are one family with Shake: golds a shade apart.
+        ("Orbit", (226, 196, 110)),
+        ("Bounce", (244, 176, 88)),
+        ("Pendulum", (216, 178, 104)),
+        ("Spin", (240, 200, 128)),
     ];
     // Filters are one family: a mauve, a shade lighter or darker each.
     if let NodeKind::Effect(Effect::Filter { filter, .. }) = kind {
@@ -5670,6 +5855,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
     let mut delete: Option<Vec<NodeId>> = None;
     let mut unlink = None;
     let mut open_setup = None;
+    let mut bake = None;
     if let Some((input, node)) =
         ui.data(|data| data.get_temp::<(Option<Input>, Option<NodeId>)>(menu_id))
     {
@@ -5747,6 +5933,21 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
                         ui.close();
                     }
                 }
+                if let Some(id) = node.filter(|&id| {
+                    matches!(
+                        s.doc.graph.node(id).map(|n| &n.kind),
+                        Some(NodeKind::Peg(p) | NodeKind::Skeleton(p)) if p.moves_by_itself()
+                    )
+                }) {
+                    if ui
+                        .button("Bake motions to keys")
+                        .on_hover_text("Plain keys on every frame, moving just as it does now")
+                        .clicked()
+                    {
+                        bake = Some(id);
+                        ui.close();
+                    }
+                }
                 if let Some(id) = node {
                     let linked = s
                         .doc
@@ -5813,6 +6014,10 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
     }
     if let Some(id) = open_setup {
         state.setup.open = Some(id);
+    }
+    if let Some(id) = bake {
+        bake_motions(s, id);
+        state.properties = PropertyDraft::new(s, id);
     }
     if make_group {
         group_selection(s, state);
@@ -6188,7 +6393,8 @@ fn socket(
 #[derive(Clone)]
 enum LibraryItem {
     Drawing,
-    Node(NodeKind),
+    // Boxed: a node kind is much bigger than the other item.
+    Node(Box<NodeKind>),
 }
 
 fn add_library_item(
@@ -6206,8 +6412,8 @@ fn add_library_item(
             }
         }
         LibraryItem::Node(kind) => match at {
-            Some(at) => add_node(s, fit_to_stage(s, kind.clone()), at),
-            None => add_from_search(s, state, kind.clone()),
+            Some(at) => add_node(s, fit_to_stage(s, (**kind).clone()), at),
+            None => add_from_search(s, state, (**kind).clone()),
         },
     }
 }
@@ -6251,6 +6457,17 @@ fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
         NodeKind::Drawing { .. } => (
             "Artwork",
             "Exposes a drawing from the Timeline and sends it into the composite.",
+        ),
+        NodeKind::Peg(p) if !p.motions.is_empty() && p.shake.is_none() => (
+            "Motion",
+            match p.motions[0].kind {
+                MotionKind::Orbit { .. } => "A peg that goes round and round by itself.",
+                MotionKind::Bounce { .. } => {
+                    "A peg that hops and lands by itself, squashing as it lands."
+                }
+                MotionKind::Pendulum { .. } => "A peg that swings back and forth by itself.",
+                MotionKind::Spin { .. } => "A peg that turns steadily by itself.",
+            },
         ),
         NodeKind::Peg(p) if p.shake.is_some() => (
             "Motion",
@@ -6355,7 +6572,7 @@ pub fn library(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                         let item = match kind {
                             NodeKind::Drawing { .. } => Some(LibraryItem::Drawing),
                             NodeKind::Display | NodeKind::Write => None,
-                            _ => Some(LibraryItem::Node(kind)),
+                            _ => Some(LibraryItem::Node(Box::new(kind))),
                         };
                         ui.horizontal(|ui| {
                             let sense = if item.is_some() {
@@ -7170,6 +7387,24 @@ mod tests {
             s.doc.graph.world_transform(layer.node, s.frame)
         );
         assert!(render(&s) != before, "the peg moves the drawing");
+    }
+
+    /// A Bounce peg from the library bakes to keys in one undo step.
+    #[test]
+    fn a_motion_peg_bakes_to_keys_and_undoes() {
+        let mut s = Session::new_scene();
+        let bounce = motion_pegs().nth(1).expect("Bounce");
+        assert_eq!(kind_label(&bounce), "Bounce");
+        let id = s.doc.graph.add("Bounce", bounce);
+        let moving = |s: &Session| match &s.doc.graph.node(id).unwrap().kind {
+            NodeKind::Peg(p) => p.moves_by_itself(),
+            _ => unreachable!(),
+        };
+        assert!(bake_motions(&mut s, id));
+        assert!(!moving(&s));
+        assert!(s.doc.graph.has_key(id, s.length()));
+        s.history.undo(&mut s.doc);
+        assert!(moving(&s));
     }
 
     #[test]

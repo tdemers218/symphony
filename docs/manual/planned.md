@@ -51,10 +51,11 @@ Static colours stay the default; everything below is optional.
 
 ## Animation and rigs
 
-- **Pegs, expanded**: motions stacked on a peg (Wiggle, Orbit, Bounce,
-  Pendulum, Spin, Spring, Follow, Look at), your own motion written in
-  code like a [code node](nodes.md#code-nodes), an expression on any
-  function, and **Bake** to plain keys.
+- **More motions on pegs**: **Spring** (lags and overshoots when what
+  carries it moves), **Follow** and **Look at** another node, your own
+  motion written in code like a [code node](nodes.md#code-nodes), and an
+  expression on any function. ([Orbit, Bounce, Pendulum, Spin and Bake
+  are in](animating.md#motions).)
 - **Library**: templates and symbols, and drawing substitution by role
   (mouth shapes, hands).
 - **Curve, Envelope and other deformers**.

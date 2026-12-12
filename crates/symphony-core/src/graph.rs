@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::anim::Value;
+use crate::anim::{Key, Value};
 use crate::id::Id;
 use crate::math::Affine;
 use crate::rig::{Bone, BoneField, BonePose};
@@ -44,6 +44,9 @@ pub struct PegParams {
     /// most pegs don't shake.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shake: Option<Box<crate::shake::Shake>>,
+    /// Movement it makes by itself (Orbit, Bounce…), on top of its keys.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motions: Vec<crate::motion::Motion>,
 }
 
 /// Which parts of a chart's motion a following peg takes. Position always.
@@ -141,13 +144,31 @@ impl PegParams {
         .chain(self.tilt.iter().flat_map(|angles| angles.iter()))
         .any(|v| v.has_key(frame))
             || self.shake.as_ref().is_some_and(|s| s.has_key(frame))
+            || self.motions.iter().any(|m| m.has_key(frame))
     }
 
-    /// The peg's shake on `frame`, in its parent's space, given where the
-    /// rest of its motion puts it (`placed`): a 2D move and a depth change.
-    fn shake_at(&self, frame: u32, placed: Affine) -> Option<(Affine, f32)> {
-        let shake = self.shake.as_ref()?;
-        Some(shake.transform(frame, placed.apply(self.pivot.0, self.pivot.1)))
+    /// Does it move by itself (a shake or motions)?
+    pub fn moves_by_itself(&self) -> bool {
+        self.shake.is_some() || self.motions.iter().any(|m| m.on)
+    }
+
+    /// The peg's shake and motions on `frame`, given where its keys and
+    /// chart put it (`placed`): what goes before `placed` (moves and turns
+    /// in its parent's space), what goes after (a scale in its own space),
+    /// and the depth change. None when it doesn't move by itself.
+    fn motion_at(&self, frame: u32, placed: Affine) -> Option<(Affine, Affine, f32)> {
+        if !self.moves_by_itself() {
+            return None;
+        }
+        let (mut before, after, mut dz) =
+            crate::motion::total(&self.motions, frame).around(placed, self.pivot);
+        if let Some(shake) = &self.shake {
+            let moved = before.compose(placed).compose(after);
+            let (t, z) = shake.transform(frame, moved.apply(self.pivot.0, self.pivot.1));
+            before = t.compose(before);
+            dz += z;
+        }
+        Some((before, after, dz))
     }
 }
 
@@ -2047,8 +2068,82 @@ impl Graph {
             .chart_motion_parts(id, frame)
             .map_or(own, |(m, ..)| m.compose(own))
             .transform;
-        peg.shake_at(frame, placed)
-            .map_or(placed, |(shake, _)| shake.compose(placed))
+        peg.motion_at(frame, placed)
+            .map_or(placed, |(before, after, _)| {
+                before.compose(placed).compose(after)
+            })
+    }
+
+    /// Peg `id` with its shake and motions turned into plain keys on
+    /// every frame of `frames`: X, Y, Rotation, and Scale and Depth where
+    /// they move. Played back, it moves as before (a chart it follows
+    /// stays and is still applied on top). None when it isn't a peg that
+    /// moves by itself.
+    pub fn bake_motions(
+        &self,
+        id: NodeId,
+        frames: std::ops::RangeInclusive<u32>,
+    ) -> Option<PegParams> {
+        let (NodeKind::Peg(peg) | NodeKind::Skeleton(peg)) = &self.node(id)?.kind else {
+            return None;
+        };
+        if !peg.moves_by_itself() || frames.is_empty() {
+            return None;
+        }
+        let (px, py) = peg.pivot;
+        let mut x = Vec::new();
+        let mut y = Vec::new();
+        let mut z = Vec::new();
+        let mut rotation: Vec<Key> = Vec::new();
+        let mut sx = Vec::new();
+        let mut sy = Vec::new();
+        for f in frames {
+            // Flat, before any 3D tilt, which stays as it is.
+            let chart = self.chart_motion(id, f).unwrap_or(Affine::IDENTITY);
+            let placed = chart.compose(peg.flat_transform_at(f));
+            let moving = peg.motion_at(f, placed);
+            let whole = moving.map_or(placed, |(before, after, _)| {
+                before.compose(placed).compose(after)
+            });
+            // What its own keys must give so the chart on top lands it
+            // where it is now: T(x, y) · around the pivot: R(r) · S(sx, sy).
+            let own = chart.inverse().map_or(whole, |c| c.compose(whole));
+            let width = own.a.hypot(own.b);
+            let mut r = own.b.atan2(own.a).to_degrees();
+            // No jumps where the angle wraps past ±180°.
+            if let Some(prev) = rotation.last() {
+                r += ((prev.value - r) / 360.0).round() * 360.0;
+            }
+            let (cx, cy) = own.apply(px, py);
+            let dz = moving.map_or(0.0, |(.., dz)| dz);
+            x.push(Key::new(f, cx - px));
+            y.push(Key::new(f, cy - py));
+            z.push(Key::new(f, peg.z.at(f) + dz));
+            rotation.push(Key::new(f, r));
+            sx.push(Key::new(f, width));
+            sy.push(Key::new(
+                f,
+                (own.a * own.d - own.b * own.c) / width.max(1e-6),
+            ));
+        }
+        let moved = |keys: &[Key], before: Option<&Value>| {
+            keys.iter()
+                .any(|k| (k.value - before.map_or(1.0, |v| v.at(k.frame))).abs() > 1e-4)
+        };
+        let mut out = peg.clone();
+        out.shake = None;
+        out.motions.clear();
+        out.x = Value::Keys(x);
+        out.y = Value::Keys(y);
+        out.rotation = Value::Keys(rotation);
+        if moved(&sx, peg.scale_x.as_ref()) || moved(&sy, peg.scale_y.as_ref()) {
+            out.scale_x = Some(Value::Keys(sx));
+            out.scale_y = Some(Value::Keys(sy));
+        }
+        if moved(&z, Some(&peg.z)) {
+            out.z = Value::Keys(z);
+        }
+        Some(out)
     }
 
     fn eval_transform(&self, id: NodeId, frame: u32, depth: usize) -> Result<StagePose, EvalError> {
@@ -2066,15 +2161,16 @@ impl Graph {
                 let motion = self.chart_motion_parts(id, frame);
                 let local = p.stage_transform(frame);
                 let local = motion.as_ref().map_or(local, |(m, ..)| m.compose(local));
-                let shake = p.shake_at(frame, local.transform);
-                let local = shake.map_or(local, |(t, dz)| {
-                    StagePose::flat(t)
+                let moving = p.motion_at(frame, local.transform);
+                let local = moving.map_or(local, |(before, after, dz)| {
+                    StagePose::flat(before)
                         .compose(StagePose::from_rows([
                             [1.0, 0.0, 0.0, 0.0],
                             [0.0, 1.0, 0.0, 0.0],
                             [0.0, 0.0, 1.0, dz],
                         ]))
                         .compose(local)
+                        .compose(StagePose::flat(after))
                 });
                 let mut pose = parent.compose(local);
                 // A chart's tilt turns the peg in 3D like its own tilt does.
@@ -2084,8 +2180,9 @@ impl Graph {
                     let front = parent
                         .front
                         .unwrap_or(parent.transform)
-                        .compose(shake.map_or(Affine::IDENTITY, |(t, _)| t))
-                        .compose(motion.as_ref().map_or(flat, |(_, m, _)| m.compose(flat)));
+                        .compose(moving.map_or(Affine::IDENTITY, |(t, ..)| t))
+                        .compose(motion.as_ref().map_or(flat, |(_, m, _)| m.compose(flat)))
+                        .compose(moving.map_or(Affine::IDENTITY, |(_, t, _)| t));
                     pose.front = Some(front);
                     if tilted && p.face_camera {
                         let (x, y) = p.pivot;
@@ -2430,6 +2527,46 @@ mod tests {
             panic!()
         };
         assert_eq!(p.transform_at(2).tx, 10.0);
+    }
+
+    #[test]
+    fn motions_move_the_render_and_bake_to_the_same_keys() {
+        let (mut g, xs, display, peg) = scene();
+        let plain = body_moves(&g.render_commands(display, &xs, 2).unwrap());
+        let [orbit, bounce, pendulum, _] = crate::motion::Motion::defaults();
+        if let Some(NodeKind::Peg(p)) = g.node_mut(peg).map(|n| &mut n.kind) {
+            p.pivot = (5.0, 3.0);
+            p.motions = vec![orbit, bounce, pendulum];
+            p.shake = Some(Box::default());
+        }
+        // The body is only exposed on frames 1 and 2: read the peg itself.
+        let at = |g: &Graph, f| g.eval_transform(peg, f, 0).unwrap().transform;
+        let live: Vec<Affine> = (1..=30).map(|f| at(&g, f)).collect();
+        assert_ne!(
+            plain,
+            body_moves(&g.render_commands(display, &xs, 2).unwrap())
+        );
+        // The peg's own transform (what tools edit) is unchanged.
+        let Some(NodeKind::Peg(p)) = g.node(peg).map(|n| &n.kind) else {
+            panic!()
+        };
+        assert_eq!(p.transform_at(2).tx, 10.0);
+        let baked = g.bake_motions(peg, 1..=30).expect("bakes");
+        assert!(!baked.moves_by_itself() && baked.has_key(17));
+        g.node_mut(peg).unwrap().kind = NodeKind::Peg(baked);
+        for (f, want) in (1..=30).zip(live) {
+            let got = at(&g, f);
+            for (a, b) in [
+                (got.a, want.a),
+                (got.b, want.b),
+                (got.c, want.c),
+                (got.d, want.d),
+                (got.tx, want.tx),
+                (got.ty, want.ty),
+            ] {
+                assert!((a - b).abs() < 1e-3, "frame {f}: {got:?} vs {want:?}");
+            }
+        }
     }
 
     #[test]

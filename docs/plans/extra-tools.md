@@ -40,6 +40,12 @@ prompts exist, and they'll start reviewed-only.
 
 ## Phase 2b: pegs, expanded
 
+**Status (2026-12-12):** the motion list, Orbit, Bounce, Pendulum, Spin
+and Bake are in (`symphony-core/src/motion.rs`, `Graph::bake_motions`).
+Shake stays its own field rather than moving into the list, so files
+don't change; the panel shows it beside the motions. Wiggle is Shake.
+Next: Spring, Follow, Look at, Code motions, expressions.
+
 Pegs already are Symphony's motion nodes: they move what's under them,
 stack, key, follow Smart Charts and shake. So motion grows inside the
 peg rather than as a new node kind, and every rig, chart and Harmony

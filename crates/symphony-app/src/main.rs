@@ -1071,6 +1071,22 @@ impl SymphonyApp {
                     }
                 }
             }
+            // SYMPHONY_SHOT_MOTION: a Bounce and a Pendulum on a peg over
+            // the selected layer, selected, on a frame mid-hop.
+            if std::env::var_os("SYMPHONY_SHOT_MOTION").is_some() {
+                if let Some(node) = s.doc.layers.get(s.selected).map(|l| l.node) {
+                    let mut kind = views::node::motion_pegs().nth(1).expect("Bounce");
+                    if let symphony_core::graph::NodeKind::Peg(p) = &mut kind {
+                        p.motions
+                            .push(symphony_core::motion::Motion::defaults()[2].clone());
+                    }
+                    views::node::insert_near(&mut s, node, kind);
+                    if let Some(peg) = s.doc.graph.input(node, 0) {
+                        s.select_graph_node(peg, false);
+                    }
+                    s.frame = 5;
+                }
+            }
             // SYMPHONY_SHOT_WARP: a Mesh Warp on the selected layer with
             // its middle pulled, selected for editing.
             if std::env::var_os("SYMPHONY_SHOT_WARP").is_some() {
@@ -3779,6 +3795,23 @@ impl SymphonyApp {
                 }
                 NodeKind::Peg(p) if p.shake.is_some() => {
                     "node create shake quake camera shake impact jitter vibrate tremble wiggle"
+                }
+                NodeKind::Peg(p) if !p.motions.is_empty() => {
+                    use symphony_core::motion::MotionKind;
+                    match p.motions[0].kind {
+                        MotionKind::Orbit { .. } => {
+                            "node create motion peg orbit circle round ellipse loop cycle"
+                        }
+                        MotionKind::Bounce { .. } => {
+                            "node create motion peg bounce hop jump ball squash cycle"
+                        }
+                        MotionKind::Pendulum { .. } => {
+                            "node create motion peg pendulum swing sway hang cycle"
+                        }
+                        MotionKind::Spin { .. } => {
+                            "node create motion peg spin rotate turn wheel propeller"
+                        }
+                    }
                 }
                 NodeKind::Effect(Effect::Filter { filter, .. }) => {
                     filter_words = format!("node create insert effect filter {}", filter.words());
