@@ -5,6 +5,7 @@
 
 mod blurs;
 pub mod checkpoint;
+pub mod code;
 mod distort;
 mod effects;
 mod filters;
@@ -278,6 +279,24 @@ fn render_display(
                         None,
                     ),
                 }
+            }
+            RenderCommand::EndCode {
+                code,
+                frame,
+                second,
+            } => {
+                let second = if second { Some(layers.pop()?) } else { None };
+                let image = layers.pop()?;
+                let out = code::run(&code, &image, second.as_ref(), frame, scene.settings.fps, k)
+                    .unwrap_or(image);
+                layers.last_mut()?.draw_pixmap(
+                    0,
+                    0,
+                    out.as_ref(),
+                    &PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
             }
             RenderCommand::EndTrail { samples, falloff } => {
                 let mut trail = Vec::with_capacity(usize::from(samples));
@@ -1593,6 +1612,50 @@ mod tests {
         let textured = render_frame(&scene, 1, 200, 100).unwrap();
         assert_ne!(textured, blurred);
         assert_eq!(textured, render_frame(&scene, 1, 200, 100).unwrap());
+    }
+
+    #[test]
+    fn a_code_node_runs_the_artists_code_with_its_settings() {
+        use symphony_core::graph::{CodeNode, Gradient, NodeKind};
+        let mut scene = scene_with_line();
+        let gradient = scene.graph.add(
+            "Gradient",
+            NodeKind::Gradient(Gradient {
+                start: [200, 40, 10, 255],
+                end: [200, 40, 10, 255],
+                angle: 0.0,
+            }),
+        );
+        let source = "uniform float amount = 1.0; // 0..1
+            vec4 pixel(vec2 uv) {
+                vec4 c = sample(uv);
+                c.rgb = mix(c.rgb, 1.0 - c.rgb, amount);
+                return c;
+            }";
+        let code = scene.graph.add(
+            "Invert",
+            NodeKind::Code(Box::new(CodeNode {
+                source: source.into(),
+                values: Default::default(),
+            })),
+        );
+        scene.graph.disconnect_inputs(scene.composite);
+        scene.graph.connect(gradient, code, 0);
+        scene.graph.connect(code, scene.composite, 0);
+        let img = render_frame(&scene, 1, 40, 20).unwrap();
+        assert_eq!(img[(20, 10)].0, [55, 215, 245, 255], "inverted");
+        // Its setting, as Node Properties sets it.
+        if let Some(NodeKind::Code(c)) = scene.graph.node_mut(code).map(|n| &mut n.kind) {
+            c.values.insert("amount".into(), [0.0; 4]);
+        }
+        let img = render_frame(&scene, 1, 40, 20).unwrap();
+        assert_eq!(img[(20, 10)].0, [200, 40, 10, 255], "amount 0 leaves it");
+        // Code with a mistake lets the picture through.
+        if let Some(NodeKind::Code(c)) = scene.graph.node_mut(code).map(|n| &mut n.kind) {
+            c.source = "vec4 pixel(vec2 uv) { return oops; }".into();
+        }
+        let img = render_frame(&scene, 1, 40, 20).unwrap();
+        assert_eq!(img[(20, 10)].0, [200, 40, 10, 255]);
     }
 
     #[test]

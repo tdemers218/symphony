@@ -1,0 +1,10 @@
+[package]
+name = "symphony-code"
+description = "Code nodes: a small GLSL-style language for per-pixel effects, compiled once and run on every core. It can't touch files, the network or the system."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# Rows of pixels in parallel.
+rayon = "1"

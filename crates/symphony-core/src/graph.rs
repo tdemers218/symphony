@@ -151,6 +151,15 @@ impl PegParams {
     }
 }
 
+/// A code node: its source, and the values set for its uniforms by name
+/// (any not set use the default the code gives).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CodeNode {
+    pub source: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, [f32; 4]>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum NodeKind {
     /// Shows whatever drawing its xsheet column exposes on the current frame.
@@ -167,6 +176,9 @@ pub enum NodeKind {
     /// Stacks its inputs. Port 0 (leftmost) is in front.
     Composite,
     Effect(Effect),
+    /// The artist's own effect, written in code (symphony-code). Port 0 is
+    /// the picture it reads, port 1 an optional second one.
+    Code(Box<CodeNode>),
     Gradient(Gradient),
     /// A Smart Chart: motion described on its own (chart.rs). It draws
     /// nothing and changes no artwork; nodes that follow it read it.
@@ -534,6 +546,13 @@ pub enum RenderCommand {
         radius: f32,
         mode: BlurMode,
         matte: bool,
+    },
+    /// Closes a code node: its input after a `BeginEffect`, and with
+    /// `second`, port 1's picture after another.
+    EndCode {
+        code: Box<CodeNode>,
+        frame: u32,
+        second: bool,
     },
     /// Closes a motion trail: the last `samples` layers are the input at
     /// earlier times, newest first; they blend, fading by `falloff`.
@@ -921,7 +940,9 @@ impl Graph {
         let Some(target) = self.node(to) else {
             return false;
         };
-        let mask = matches!(&target.kind, NodeKind::Effect(e) if e.has_matte_port());
+        // Port 1: a matte, or a code node's second picture.
+        let mask = matches!(&target.kind, NodeKind::Effect(e) if e.has_matte_port())
+            || matches!(target.kind, NodeKind::Code(_));
         if self.is_drawing_matte(from) && !(mask && port == 1) {
             return false;
         }
@@ -963,9 +984,14 @@ impl Graph {
             NodeKind::Composite
             | NodeKind::Drawing { .. }
             | NodeKind::Effect(_)
+            | NodeKind::Code(_)
             | NodeKind::Gradient(_) => matches!(
                 target.kind,
-                NodeKind::Composite | NodeKind::Effect(_) | NodeKind::Display | NodeKind::Write
+                NodeKind::Composite
+                    | NodeKind::Effect(_)
+                    | NodeKind::Code(_)
+                    | NodeKind::Display
+                    | NodeKind::Write
             ),
             // Only on a peg's Motion port (checked by `can_connect_to`).
             NodeKind::Chart(_) => matches!(target.kind, NodeKind::Peg(_)),
@@ -1093,7 +1119,7 @@ impl Graph {
         let node = self.get(id, depth)?;
         let key = self.sample_key(id, frame);
         let enabled = key.map_or(node.enabled, |key| key.enabled);
-        if !enabled && !matches!(node.kind, NodeKind::Effect(_)) {
+        if !enabled && !matches!(node.kind, NodeKind::Effect(_) | NodeKind::Code(_)) {
             return Ok(());
         }
         match &node.kind {
@@ -1113,6 +1139,28 @@ impl Graph {
             )),
             // Motion, not an image: a chart never renders.
             NodeKind::Chart(_) => {}
+            NodeKind::Code(code) => {
+                if let Some(image) = self.input(id, 0) {
+                    if !enabled {
+                        return self.eval_image(image, xs, frame, depth + 1, matte_pass, out);
+                    }
+                    out.push(RenderCommand::BeginEffect);
+                    self.eval_image(image, xs, frame, depth + 1, matte_pass, out)?;
+                    let second = match self.input(id, 1) {
+                        Some(second) => {
+                            out.push(RenderCommand::BeginEffect);
+                            self.eval_image(second, xs, frame, depth + 1, matte_pass, out)?;
+                            true
+                        }
+                        None => false,
+                    };
+                    out.push(RenderCommand::EndCode {
+                        code: code.clone(),
+                        frame,
+                        second,
+                    });
+                }
+            }
             NodeKind::Effect(Effect::Mask { inverted }) => {
                 if let Some(image) = self.input(id, 0) {
                     if let Some(matte) = self.input(id, 1).filter(|_| enabled) {

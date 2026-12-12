@@ -25,6 +25,10 @@ pub const TOPIC: &str = "symphony-extra";
 pub const NODE_GROUP: &str = "node-group";
 /// Where a node group extra keeps its nodes.
 pub const GROUP_FILE: &str = "group.json";
+/// The kind of a node written in code.
+pub const NODE: &str = "node";
+/// Where a node extra keeps its code.
+pub const CODE_FILE: &str = "code.glsl";
 /// Extras Symphony has reviewed, each at one commit.
 const APPROVED_URL: &str =
     "https://raw.githubusercontent.com/tdemers218/symphony/main/extras/approved.json";
@@ -58,6 +62,7 @@ impl Manifest {
     pub fn kind_title(&self) -> Option<&'static str> {
         match self.kind.as_str() {
             NODE_GROUP => Some("Node group"),
+            NODE => Some("Node"),
             _ => None,
         }
     }
@@ -268,6 +273,33 @@ pub fn save(folder: &Path, manifest: &Manifest, group: &GroupFile) -> Result<Pat
     Ok(target)
 }
 
+/// The code of an installed node extra.
+pub fn load_code(extra: &Installed) -> Result<String, String> {
+    std::fs::read_to_string(extra.dir.join(CODE_FILE))
+        .map_err(|e| format!("Couldn't read {} ({e}).", extra.manifest.name))
+}
+
+/// Write an extra's manifest and files into a new folder in `folder`.
+pub fn save_files(
+    folder: &Path,
+    manifest: &Manifest,
+    files: &[(&str, String)],
+) -> Result<PathBuf, String> {
+    let target = folder.join(folder_name(&manifest.name));
+    std::fs::create_dir_all(&target).map_err(|e| format!("Couldn't make the folder ({e})."))?;
+    let write = |name: &str, text: &str| {
+        std::fs::write(target.join(name), text).map_err(|e| format!("Couldn't save {name} ({e})."))
+    };
+    write(
+        MANIFEST,
+        &serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())?,
+    )?;
+    for (name, text) in files {
+        write(name, text)?;
+    }
+    Ok(target)
+}
+
 /// The nodes of an installed node group extra.
 pub fn load_group(extra: &Installed) -> Result<GroupFile, String> {
     let text = std::fs::read_to_string(extra.dir.join(GROUP_FILE))
@@ -380,6 +412,9 @@ fn check_manifest(text: &str) -> Result<Manifest, String> {
     if manifest.kind == NODE_GROUP && !manifest.files.iter().any(|f| f == GROUP_FILE) {
         return Err(format!("A node group needs a {GROUP_FILE}."));
     }
+    if manifest.kind == NODE && !manifest.files.iter().any(|f| f == CODE_FILE) {
+        return Err(format!("A node needs its code in {CODE_FILE}."));
+    }
     Ok(manifest)
 }
 
@@ -395,6 +430,15 @@ fn write_install(
             .find(|(name, _)| name == GROUP_FILE)
             .ok_or(format!("A node group needs a {GROUP_FILE}."))?;
         parse_group(&String::from_utf8_lossy(&group.1))?;
+    }
+    if manifest.kind == NODE {
+        let code = files
+            .iter()
+            .find(|(name, _)| name == CODE_FILE)
+            .ok_or(format!("A node needs its code in {CODE_FILE}."))?;
+        // Code that doesn't run isn't installed.
+        symphony_code::compile(&String::from_utf8_lossy(&code.1))
+            .map_err(|e| format!("{}'s code has a mistake: {e}", manifest.name))?;
     }
     let root = dir().ok_or("There's no extras folder.")?;
     let name = if source.repo.is_empty() {

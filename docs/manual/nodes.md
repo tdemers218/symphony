@@ -139,6 +139,70 @@ nodes, settings, keys and connections, as an extra others can install.
 Groups with drawings, rigs or the camera can't be shared yet. See
 [Extra tools](workspace.md#extra-tools).
 
+## Code nodes
+
+Write your own effect. A code node runs a short piece of code for every
+pixel and returns that pixel's colour. The language looks like GLSL, the
+shader language of Shadertoy and game engines.
+
+- **Make one**: **Insert → Code → Code**, or **Add node → Code**, gives
+  a node with starter code. To start from an existing effect, right-click
+  a Greyscale, Negate, Vignette, Posterize, Pixelate, Chromatic
+  Aberration or Glow node and choose **Open as code**: it becomes a code
+  node doing the same thing, ready to change.
+- **Edit it**: **Edit code…** in Node Properties opens the editor. Code
+  that runs applies itself a moment after you stop typing, and each
+  change undoes in one step. If there's a mistake, the editor names the
+  line, and the node keeps its last working code. **Start from** loads
+  an example: Greyscale, Invert, Vignette, Posterize, Pixelate,
+  Chromatic aberration, Soft glow.
+- **Settings**: each `uniform` in the code is a setting in Node
+  Properties, as a slider, switch or colour.
+- **Share it**: **Save as extra…** in Node Properties saves it as a new
+  node. Put the folder on GitHub with the topic `symphony-extra`, and
+  others can download it from **Preferences → Extra tools**. Downloaded
+  nodes are in **Insert → Extra tools**.
+
+Code can't reach files, the network or anything outside the picture,
+and every loop has a ceiling, so a node someone shares can only change
+pixels.
+
+### The language
+
+```glsl
+// Warm it up.
+uniform float warmth = 0.3; // 0..1
+
+vec4 pixel(vec2 uv) {
+    vec4 c = sample(uv);
+    c.r += warmth * 0.2;
+    c.b -= warmth * 0.1;
+    return c;
+}
+```
+
+- **pixel**: `vec4 pixel(vec2 uv)` is required. It returns red, green,
+  blue and alpha, each from 0 to 1.
+- **Types**: `float` (`int` works too), `vec2`, `vec3`, `vec4`, `bool`.
+  Read parts with `.x .y .z .w` or `.r .g .b .a`, including several at
+  once (`c.rgb`), and assign to them (`c.a *= 0.5;`).
+- **Uniforms**: `uniform float name = 0.5; // 0..1`. The comment sets
+  the slider's range. `vec3` and `vec4` uniforms show as colours, and
+  `bool` ones as switches.
+- **Inputs**: `sample(uv)` reads port 0, and `sample2(uv)` reads port 1
+  (transparent when nothing is connected). Both return straight colour.
+- **Built-in values**: `uv` (0 to 1 across the picture, top left first),
+  `pos` (in pixels), `size` (in pixels), `texel` (one pixel in uv),
+  `scale` (pixels per scene pixel, which is smaller in previews), `frame`,
+  `time` (seconds), `PI`.
+- **Functions**: `sin cos tan asin acos atan abs floor ceil round fract
+  sqrt exp log sign pow min max mod step clamp mix smoothstep length
+  distance dot cross normalize radians degrees saturate`, plus `luma(c)`
+  (lightness), `hsv(c)` and `rgb(c)` (convert colour to and from hue,
+  saturation and value), `noise(p)` (smooth noise) and `rand(p)`.
+- **Code**: `if`/`else`, `for (int i = 0; i < n; i++)`, `a ? b : c`,
+  and your own functions written above the place they're used.
+
 ## Filters
 
 Filter nodes change the colours or pixels of what's connected to them.

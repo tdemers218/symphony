@@ -45,6 +45,8 @@ symphony-assist = { path = "../symphony-assist" }
 symphony-core = { path = "../symphony-core" }
 symphony-launcher = { path = "../symphony-launcher" }
 symphony-manual = { path = "../symphony-manual" }
+# Code nodes: checking the artist's code and listing its settings.
+symphony-code = { path = "../symphony-code" }
 symphony-io = { path = "../symphony-io" }
 symphony-pen = { path = "../symphony-pen" }
 symphony-render = { path = "../symphony-render" }

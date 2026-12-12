@@ -1031,6 +1031,21 @@ impl SymphonyApp {
                 let (layer, frame) = (s.selected, s.frame);
                 s.add_text(layer, frame, [-520.0, -380.0], &words);
             }
+            // SYMPHONY_SHOT_CODE: a code node (the Vignette example) after
+            // the selected layer, selected, with its code editor open.
+            if std::env::var_os("SYMPHONY_SHOT_CODE").is_some() {
+                if let Some(node) = s.doc.layers.get(s.selected).map(|l| l.node) {
+                    let source = symphony_code::EXAMPLES[2].1;
+                    let code = s.doc.graph.add("Vignette", views::node::code_node(source));
+                    let out = s.doc.graph.links().iter().find(|l| l.from == node).copied();
+                    if let Some(out) = out {
+                        s.doc.graph.connect(code, out.to, out.port);
+                    }
+                    s.doc.graph.connect(node, code, 0);
+                    s.select_graph_node(code, false);
+                    s.code_editor = Some(code);
+                }
+            }
             // SYMPHONY_SHOT_WARP: a Mesh Warp on the selected layer with
             // its middle pulled, selected for editing.
             if std::env::var_os("SYMPHONY_SHOT_WARP").is_some() {
@@ -2424,7 +2439,9 @@ impl SymphonyApp {
                 let groups: Vec<(String, PathBuf)> = self
                     .extras
                     .iter()
-                    .filter(|e| e.manifest.kind == extras::NODE_GROUP)
+                    .filter(|e| {
+                        matches!(e.manifest.kind.as_str(), extras::NODE_GROUP | extras::NODE)
+                    })
                     .map(|e| (e.manifest.name.clone(), e.dir.clone()))
                     .collect();
                 ui.menu_button("Extra tools", |ui| {
@@ -3842,7 +3859,7 @@ impl SymphonyApp {
         for extra in self
             .extras
             .iter()
-            .filter(|e| e.manifest.kind == extras::NODE_GROUP)
+            .filter(|e| matches!(e.manifest.kind.as_str(), extras::NODE_GROUP | extras::NODE))
         {
             out.push(
                 Entry::new(
@@ -4371,6 +4388,18 @@ impl SymphonyApp {
             Command::OpenPreferences => self.show_preferences = true,
             Command::AddExtra(dir) => {
                 let found = self.extras.iter().find(|e| e.dir == dir);
+                if let Some(extra) = found.filter(|e| e.manifest.kind == extras::NODE) {
+                    match extras::load_code(extra) {
+                        Ok(source) => views::node::add_code_node(
+                            &mut self.s,
+                            &mut self.node_view,
+                            &extra.manifest.name,
+                            &source,
+                        ),
+                        Err(e) => self.s.note(e),
+                    }
+                    return;
+                }
                 match found.map(extras::load_group) {
                     Some(Ok(group)) => {
                         // To the right of everything already in the graph.

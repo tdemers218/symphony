@@ -584,6 +584,8 @@ pub struct Session {
     /// A panel's "?" asked for the manual at this page and section; the
     /// app opens it on the next frame.
     pub manual_request: Option<(&'static str, Option<String>)>,
+    /// The code node whose code editor is open.
+    pub code_editor: Option<symphony_core::graph::NodeId>,
 }
 
 fn new_key() -> String {
@@ -702,6 +704,7 @@ impl Session {
             animate: true,
             notice: None,
             manual_request: None,
+            code_editor: None,
         }
     }
 

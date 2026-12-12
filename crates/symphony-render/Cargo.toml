@@ -16,6 +16,8 @@ symphony-assist = { path = "../symphony-assist", optional = true }
 # Stamping a drawing's textured strokes in parallel.
 rayon = "1"
 symphony-core = { path = "../symphony-core" }
+# Code nodes: the artist's own per-pixel effects.
+symphony-code = { path = "../symphony-code" }
 # Fingerprinting the scene so an unfinished export can continue.
 serde_json = "1"
 symphony-vector = { path = "../symphony-vector" }

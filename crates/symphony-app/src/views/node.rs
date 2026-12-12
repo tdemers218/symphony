@@ -337,6 +337,7 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
         NodeKind::Effect(Effect::Opacity { .. }) => "Opacity",
         NodeKind::Effect(Effect::Blend { .. }) => "Blend Modes",
         NodeKind::Effect(Effect::Filter { filter, .. }) => filter.title(),
+        NodeKind::Code(_) => "Code",
         NodeKind::Gradient(_) => "Gradient",
     }
 }
@@ -387,9 +388,18 @@ pub fn addable_nodes() -> impl Iterator<Item = NodeKind> {
         NodeKind::Skeleton(Default::default()),
         mesh_warp(1920, 1080),
         NodeKind::Composite,
+        code_node(symphony_code::TEMPLATE),
     ]
     .into_iter()
     .chain(effect_nodes())
+}
+
+/// A code node with `source`, at its uniforms' defaults.
+pub fn code_node(source: &str) -> NodeKind {
+    NodeKind::Code(Box::new(symphony_core::graph::CodeNode {
+        source: source.to_owned(),
+        values: Default::default(),
+    }))
 }
 
 /// A new Mesh Warp: a 4 x 4 grid over the whole stage (`w` x `h`).
@@ -2118,6 +2128,7 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
 pub fn windows(ctx: &egui::Context, s: &mut Session, state: &mut NodeViewState) {
     properties(ctx, s, state);
     preview(ctx, s, state);
+    code_editor(ctx, s);
 }
 
 fn properties(ctx: &egui::Context, s: &mut Session, state: &mut NodeViewState) {
@@ -3305,6 +3316,7 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
             );
         }
         NodeKind::Chart(chart) => chart_form(ui, s, chart, draft.id),
+        NodeKind::Code(code) => code_form(ui, s, code, draft.id, &draft.node.name),
         _ => {}
     }
     // Pegs apply live, so the drawing moves as you drag a value: their
@@ -3994,7 +4006,7 @@ fn arrange_band(kind: &NodeKind) -> usize {
         | NodeKind::MeshWarp(_)
         | NodeKind::Chart(_) => 0,
         NodeKind::Drawing { .. } | NodeKind::Gradient(_) => 1,
-        NodeKind::Effect(_) => 2,
+        NodeKind::Effect(_) | NodeKind::Code(_) => 2,
         NodeKind::Composite => 3,
         NodeKind::Display | NodeKind::Write => 4,
     }
@@ -4251,6 +4263,7 @@ fn node_ports(
     } else if matches!(node.kind, NodeKind::Gradient(_) | NodeKind::Chart(_)) {
         vec![]
     } else if matches!(&node.kind, NodeKind::Effect(e) if e.has_matte_port())
+        || matches!(node.kind, NodeKind::Code(_))
         || (matches!(node.kind, NodeKind::Peg(_)) && has_chart)
     {
         vec![0, 1]
@@ -5619,6 +5632,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         .filter(|&g| groups.get(g).is_some());
     let mut group_action: Option<(&'static str, GroupId)> = None;
     let mut make_group = false;
+    let mut open_as_code: Option<(NodeId, &'static str)> = None;
 
     let hover = resp.hover_pos();
     let menu_id = resp.id.with("menu-target");
@@ -5733,6 +5747,21 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
                         unlink = Some(id);
                         ui.close();
                     }
+                    let code = s
+                        .doc
+                        .graph
+                        .node(id)
+                        .and_then(|n| code_equivalent(&n.kind));
+                    if let Some(source) = code {
+                        if ui
+                            .button("Open as code")
+                            .on_hover_text("Turn this node into a code node doing the same, to read and change")
+                            .clicked()
+                        {
+                            open_as_code = Some((id, source));
+                            ui.close();
+                        }
+                    }
                     if ui.button("Group").clicked() {
                         if !state.selection.contains(&id) {
                             state.selection.clear();
@@ -5773,6 +5802,10 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
     }
     if make_group {
         group_selection(s, state);
+    }
+    if let Some((id, source)) = open_as_code {
+        set_code(s, id, "Open as code", |kind| *kind = code_node(source));
+        s.code_editor = Some(id);
     }
     match group_action {
         Some(("enter", g)) => enter_group(s, state, g),
@@ -6163,7 +6196,7 @@ fn add_library_item(
 
 /// The Node Library's headings, in order. Insert shows the same groups in
 /// the same order (docs/DESIGN.md D3.22).
-pub const LIBRARY_GROUPS: [&str; 10] = [
+pub const LIBRARY_GROUPS: [&str; 11] = [
     "Artwork",
     "Rigging",
     "Motion",
@@ -6173,6 +6206,7 @@ pub const LIBRARY_GROUPS: [&str; 10] = [
     "Light and Detail",
     "Matte",
     "Stylize",
+    "Code",
     "Output",
 ];
 
@@ -6192,6 +6226,10 @@ pub fn insertable(group: &str) -> Vec<NodeKind> {
 
 fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
     match kind {
+        NodeKind::Code(_) => (
+            "Code",
+            "Your own effect, written in code: it decides the colour of every pixel.",
+        ),
         NodeKind::Drawing { .. } => (
             "Artwork",
             "Exposes a drawing from the Timeline and sends it into the composite.",
@@ -6431,6 +6469,308 @@ fn save_group_as_extra(s: &mut Session, group: symphony_core::node_group::GroupI
             extras::TOPIC
         )),
         Err(e) => s.note(e),
+    }
+}
+
+/// Add a code node named `name` (an installed node extra), placed as
+/// Search places nodes.
+pub fn add_code_node(s: &mut Session, state: &mut NodeViewState, name: &str, source: &str) {
+    let id = s.doc.graph.next_id();
+    add_from_search(s, state, code_node(source));
+    let Some(before) = s.doc.graph.node(id).cloned() else {
+        return;
+    };
+    if before.name != name {
+        let mut after = before.clone();
+        after.name = name.to_owned();
+        s.history.apply(
+            &mut s.doc,
+            "Name node",
+            vec![Edit::SetNodeProperties { id, before, after }],
+        );
+    }
+}
+
+/// The code version of a built-in node, when there is one (Open as code).
+fn code_equivalent(kind: &NodeKind) -> Option<&'static str> {
+    let name = match kind {
+        NodeKind::Effect(Effect::Filter { filter, .. }) => match filter {
+            Filter::Greyscale { .. } => "Greyscale",
+            Filter::Negate { .. } => "Invert",
+            Filter::Vignette { .. } => "Vignette",
+            Filter::Posterize { .. } => "Posterize",
+            Filter::Pixelate { .. } => "Pixelate",
+            Filter::ChromaticAberration { .. } => "Chromatic aberration",
+            Filter::Glow { .. } => "Soft glow",
+            _ => return None,
+        },
+        _ => return None,
+    };
+    symphony_code::EXAMPLES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, src)| *src)
+}
+
+/// Change a node's kind as one undo step.
+fn set_code(s: &mut Session, id: NodeId, name: &str, change: impl FnOnce(&mut NodeKind)) {
+    let Some(before) = s.doc.graph.node(id).cloned() else {
+        return;
+    };
+    let mut after = before.clone();
+    change(&mut after.kind);
+    if after != before {
+        s.history.apply(
+            &mut s.doc,
+            name,
+            vec![Edit::SetNodeProperties { id, before, after }],
+        );
+    }
+}
+
+/// A setting's name from code ("glow_radius") as words ("Glow radius").
+fn setting_label(name: &str) -> String {
+    let words = name.replace('_', " ");
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => words,
+    }
+}
+
+/// A code node's Node Properties: the settings its code declares, then
+/// its code (D3.25).
+fn code_form(
+    ui: &mut egui::Ui,
+    s: &mut Session,
+    code: &mut symphony_core::graph::CodeNode,
+    id: NodeId,
+    name: &str,
+) {
+    use symphony_code::Ty;
+    match symphony_render::code::compiled(&code.source) {
+        Err(e) => {
+            ui.colored_label(theme::STATE_DANGER, e.to_string());
+            hint(
+                ui,
+                "Until the code runs, the picture passes through unchanged.",
+            );
+        }
+        Ok(program) => {
+            if program.uniforms.is_empty() {
+                hint(
+                    ui,
+                    "No settings yet. Add one to the code: uniform float amount = 0.5; // 0..1",
+                );
+            }
+            for u in &program.uniforms {
+                let mut v = code.values.get(&u.name).copied().unwrap_or(u.default);
+                let before = v;
+                let label = setting_label(&u.name);
+                match u.ty {
+                    Ty::Bool => {
+                        let mut on = v[0] != 0.0;
+                        form::toggle(ui, &mut on, &label, None);
+                        v[0] = if on { 1.0 } else { 0.0 };
+                    }
+                    Ty::Float => match u.range {
+                        Some((lo, hi)) => {
+                            form::slider_row(
+                                ui,
+                                &label,
+                                None,
+                                egui::Slider::new(&mut v[0], lo..=hi),
+                            );
+                        }
+                        None => {
+                            form::row(ui, &label, None, |ui| {
+                                ui.add(egui::DragValue::new(&mut v[0]).speed(0.01))
+                            });
+                        }
+                    },
+                    Ty::Vec3 | Ty::Vec4 => {
+                        form::row(ui, &label, None, |ui| {
+                            let mut rgb = [v[0], v[1], v[2]];
+                            egui::color_picker::color_edit_button_rgb(ui, &mut rgb);
+                            v[..3].copy_from_slice(&rgb);
+                        });
+                    }
+                    Ty::Vec2 => {
+                        form::row(ui, &label, None, |ui| {
+                            ui.add(egui::DragValue::new(&mut v[0]).speed(0.01).prefix("X "));
+                            ui.add(egui::DragValue::new(&mut v[1]).speed(0.01).prefix("Y "));
+                        });
+                    }
+                }
+                if v != before {
+                    code.values.insert(u.name.clone(), v);
+                }
+            }
+        }
+    }
+    form::actions(ui, |ui| {
+        if ui.button("Edit code…").clicked() {
+            s.code_editor = Some(id);
+        }
+        if ui
+            .button("Save as extra…")
+            .on_hover_text("Save it as a new node to share on GitHub (Preferences → Extra tools)")
+            .clicked()
+        {
+            save_code_as_extra(s, name, &code.source);
+        }
+    });
+}
+
+/// Save a code node as an extra: a new node others can install.
+fn save_code_as_extra(s: &mut Session, name: &str, source: &str) {
+    use crate::extras;
+    let Some(folder) = rfd::FileDialog::new()
+        .set_title("Save the node as an extra in…")
+        .pick_folder()
+    else {
+        return;
+    };
+    let manifest = extras::Manifest {
+        name: name.to_owned(),
+        kind: extras::NODE.into(),
+        version: "1.0.0".into(),
+        description: String::new(),
+        author: String::new(),
+        licence: String::new(),
+        uses_ai: false,
+        symphony: env!("CARGO_PKG_VERSION").into(),
+        files: vec![extras::CODE_FILE.into()],
+    };
+    match extras::save_files(
+        &folder,
+        &manifest,
+        &[(extras::CODE_FILE, source.to_owned())],
+    ) {
+        Ok(at) => s.note(format!(
+            "Saved {name} to {}. Put that folder on GitHub with the topic {} to share it.",
+            at.display(),
+            extras::TOPIC
+        )),
+        Err(e) => s.note(e),
+    }
+}
+
+/// What the code editor holds between frames: the text, the source it
+/// last matched, and when it was last typed in.
+#[derive(Clone, Default)]
+struct EditorText {
+    text: String,
+    synced: String,
+    edited_at: Option<f64>,
+}
+
+/// The code editor: a window over the app. Code that runs applies itself
+/// a moment after you stop typing (one undo step each time); code with a
+/// mistake shows where, and the node keeps its last working code.
+fn code_editor(ctx: &egui::Context, s: &mut Session) {
+    let Some(id) = s.code_editor else { return };
+    let Some((name, source)) = s.doc.graph.node(id).and_then(|n| match &n.kind {
+        NodeKind::Code(code) => Some((n.name.clone(), code.source.clone())),
+        _ => None,
+    }) else {
+        s.code_editor = None;
+        return;
+    };
+    let key = egui::Id::unique("code-editor").with(id);
+    let mut ed: EditorText = ctx.data(|d| d.get_temp(key)).unwrap_or_default();
+    if ed.synced != source {
+        // Opened, undone or changed elsewhere: show what the node has.
+        ed = EditorText {
+            text: source.clone(),
+            synced: source.clone(),
+            edited_at: None,
+        };
+    }
+    let now = ctx.input(|i| i.time);
+    let mut open = true;
+    let mut manual = false;
+    egui::Window::new(format!("{name} · code"))
+        .id(egui::Id::unique("code-editor-window"))
+        .open(&mut open)
+        .collapsible(false)
+        // Over the middle of the window, clear of the menu bar.
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(ctx.content_rect().center())
+        .default_size([560.0, 480.0])
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.menu_button("Start from", |ui| {
+                    if ui.button("Empty node").clicked() {
+                        ed.text = symphony_code::TEMPLATE.to_owned();
+                        ed.edited_at = Some(now);
+                        ui.close();
+                    }
+                    ui.separator();
+                    for (example, src) in symphony_code::EXAMPLES {
+                        if ui.button(example).clicked() {
+                            ed.text = src.to_owned();
+                            ed.edited_at = Some(now);
+                            ui.close();
+                        }
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    manual = ui
+                        .small_button("?")
+                        .on_hover_text("Open the manual at Code nodes")
+                        .clicked();
+                });
+            });
+            match symphony_render::code::compiled(&ed.text) {
+                Ok(_) if ed.text == ed.synced => {
+                    ui.colored_label(theme::STATE_OK, "Runs");
+                }
+                Ok(_) => {
+                    ui.colored_label(theme::TEXT_SECONDARY, "Runs · applying…");
+                }
+                Err(e) => {
+                    ui.colored_label(theme::STATE_DANGER, e.to_string());
+                }
+            }
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let edit = ui.add(
+                    egui::TextEdit::multiline(&mut ed.text)
+                        .code_editor()
+                        .desired_rows(24)
+                        .desired_width(f32::INFINITY)
+                        .lock_focus(true),
+                );
+                if edit.changed() {
+                    ed.edited_at = Some(now);
+                }
+            });
+        });
+    // Apply working code once typing pauses.
+    if let Some(at) = ed.edited_at {
+        if now - at >= 0.4 {
+            ed.edited_at = None;
+            if ed.text != ed.synced && symphony_render::code::compiled(&ed.text).is_ok() {
+                let text = ed.text.clone();
+                set_code(s, id, "Edit code", |kind| {
+                    if let NodeKind::Code(code) = kind {
+                        code.source = text;
+                    }
+                });
+                ed.synced = ed.text.clone();
+            }
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(0.4 - (now - at)));
+        }
+    }
+    if manual {
+        s.manual_request = Some(("nodes", Some(symphony_manual::anchor("Code nodes"))));
+    }
+    if open {
+        ctx.data_mut(|d| d.insert_temp(key, ed));
+    } else {
+        s.code_editor = None;
+        ctx.data_mut(|d| d.remove::<EditorText>(key));
     }
 }
 
