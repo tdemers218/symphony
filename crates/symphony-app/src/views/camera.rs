@@ -2010,13 +2010,16 @@ pub fn ui(
     // Plain artwork uses cached GPU geometry. Effects go through an
     // independent stage-sized raster cache when the preview is enabled.
     let preview = state.select.preview.filter(|_| s.tool == Tool::Select);
+    // The Camera's own settings (depth of field, light, look) need the
+    // rendered picture too.
     let raw_only = drawing_only
         || !state.render_effects
-        || camera_commands.as_ref().is_some_and(|commands| {
-            commands
-                .iter()
-                .all(|c| matches!(c, RenderCommand::Drawing(_)))
-        });
+        || (!s.doc.camera.active()
+            && camera_commands.as_ref().is_some_and(|commands| {
+                commands
+                    .iter()
+                    .all(|c| matches!(c, RenderCommand::Drawing(_)))
+            }));
     let raw_art = raw_only || show_surround;
     if raw_art {
         state

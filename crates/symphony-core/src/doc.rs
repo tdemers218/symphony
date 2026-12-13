@@ -219,6 +219,12 @@ pub struct Scene {
     pub camera_fov: crate::anim::Value,
     #[serde(default)]
     pub camera_motion: CameraMotion,
+    /// The Camera node's settings: depth of field, light and look.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::camera::CameraSettings::is_default"
+    )]
+    pub camera: crate::camera::CameraSettings,
     pub ids: IdGen,
     /// Bumped by every applied edit (E3.6). Not saved.
     #[serde(skip)]
@@ -410,6 +416,7 @@ impl Scene {
             display,
             camera_fov: default_camera_fov(),
             camera_motion: CameraMotion::default(),
+            camera: Default::default(),
             ids,
             version: 0,
         }

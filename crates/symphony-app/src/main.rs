@@ -4194,6 +4194,21 @@ impl SymphonyApp {
                 .ctx(&timing_views),
             );
         }
+        out.push(
+            Entry::new(
+                "Camera Settings",
+                Kind::Setting,
+                Command::CameraSettings,
+                "camera.settings",
+            )
+            .words(
+                "camera node lens field of view depth of field focus pull rack blur aperture \
+                 f-stop bokeh exposure white balance temperature tint saturation glow bloom \
+                 halation vignette look film grain vhs tape 8mm super 8 camcorder retro \
+                 scanlines tracking colour bleed chromatic aberration fringe dust flicker \
+                 gate weave soft",
+            ),
+        );
         for fps in [12.0, 24.0, 30.0, 48.0] {
             out.push(
                 Entry::new(
@@ -4727,6 +4742,9 @@ impl SymphonyApp {
                 }
             }
             Command::SetArt(a) => self.s.set_art(a),
+            Command::CameraSettings => {
+                views::node::show_camera_properties(&mut self.s, &mut self.node_view)
+            }
             Command::ConvertDrawing(id) => views::node::convert_drawing(&mut self.s, id),
             Command::ToggleSmartJoint(id) => views::node::toggle_smart_joint(&mut self.s, id),
             Command::AddDrawingNode => {
@@ -5881,6 +5899,35 @@ impl SymphonyApp {
             if let (false, Some(filter), Some(layer)) = (placed, filter, layer) {
                 views::node::insert_near(&mut self.s, layer, views::node::filter_node(filter));
                 views::node::show_selected_properties(&self.s, &mut self.node_view);
+            }
+        }
+        // SYMPHONY_SHOT_CAMERA=focus|<preset title>: the back layer pushed
+        // far behind and focus on the front one, or a look preset, with the
+        // Camera's properties open.
+        if let (Some(_), Ok(how)) = (&self.shot, std::env::var("SYMPHONY_SHOT_CAMERA")) {
+            if self.s.doc.camera.is_default() {
+                use symphony_core::camera::{FocusOn, Preset};
+                use symphony_core::graph::NodeKind;
+                let layers = self.s.doc.layers.clone();
+                if how == "focus" {
+                    if let Some(back) = layers.last() {
+                        if let Some(NodeKind::Peg(peg)) =
+                            self.s.doc.graph.node_mut(back.peg).map(|n| &mut n.kind)
+                        {
+                            peg.z = symphony_core::anim::Value::Constant(1600.0);
+                        }
+                    }
+                    let camera = &mut self.s.doc.camera;
+                    camera.focus.on = true;
+                    camera.focus.aperture = symphony_core::anim::Value::Constant(2.0);
+                    camera.focus.focus = layers
+                        .first()
+                        .map_or(FocusOn::Stage, |l| FocusOn::Layer(l.node));
+                } else if let Some(p) = Preset::ALL.into_iter().find(|p| p.title() == how) {
+                    p.apply(&mut self.s.doc.camera);
+                }
+                self.s.doc.version += 1;
+                views::node::show_camera_properties(&mut self.s, &mut self.node_view);
             }
         }
         // SYMPHONY_SHOT_GROUP=card|inside: the first layer's peg and drawing

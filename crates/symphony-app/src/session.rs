@@ -3469,6 +3469,21 @@ impl Session {
                 });
             }
         }
+        // The Camera's keyed settings (a focus pull, an exposure change).
+        let mut camera = self.doc.camera.clone();
+        for (_, value) in camera.values_mut() {
+            if let Value::Keys(keys) = value {
+                for key in keys.iter_mut().filter(|key| key.frame >= from) {
+                    key.frame = key.frame.saturating_add(count);
+                }
+            }
+        }
+        if camera != self.doc.camera {
+            edits.push(Edit::SetCamera {
+                before: Box::new(self.doc.camera.clone()),
+                after: Box::new(camera),
+            });
+        }
         for (id, node) in self.doc.graph.nodes() {
             if let Some(before) = self.doc.graph.keys(id) {
                 let after = before

@@ -59,6 +59,8 @@ pub enum Command {
     EditChart(symphony_core::graph::NodeId),
     /// A manual page, at a heading if given.
     OpenManual(&'static str, Option<String>),
+    /// The Camera node's properties: lens, depth of field, light, look.
+    CameraSettings,
 }
 
 impl Command {

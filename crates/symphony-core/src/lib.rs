@@ -8,6 +8,7 @@
 
 pub mod anim;
 pub mod b64;
+pub mod camera;
 pub mod chart;
 pub mod colour;
 pub mod distort;

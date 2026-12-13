@@ -4,6 +4,7 @@
 //! Export runs on a background thread with progress and cancel (E5.2).
 
 mod blurs;
+mod camera;
 pub mod checkpoint;
 pub mod code;
 mod distort;
@@ -209,7 +210,8 @@ fn render_display(
 ) -> Option<Pixmap> {
     let (width, height) = (width.max(1), height.max(1));
     let mut paper = Pixmap::new(width, height)?;
-    if white_paper {
+    // The camera's light and look work on the whole picture, paper too.
+    if white_paper || scene.camera.post() {
         paper.fill(tiny_skia::Color::WHITE);
     }
     let k = width as f32 / scene.settings.width.max(1) as f32 * scene.camera_scale(frame);
@@ -220,10 +222,31 @@ fn render_display(
         .graph
         .render_commands(scene.display, &scene.xsheet, frame)
         .unwrap_or_default();
+    let focus = DepthBlur::new(scene, frame, &commands, width);
+    // Artwork out of focus waits here, with its blur, until something else
+    // comes: neighbours that blur alike blur once, together.
+    let mut blurred: Option<(Pixmap, f32)> = None;
     let mut layers = vec![paper];
     for command in commands {
+        let radius = match (&command, &focus) {
+            (RenderCommand::Drawing(item), Some(focus)) => focus.radius(scene, frame, item.depth),
+            _ => 0.0,
+        };
+        if let Some((_, r)) = &blurred {
+            if (r - radius).abs() >= 0.5 || !matches!(command, RenderCommand::Drawing(_)) {
+                let (image, r) = blurred.take()?;
+                focus.as_ref()?.land(layers.last_mut()?, image, r);
+            }
+        }
         let current = layers.last_mut()?;
         match command {
+            RenderCommand::Drawing(item) if radius >= 0.5 => {
+                let (image, _) = match &mut blurred {
+                    Some(pending) => pending,
+                    None => blurred.insert((Pixmap::new(width, height)?, radius)),
+                };
+                paint_drawing(image, scene, frame, view, item, preview, sketch)
+            }
             RenderCommand::Drawing(item) => {
                 paint_drawing(current, scene, frame, view, item, preview, sketch)
             }
@@ -376,7 +399,79 @@ fn render_display(
             }
         }
     }
-    layers.pop()
+    if let (Some((image, r)), Some(focus)) = (blurred, &focus) {
+        focus.land(layers.last_mut()?, image, r);
+    }
+    let mut picture = layers.pop()?;
+    camera::apply(
+        &mut picture,
+        &scene.camera,
+        frame,
+        width as f32 / scene.settings.width.max(1) as f32,
+    );
+    Some(picture)
+}
+
+/// The Camera's depth of field for one frame: which depth is in focus and
+/// how much the rest blurs (symphony_core::camera::DepthOfField).
+struct DepthBlur<'a> {
+    dof: &'a symphony_core::camera::DepthOfField,
+    /// The focused plane's distance from the camera.
+    focus: f32,
+    zoom: f32,
+    width: f32,
+}
+
+impl<'a> DepthBlur<'a> {
+    fn new(scene: &'a Scene, frame: u32, commands: &[RenderCommand], width: u32) -> Option<Self> {
+        use symphony_core::camera::FocusOn;
+        let dof = &scene.camera.focus;
+        if !dof.on {
+            return None;
+        }
+        let depth = match dof.focus {
+            FocusOn::Stage => 0.0,
+            FocusOn::Depth => dof.depth.at(frame),
+            // The layer's depth this frame; a layer not showing leaves the
+            // stage in focus.
+            FocusOn::Layer(node) => commands
+                .iter()
+                .find_map(|c| match c {
+                    RenderCommand::Drawing(item) if item.node == node => Some(item.depth),
+                    _ => None,
+                })
+                .unwrap_or(0.0),
+        };
+        let depth = if depth.is_finite() { depth } else { 0.0 };
+        Some(DepthBlur {
+            dof,
+            focus: scene.distance_to_plane(frame, depth),
+            zoom: scene.camera_scale(frame),
+            width: width as f32,
+        })
+    }
+
+    /// The blur radius, in output pixels, for artwork at `depth`.
+    fn radius(&self, scene: &Scene, frame: u32, depth: f32) -> f32 {
+        let distance = scene.distance_to_plane(frame, depth);
+        self.dof.blur(frame, distance, self.focus, self.zoom) * self.width
+    }
+
+    /// Blur `image` by `radius` and lay it over `onto`.
+    fn land(&self, onto: &mut Pixmap, mut image: Pixmap, radius: f32) {
+        match self.dof.bokeh {
+            Some(lens) => blurs::bokeh(&mut image, radius, lens, 1.0),
+            None => effects::blur(&mut image, radius, BlurMode::Gaussian, 1.0),
+        }
+        onto.draw_pixmap(
+            0,
+            0,
+            image.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+    }
 }
 
 /// Decoded imported images, by file, shared by every render (premultiplied,
@@ -1445,6 +1540,90 @@ mod tests {
         let ink = scene.palette.swatches[0].rgb;
         assert_eq!(&exported[(60, 26)].0[..3], &ink);
         assert_eq!(&exported[(90, 74)].0[..3], &ink);
+    }
+
+    /// A line on the stage (y -12) and one on a layer `far_z` units behind
+    /// it (y 48), for depth tests.
+    fn near_and_far(far_z: f32) -> (Scene, symphony_core::doc::Layer, symphony_core::doc::Layer) {
+        use symphony_core::anim::Value;
+        use symphony_core::graph::NodeKind;
+        let mut scene = scene_with_line();
+        let near = scene.layers[0];
+        let drawing = scene.exposed(0, 1).unwrap();
+        let near_stroke = &mut scene.drawings.get_mut(&drawing).unwrap().strokes[0];
+        near_stroke.points[0].x = -10.0;
+        near_stroke.points[1].x = 10.0;
+        for point in &mut near_stroke.points {
+            point.y = -12.0;
+        }
+        let mut far_stroke = near_stroke.clone();
+        far_stroke.id = scene.ids.fresh();
+        for point in &mut far_stroke.points {
+            point.y = 48.0;
+        }
+        let mut history = History::default();
+        let layer = scene.make_layer("Far", 1);
+        history.apply(
+            &mut scene,
+            "Add layer",
+            vec![Edit::AddLayer(Box::new(layer))],
+        );
+        let far = scene.layers[1];
+        let mut drawing = scene.make_drawing(far.column);
+        drawing.strokes.push(far_stroke);
+        let cells = Edit::splice(&scene, far.column, 1, 0, vec![Some(drawing.id)]).unwrap();
+        history.apply(
+            &mut scene,
+            "Add drawing",
+            vec![Edit::AddDrawing { drawing }, cells],
+        );
+        let NodeKind::Peg(peg) = &mut scene.graph.node_mut(far.peg).unwrap().kind else {
+            unreachable!()
+        };
+        peg.z = Value::Constant(far_z);
+        (scene, near, far)
+    }
+
+    /// How spread out the ink is down column `x`: rows with some ink.
+    fn inked_rows(image: &Pixmap, x: u32, rows: std::ops::Range<u32>) -> usize {
+        rows.filter(|&y| image.pixel(x, y).unwrap().alpha() > 8)
+            .count()
+    }
+
+    #[test]
+    fn depth_of_field_blurs_what_is_out_of_focus() {
+        use symphony_core::camera::FocusOn;
+        let (mut scene, _, far) = near_and_far(200.0);
+        let sharp = render_camera(&scene, 1, 400, 200, None).unwrap();
+        scene.camera.focus.on = true;
+        let stage = render_camera(&scene, 1, 400, 200, None).unwrap();
+        // The stage's line stays as it was; the far one spreads.
+        assert_eq!(
+            inked_rows(&stage, 200, 50..105),
+            inked_rows(&sharp, 200, 50..105)
+        );
+        let far_sharp = inked_rows(&sharp, 200, 120..180);
+        assert!(inked_rows(&stage, 200, 120..180) > far_sharp + 4);
+        // Focus on the far layer: it's sharp now, and the stage blurs.
+        scene.camera.focus.focus = FocusOn::Layer(far.node);
+        let pulled = render_camera(&scene, 1, 400, 200, None).unwrap();
+        assert_eq!(inked_rows(&pulled, 200, 120..180), far_sharp);
+        assert!(inked_rows(&pulled, 200, 50..105) > inked_rows(&sharp, 200, 50..105) + 4);
+        // A smaller aperture blurs less.
+        scene.camera.focus.focus = FocusOn::Stage;
+        scene.camera.focus.aperture = symphony_core::anim::Value::Constant(16.0);
+        let narrow = render_camera(&scene, 1, 400, 200, None).unwrap();
+        assert!(inked_rows(&narrow, 200, 120..180) < inked_rows(&stage, 200, 120..180));
+    }
+
+    #[test]
+    fn the_camera_look_reaches_exports() {
+        let mut scene = scene_with_line();
+        let plain = render_frame(&scene, 1, 160, 90).unwrap();
+        symphony_core::camera::Preset::Vhs.apply(&mut scene.camera);
+        let taped = render_frame(&scene, 1, 160, 90).unwrap();
+        assert_ne!(plain, taped);
+        assert_eq!(taped, render_frame(&scene, 1, 160, 90).unwrap());
     }
 
     #[test]
