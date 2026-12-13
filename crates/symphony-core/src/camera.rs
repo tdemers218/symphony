@@ -90,8 +90,45 @@ impl Default for DepthOfField {
 /// f/2.8 on a 1920-wide picture.
 const BLUR_AT_F1: f32 = 0.12;
 
+/// How much blur still reads as sharp, as a share of the picture's width
+/// (about 1.5 px on a 1920-wide picture): a lens's "circle of confusion".
+const SHARP: f32 = 0.0008;
+
 impl DepthOfField {
     pub const APERTURES: [f32; 9] = [1.4, 2.0, 2.8, 4.0, 5.6, 8.0, 11.0, 16.0, 22.0];
+
+    /// The depth (a peg's Z) in focus on `frame`. `layer` gives a layer's
+    /// depth by its drawing node; one not showing leaves the stage in focus.
+    pub fn focus_depth(&self, frame: u32, layer: impl Fn(NodeId) -> Option<f32>) -> f32 {
+        let depth = match self.focus {
+            FocusOn::Stage => 0.0,
+            FocusOn::Depth => self.depth.at(frame),
+            FocusOn::Layer(node) => layer(node).unwrap_or(0.0),
+        };
+        if depth.is_finite() {
+            depth
+        } else {
+            0.0
+        }
+    }
+
+    /// The nearest and farthest distances from the camera that still look
+    /// sharp, with `focus` in focus: the depth of field, as a lens's scale
+    /// marks it. The far end is infinite once everything behind is sharp.
+    pub fn sharp_range(&self, frame: u32, focus: f32, zoom: f32) -> (f32, f32) {
+        // blur(d) = c |d - focus| / d, solved for blur = SHARP each side.
+        let c = self.blur(frame, 2.0 * focus, focus, zoom) * 2.0;
+        if c.is_nan() || c <= 0.0 || !focus.is_finite() {
+            return (0.0, f32::INFINITY);
+        }
+        let near = c * focus / (c + SHARP);
+        let far = if c > SHARP {
+            c * focus / (c - SHARP)
+        } else {
+            f32::INFINITY
+        };
+        (near, far)
+    }
 
     /// The blur radius, as a share of the picture's width, for a plane
     /// `distance` from the camera when `focus` is in focus. As in a lens,
@@ -578,6 +615,32 @@ mod tests {
         assert!(behind > 0.0 && further > behind);
         // A plane twice as far, at f/2.8: about 2 % of the width.
         assert!((behind - 0.0214).abs() < 0.001, "{behind}");
+    }
+
+    #[test]
+    fn the_sharp_range_surrounds_the_focus_and_narrows_wide_open() {
+        let mut dof = DepthOfField::default();
+        let (near, far) = dof.sharp_range(1, 1920.0, 1.0);
+        assert!(near < 1920.0 && 1920.0 < far, "{near} {far}");
+        // At its edges the blur is just the sharp limit.
+        let edge = dof.blur(1, near, 1920.0, 1.0);
+        assert!((edge - SHARP).abs() < 1e-5, "{edge}");
+        dof.aperture = Value::Constant(16.0);
+        let (near16, far16) = dof.sharp_range(1, 1920.0, 1.0);
+        assert!(near16 < near && far16 > far);
+    }
+
+    #[test]
+    fn focus_follows_its_layer() {
+        let dof = DepthOfField {
+            focus: FocusOn::Layer(NodeId(7)),
+            ..DepthOfField::default()
+        };
+        assert_eq!(
+            dof.focus_depth(1, |n| (n == NodeId(7)).then_some(250.0)),
+            250.0
+        );
+        assert_eq!(dof.focus_depth(1, |_| None), 0.0);
     }
 
     #[test]

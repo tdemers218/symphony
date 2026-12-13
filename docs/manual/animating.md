@@ -237,6 +237,8 @@ layer.
   moves it), a **layer** (focus stays on it as it moves in depth), or
   **A distance**, set by **Focus distance**. Key the distance to pull
   focus from one layer to another.
+  You can also drag the focus in the 3D View (see
+  [Multiplane and depth](#multiplane-and-depth)).
 - **Aperture**: the f-number, as on a lens. Lower (f/1.4) blurs more and
   keeps less in focus; higher (f/16) keeps more sharp. It can have keys.
   A longer lens blurs more, as on a real camera.
@@ -290,6 +292,13 @@ than far artwork: parallax.
 
 In the 3D View, drag with the left or right button to orbit, middle-drag
 to pan, and scroll to zoom. **Reset view** goes back.
+
+While the Camera's depth of field is on (see [Depth of field](#depth-of-field)),
+the 3D View shows the **focus** as an orange dashed line, with the
+aperture, and shades what still looks sharp around it, as a lens's depth
+of field scale does. Drag the focus line in the side diagram to pull focus:
+the Camera then focuses on **A distance**, keyed in Animate mode. In the
+orbit view the focus is a dashed frame across the camera's view.
 
 Stacking order still comes from the Composite node's port order, not from
 depth. See [Node view and effects](nodes.md#combine-order).

@@ -426,25 +426,16 @@ struct DepthBlur<'a> {
 
 impl<'a> DepthBlur<'a> {
     fn new(scene: &'a Scene, frame: u32, commands: &[RenderCommand], width: u32) -> Option<Self> {
-        use symphony_core::camera::FocusOn;
         let dof = &scene.camera.focus;
         if !dof.on {
             return None;
         }
-        let depth = match dof.focus {
-            FocusOn::Stage => 0.0,
-            FocusOn::Depth => dof.depth.at(frame),
-            // The layer's depth this frame; a layer not showing leaves the
-            // stage in focus.
-            FocusOn::Layer(node) => commands
-                .iter()
-                .find_map(|c| match c {
-                    RenderCommand::Drawing(item) if item.node == node => Some(item.depth),
-                    _ => None,
-                })
-                .unwrap_or(0.0),
-        };
-        let depth = if depth.is_finite() { depth } else { 0.0 };
+        let depth = dof.focus_depth(frame, |node| {
+            commands.iter().find_map(|c| match c {
+                RenderCommand::Drawing(item) if item.node == node => Some(item.depth),
+                _ => None,
+            })
+        });
         Some(DepthBlur {
             dof,
             focus: scene.distance_to_plane(frame, depth),

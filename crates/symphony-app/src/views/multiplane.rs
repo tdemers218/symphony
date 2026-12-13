@@ -97,16 +97,18 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, node_view: &mut NodeViewState) {
             (pose.depth.is_finite() && pose.transform.ty.is_finite()).then_some((index, pose))
         })
         .collect();
+    let marks = focus_marks(s);
+    let focus_z = marks.map(|f| f.z);
     let near = planes
         .iter()
-        .fold(camera_z - distance * 0.08, |bound, (_, pose)| {
-            bound.min(pose.depth)
-        });
+        .map(|(_, pose)| pose.depth)
+        .chain(focus_z)
+        .fold(camera_z - distance * 0.08, f32::min);
     let far = planes
         .iter()
-        .fold(camera_z + distance * 1.35, |bound, (_, pose)| {
-            bound.max(pose.depth)
-        });
+        .map(|(_, pose)| pose.depth)
+        .chain(focus_z)
+        .fold(camera_z + distance * 1.35, f32::max);
     let original_half_height = s.doc.settings.height.max(1) as f32 * 0.5;
     let aperture = original_half_height / s.doc.camera_scale(s.frame) / distance;
     let kx = diagram.width() / (far - near + distance * 0.08);
@@ -136,6 +138,42 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, node_view: &mut NodeViewState) {
         theme::dense(),
         theme::TEXT_SECONDARY,
     );
+
+    // Depth of field: the sharp zone shaded in the camera's view, the focus
+    // as a dashed line to drag (a focus pull).
+    let focus_line = marks.map(|f| {
+        let ink = theme::ACCENT_TIME;
+        let half = |z: f32| ((z - camera_z) * aperture).max(0.0);
+        let (a, b) = (f.near.max(camera_z), f.far.min(far));
+        if b > a {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    at(a, camera_y - half(a)),
+                    at(b, camera_y - half(b)),
+                    at(b, camera_y + half(b)),
+                    at(a, camera_y + half(a)),
+                ],
+                ink.gamma_multiply(0.10),
+                Stroke::NONE,
+            ));
+        }
+        let top = at(f.z, camera_y - half(f.z));
+        let bottom = at(f.z, camera_y + half(f.z));
+        painter.extend(egui::Shape::dashed_line(
+            &[top, bottom],
+            Stroke::new(1.5, ink),
+            5.0,
+            4.0,
+        ));
+        painter.text(
+            top - Vec2::new(0.0, 4.0),
+            Align2::CENTER_BOTTOM,
+            format!("Focus · f/{:.1}", f.f_number),
+            theme::dense(),
+            ink,
+        );
+        top.x
+    });
 
     let drag_id = response.id.with("depth-drag");
     let mut drag: Option<PlaneDrag> = ui.data(|data| data.get_temp(drag_id));
@@ -181,7 +219,48 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, node_view: &mut NodeViewState) {
             }
         }
     }
+    // On the focus line (and no plane): drag to pull focus.
+    let focus_drag_id = response.id.with("focus-drag");
+    let mut focus_drag: Option<FocusDrag> = ui.data(|data| data.get_temp(focus_drag_id));
+    let on_focus = |point: Pos2| focus_line.is_some_and(|x| (point.x - x).abs() <= 6.0);
+    if hit.is_none()
+        && response
+            .hover_pos()
+            .is_some_and(|p| on_focus(p) && viewport.contains(p))
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
     if response.drag_started_by(egui::PointerButton::Primary) && hit.is_none() {
+        if let (Some(point), Some(z)) = (pick_point.filter(|p| on_focus(*p)), focus_z) {
+            focus_drag = Some(FocusDrag {
+                start_x: point.x,
+                z,
+                scale: kx,
+            });
+        }
+    }
+    if let (Some(fd), Some(point), true) = (
+        focus_drag,
+        response.interact_pointer_pos(),
+        response.dragged() || response.drag_stopped(),
+    ) {
+        let limit = distance * 32.0;
+        pull_focus(
+            s,
+            (fd.z + (point.x - fd.start_x) / fd.scale).clamp(-limit, limit),
+        );
+    }
+    ui.data_mut(|data| {
+        if response.drag_stopped() {
+            data.remove::<FocusDrag>(focus_drag_id);
+        } else if let Some(fd) = focus_drag {
+            data.insert_temp(focus_drag_id, fd);
+        }
+    });
+    if response.drag_started_by(egui::PointerButton::Primary)
+        && hit.is_none()
+        && focus_drag.is_none()
+    {
         ui.data_mut(|data| data.insert_temp(mode_id, true));
         painter.rect_filled(viewport, theme::BODY_RADIUS, theme::BG_INPUT);
         orbit_stage(ui, &response, &painter, s, orbit_id);
@@ -373,6 +452,37 @@ fn orbit_stage(
         frame.map(project).to_vec(),
         camera_ink,
     ));
+    // The focus plane, across the camera's view at the depth in focus.
+    if let Some(f) = focus_marks(s) {
+        let reach = (f.z - camera[2]) / distance;
+        if reach > 0.0 {
+            let at_focus = frame.map(|p| {
+                let along = |i: usize| camera[i] + (p[i] - camera[i]) * reach;
+                project([along(0), along(1), along(2)])
+            });
+            let ink = theme::ACCENT_TIME;
+            painter.add(egui::Shape::convex_polygon(
+                at_focus.to_vec(),
+                ink.gamma_multiply(0.08),
+                Stroke::NONE,
+            ));
+            let mut outline = at_focus.to_vec();
+            outline.push(at_focus[0]);
+            painter.extend(egui::Shape::dashed_line(
+                &outline,
+                Stroke::new(1.25, ink),
+                6.0,
+                4.0,
+            ));
+            painter.text(
+                at_focus[0] - Vec2::new(0.0, 4.0),
+                Align2::LEFT_BOTTOM,
+                format!("Focus · f/{:.1}", f.f_number),
+                theme::dense(),
+                ink,
+            );
+        }
+    }
     painter.circle_filled(project(camera), 4.0, theme::ACCENT_TIME);
     painter.text(
         project(camera) + Vec2::new(0.0, 8.0),
@@ -460,6 +570,64 @@ fn inside_plane(point: Pos2, corners: &[Pos2; 4]) -> bool {
         negative |= cross < -0.1;
     }
     positive != negative
+}
+
+#[derive(Clone, Copy)]
+struct FocusDrag {
+    start_x: f32,
+    z: f32,
+    scale: f32,
+}
+
+/// Where the Camera focuses and what looks sharp, as depths (a peg's Z),
+/// while its depth of field is on.
+#[derive(Clone, Copy)]
+struct FocusMarks {
+    z: f32,
+    near: f32,
+    /// Infinite when everything behind the focus is sharp.
+    far: f32,
+    f_number: f32,
+}
+
+fn focus_marks(s: &Session) -> Option<FocusMarks> {
+    let dof = &s.doc.camera.focus;
+    if !dof.on {
+        return None;
+    }
+    let frame = s.frame;
+    let z = dof.focus_depth(frame, |node| {
+        s.doc.graph.world_pose(node, frame).ok().map(|p| p.depth)
+    });
+    let focus = s.doc.distance_to_plane(frame, z);
+    let (near, far) = dof.sharp_range(frame, focus, s.doc.camera_scale(frame));
+    Some(FocusMarks {
+        z,
+        near: z + near - focus,
+        far: z + far - focus,
+        f_number: dof.aperture.at(frame),
+    })
+}
+
+/// Focus at depth `z`, keyed in Animate mode (or once it has keys): one
+/// undo step a drag.
+fn pull_focus(s: &mut Session, z: f32) {
+    use symphony_core::camera::FocusOn;
+    let before = s.doc.camera.clone();
+    let mut after = before.clone();
+    after.focus.focus = FocusOn::Depth;
+    set_value(&mut after.focus.depth, s.frame, z, s.animate);
+    if before != after {
+        s.history.apply_merged(
+            &mut s.doc,
+            "Pull focus",
+            "focus-pull",
+            Edit::SetCamera {
+                before: Box::new(before),
+                after: Box::new(after),
+            },
+        );
+    }
 }
 
 #[derive(Clone)]
@@ -577,6 +745,36 @@ mod tests {
         let scale = scene.camera_scale(1);
         assert!((x * scale / scene.settings.width as f32 - normalized[0]).abs() < 1e-5);
         assert!((y * scale / scene.settings.height as f32 - normalized[1]).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_focus_shows_only_while_depth_of_field_is_on() {
+        use symphony_core::camera::FocusOn;
+        let mut s = Session::new_scene();
+        assert!(focus_marks(&s).is_none());
+        s.doc.camera.focus.on = true;
+        let layer = s.doc.layers[0].node;
+        s.doc.camera.focus.focus = FocusOn::Layer(layer);
+        let marks = focus_marks(&s).expect("marks");
+        let depth = s.doc.graph.world_pose(layer, s.frame).unwrap().depth;
+        assert_eq!(marks.z, depth);
+        assert!(marks.near < marks.z && marks.z < marks.far);
+    }
+
+    #[test]
+    fn dragging_the_focus_pulls_it_in_one_undo_step() {
+        use symphony_core::camera::FocusOn;
+        let mut s = Session::new_scene();
+        s.animate = false;
+        s.doc.camera.focus.on = true;
+        for z in [100.0, 250.0, 400.0] {
+            pull_focus(&mut s, z);
+        }
+        assert_eq!(s.doc.camera.focus.focus, FocusOn::Depth);
+        assert_eq!(s.doc.camera.focus.depth, Value::Constant(400.0));
+        s.end_gesture();
+        s.history.undo(&mut s.doc);
+        assert_eq!(s.doc.camera.focus.focus, FocusOn::Stage);
     }
 
     #[test]
