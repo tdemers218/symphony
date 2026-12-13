@@ -20,7 +20,10 @@ pub const TOOL_SIZE: &str = "tool-size";
 pub const BRUSHES: &str = "brushes";
 pub const COLOURS: &str = "colours";
 pub const PLAYBACK: &str = "playback";
-pub const ALL: [&str; 4] = [TOOL_SIZE, BRUSHES, COLOURS, PLAYBACK];
+/// Drawing on the device (remote/draw.rs). Its state carries a picture,
+/// made in the background, so `Remote::publish` sends it, not `state`.
+pub const DRAW: &str = "draw";
+pub const ALL: [&str; 5] = [TOOL_SIZE, BRUSHES, COLOURS, PLAYBACK, DRAW];
 
 /// What a panel reads.
 #[derive(Clone, Copy)]
@@ -41,7 +44,7 @@ pub fn state(panel: &str, c: Ctx) -> Option<(u64, Value)> {
     Some((fingerprint(&state.to_string()), state))
 }
 
-fn fingerprint(text: &str) -> u64 {
+pub fn fingerprint(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     })

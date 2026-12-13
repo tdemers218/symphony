@@ -3041,7 +3041,7 @@ fn eraser_targets(s: &Session, items: &[select::Item], layer_world: Affine) -> V
 /// Erase from the last stamp to this one: discs along the segment, so a
 /// fast drag leaves no gaps. `radius` is in scene units.
 /// A brush stroke a pixel brush made: textured, so it has stamps to bake.
-fn pixel_stroke(s: &Session, stroke: &Stroke) -> bool {
+pub(crate) fn pixel_stroke(s: &Session, stroke: &Stroke) -> bool {
     s.pixel_brush
         && matches!(s.tool, Tool::Brush | Tool::Line)
         && stroke.kind == StrokeKind::Brush

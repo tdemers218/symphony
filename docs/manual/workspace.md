@@ -182,8 +182,11 @@ browser: no app to install and no account.
    on the phone. (Browsers only allow a live camera on secure pages,
    which a page on your home network can't be.)
 3. The phone shows the **tool size** of the Brush, Pencil, Line or Eraser
-   at the top, and a tab bar along the bottom of the screen with four
+   at the top, and a tab bar along the bottom of the screen with five
    panels:
+   - **Draw**: draw on the current frame, from any device that opens the
+     page: a tablet with its pen, a phone with a finger, another computer
+     with a mouse. See [Draw from another device](#draw-from-another-device).
    - **Brushes**: the presets of the Brush, or of the Pencil while it's
      the tool, each with its sample stroke. Tap one to use it.
    - **Colours**: the scene palette. Tap a colour to make it current, and
@@ -203,8 +206,37 @@ browser: no app to install and no account.
 
 The phone looks like Symphony: the same fonts, colours, icons, sliders,
 lists and Timeline ruler, a little bigger for fingers. Everything stays
-in step both ways: change something in Symphony and the phone follows. Choosing which panels each device shows, and drawing on a
-tablet, come next: see [Planned](planned.md#remote-workspace).
+in step both ways: change something in Symphony and the phone follows. Choosing which panels each device shows comes next: see
+[Planned](planned.md#remote-workspace).
+
+### Draw from another device
+
+The **Draw** panel shows the current frame as Symphony renders it, and
+you draw on it. Strokes go to the **selected layer** at the **current
+frame** in Symphony, made by Symphony's own Brush or Pencil with its
+pressure curve, smoothing and stroke detail, so they're the same as
+strokes drawn on the computer. Each stroke is one undo step.
+
+- **Pen** (Apple Pencil, S Pen and other styluses): draws with pressure
+  and tilt. The pen's eraser end erases. Once a pen has drawn, fingers
+  only navigate, so a resting palm draws nothing.
+- **Finger**, on a phone or a tablet without a pen: one finger draws.
+- **Two fingers** pan and pinch to zoom. A quick **two-finger tap**
+  undoes and a **three-finger tap** redoes, as in drawing apps.
+- **Mouse**, on another computer: drag to draw, scroll to zoom, drag with
+  the middle button to pan.
+
+The bar under the frame picks the **Brush**, **Pencil**, **Eraser** or
+**Paint** (tap to fill), shows the current colour (tap it for Colours),
+and has **Undo**, **Redo** and **Fit**. The arrows at the top step
+frames; it names the layer you're drawing on, and says when it's locked
+or when a stroke will start a new drawing.
+
+Your stroke shows under the pen at once, drawn by the device, so Wi-Fi
+never lags under the tip; Symphony's real stroke replaces it when the
+next picture arrives, a moment later. Textured brushes show as plain
+lines until then. Onion skins and the light table aren't shown on the
+device yet.
 
 **Add to Home Screen.** Tap **Add to Home Screen…** under the panels and
 follow the steps it shows: Safari's **Share → Add to Home Screen** on an

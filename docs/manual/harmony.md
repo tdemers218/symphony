@@ -96,7 +96,9 @@ and shows where they are.
 - The **Colour Lab** (light a colour to find its shades and blend
   recipes) and **dynamic colours** that change as you paint. See
   [Colour](colour.md#colour-lab).
-- **Phones and tablets as extra panels** over your own network: brushes,
+- **Draw from a tablet or phone** over your own network, with the pen's
+  pressure, into the open scene, and **phones and tablets as extra
+  panels**: brushes,
   colours, playback and search. See
   [Phones and tablets](workspace.md#phones-and-tablets).
 - **Time-lapse**: replay and export how a scene was made. See

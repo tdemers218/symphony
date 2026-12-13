@@ -126,6 +126,33 @@ await tap(".hit");
 check("asks before deleting", (await text(".hit small")) === "Tap again");
 await shot("4-search");
 
+// Draw: the frame arrives as a picture, a finger stroke lands in
+// Symphony (its undo names it), and a two-finger tap undoes it.
+await tap("[data-tab=draw]");
+const centre = `(() => { const c = document.getElementById("draw-canvas"); if (c.width < 10) return null; const d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return [d[0], d[1], d[2]]; })()`;
+check("shows the frame", await until(`(${centre}) !== null && (${centre})[0] > 100`, 8000), JSON.stringify(await js(centre)));
+const [bx, by, bw, bh] = await js(`(() => { const r = document.getElementById("draw-canvas").getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
+const onStage = (fx, fy) => ({ x: bx + bw * fx, y: by + bh * fy });
+await call("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [onStage(0.3, 0.45)] });
+for (let i = 1; i <= 12; i++) {
+  await call("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [onStage(0.3 + i * 0.03, 0.45 + Math.sin(i / 2) * 0.05)] });
+  await sleep(16);
+}
+await call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+check("a finger stroke lands in Symphony", await until(`document.getElementById("draw-undo").title === "Undo Brush stroke"`, 4000), await js(`document.getElementById("draw-undo").title`));
+await sleep(1200);
+await shot("7-draw");
+await call("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [onStage(0.4, 0.5), onStage(0.6, 0.5)] });
+await sleep(60);
+await call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+check("a two-finger tap undoes", await until(`document.getElementById("draw-undo").title !== "Undo Brush stroke"`), await js(`document.getElementById("draw-undo").title`));
+// The same page on a tablet.
+await call("Emulation.setDeviceMetricsOverride", { width: 1024, height: 1366, deviceScaleFactor: 2, mobile: true });
+await sleep(800);
+await shot("8-draw-tablet");
+await call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
+await sleep(300);
+
 // Brushes again: the preset still reads as unchanged.
 await tap("[data-tab=brushes]");
 check("the preset stays unchanged", (await text("#brushes-note")) === "", await text("#brushes-note"));

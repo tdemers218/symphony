@@ -632,6 +632,9 @@ pub struct History {
     redo: Vec<Step>,
     /// Roughly how much memory the undo steps hold, in bytes.
     bytes: usize,
+    /// Counts every change made through here (apply, undo, redo), so a
+    /// copy of the scene elsewhere (a tablet's picture) knows it's stale.
+    revision: u64,
 }
 
 /// Undo is bounded by memory, not a small count (E3.4): up to this many
@@ -685,6 +688,7 @@ impl History {
             return;
         }
         self.seal();
+        self.revision += 1;
         for e in &edits {
             e.apply(scene, true);
         }
@@ -698,6 +702,7 @@ impl History {
     /// Apply `edit` as part of an ongoing gesture `key` (a drag, an erase).
     /// Everything until `seal` becomes one undo step.
     pub fn apply_merged(&mut self, scene: &mut Scene, name: &str, key: &str, edit: Edit) {
+        self.revision += 1;
         edit.apply(scene, true);
         if let Some(top) = self
             .undo
@@ -745,6 +750,11 @@ impl History {
         }
     }
 
+    /// A number that changes whenever the scene changes through history.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// How many steps can be undone.
     pub fn undo_len(&self) -> usize {
         self.undo.len()
@@ -754,6 +764,7 @@ impl History {
     pub fn undo(&mut self, scene: &mut Scene) -> Option<String> {
         self.seal();
         let step = self.undo.pop_back()?;
+        self.revision += 1;
         self.bytes = self.bytes.saturating_sub(step.bytes());
         for e in step.edits.iter().rev() {
             e.apply(scene, false);
@@ -765,6 +776,7 @@ impl History {
 
     pub fn redo(&mut self, scene: &mut Scene) -> Option<String> {
         let step = self.redo.pop()?;
+        self.revision += 1;
         for e in &step.edits {
             e.apply(scene, true);
         }

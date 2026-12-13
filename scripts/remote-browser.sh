@@ -2,7 +2,7 @@
 # Phone panel check without a phone (docs/plans/remote-workspace.md): runs
 # Symphony with Preferences > Devices showing a pairing code, opens the link
 # in real headless Chrome at iPhone size, pairs, uses every panel (tool
-# size, brushes, colours, playback, search), reloads (the saved device
+# size, brushes, colours, playback, search, drawing), reloads (the saved device
 # reconnects) and screenshots each panel. Exits non-zero if a check fails.
 # Usage: scripts/remote-browser.sh [out-dir]   (default target/remote)
 set -euo pipefail

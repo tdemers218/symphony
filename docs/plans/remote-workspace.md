@@ -279,6 +279,38 @@ tidies the address. There's no manifest on purpose: a manifest's
 `start_url` replaces the address iOS saves. Not yet checked on a real
 iPhone: that iOS keeps the fragment in the icon's address.
 
+## Milestone 4 as built: drawing from any device (2026-12-12)
+
+Tristan's addition: not only tablets with pens, but any device that
+opens the page (phones with a finger, another computer with a mouse).
+
+- **No vector sync yet.** The desktop renders the current frame
+  (`remote/draw.rs`, `Feed`) off the interface thread whenever
+  `History::revision` (new), the frame or the art layer changes, one
+  render at a time, as a JPEG up to 1600 px, and sends it only to devices
+  that haven't had it. That shows exactly what Symphony shows, textured
+  brushes included, without porting the renderer; vector data stays the
+  later option.
+- **Strokes** arrive as samples in scene units with the device's scale
+  (`px`), and `DevicePen` runs them through the same steps as the Camera
+  view: pressure curve, Smoother with stabilization, stencil, stroke
+  detail, `commit_stroke` or `paint_stroke`; erasing uses `Session::erase`
+  with discs along the path; Paint fills. One `DevicePen` per device; a
+  device that drops mid-stroke cancels its stroke.
+- **The page** draws the stroke itself at once and keeps it until a
+  picture made at a later revision arrives. Its stage cancels the page's
+  CSS zoom so the canvas is in screen pixels. Pen draws (eraser end
+  erases); once a pen has been seen, fingers only navigate; otherwise one
+  finger draws, and a second finger within 300 ms turns the stroke into
+  a gesture. Two- and three-finger taps undo and redo.
+- `scripts/remote-browser.sh` draws a finger stroke in headless Chrome
+  and checks Symphony's undo names it, then undoes with a two-finger tap,
+  and screenshots phone and tablet sizes.
+
+Still to check on real devices: Apple Pencil pressure and tilt in Safari,
+S Pen in Chrome, and that the stage's zoom cancelling lands the pen
+exactly under the tip in Safari.
+
 ### Scanning from the page, and a native feel (2026-12-11)
 
 An unpaired page (a Home Screen icon whose pairing iOS dropped, a

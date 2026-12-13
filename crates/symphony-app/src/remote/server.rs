@@ -41,6 +41,9 @@ fn page() -> &'static str {
             ("last", Icon::LastFrame),
             ("paint", Icon::Paint),
             ("search", Icon::Search),
+            ("undo", Icon::RotateLeft),
+            ("redo", Icon::RotateRight),
+            ("fit", Icon::Fit),
         ];
         let mut sprite = String::from(r#"<svg class="sprite" aria-hidden="true">"#);
         for (name, icon) in icons {
@@ -134,6 +137,7 @@ pub enum Event {
     },
     /// A tap or drag in a panel; checked by the panel (remote/panels.rs).
     Act {
+        id: String,
         panel: String,
         action: serde_json::Value,
     },
@@ -545,7 +549,11 @@ fn device(mut ws: WebSocket<TcpStream>, shared: &Shared, events: &Events) {
                         panel,
                     },
                     In::Set { prop, value, .. } if value.is_finite() => Event::Set { prop, value },
-                    In::Act { panel, action, .. } => Event::Act { panel, action },
+                    In::Act { panel, action, .. } => Event::Act {
+                        id: id.clone(),
+                        panel,
+                        action,
+                    },
                     // Searches are short; a longer one is not typed.
                     In::Search { query, .. } if query.len() <= 200 => Event::Search {
                         id: id.clone(),
