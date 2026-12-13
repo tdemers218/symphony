@@ -3928,6 +3928,7 @@ impl SymphonyApp {
             let filter_words;
             use symphony_core::graph::{Effect, NodeKind};
             let aliases = match &kind {
+                NodeKind::Composite => "node create insert composite combine stack merge inputs",
                 NodeKind::Skeleton(_) => "node create start rig skeleton puppet",
                 NodeKind::Bone(_) => "node create extend rig bone limb joint",
                 NodeKind::Effect(Effect::Blur { .. }) => {
@@ -3966,11 +3967,16 @@ impl SymphonyApp {
                 }
                 _ => "node create insert effect",
             };
+            let key_name = if matches!(kind, NodeKind::Composite) {
+                "Composite"
+            } else {
+                name
+            };
             let mut entry = Entry::new(
                 &format!("Add {name}"),
                 Kind::Node,
                 Command::AddNode(kind),
-                &format!("node.add.{name}"),
+                &format!("node.add.{key_name}"),
             )
             .words(aliases);
             entry.context.clone_from(&node_views);

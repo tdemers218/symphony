@@ -20,7 +20,7 @@ same groups.
 | Skeleton, Bone | A rig. See [Rigs and deformers](rigging.md). |
 | Mesh Warp | Bends the artwork under it with points. |
 | Smart Chart | Motion that pegs can follow. Draws nothing. See [Smart Charts](smart-charts.md). |
-| Composite | Stacks its inputs into one image. |
+| Combine | Stacks its inputs into one image. Search also finds it as Composite. |
 | Group | Holds other nodes, shown as one card. See [Groups](#groups). |
 | Mask | Keeps the part of its **Image** covered by its **Matte**. |
 | Blur | Box, Gaussian, Directional, Radial Spin, Radial Zoom, Motion, Bokeh or Variable blur. See [Blur](#blur). |
@@ -80,9 +80,9 @@ Double-click a node, or press `P` over the Node view, to open **Node
 Properties**. Every node has a **Node name** and an **Enabled** switch
 that can be keyed. Effect settings that are numbers can be keyed too.
 
-## Composite order
+## Combine order
 
-A Composite stacks its inputs with the leftmost port in front. Depth on
+A Combine node stacks its inputs with the leftmost port in front. Depth on
 pegs moves layers for parallax but doesn't change which one is in front;
 the port order does.
 
@@ -371,7 +371,7 @@ model** too when Base or Large did the work.
 | --- | --- |
 | Pixelate | Square tiles. **Factor** is the tile size as a share of the picture's width. |
 | Outline *(Symphony)* | A line of one colour around the artwork, **Width** pixels wide, behind it, for a sticker or a pop-out look. **Outline Only** leaves just the line. |
-| Vignette *(Symphony)* | Shades the picture's edges toward a colour. **Size** is where the shading starts and **Softness** how far it fades. Put it after the last Composite to shade the whole frame. |
+| Vignette *(Symphony)* | Shades the picture's edges toward a colour. **Size** is where the shading starts and **Softness** how far it fades. Put it after the last Combine node to shade the whole frame. |
 | Chromatic Aberration *(Symphony)* | Splits red and blue apart by **Amount** pixels along **Angle**, like a lens fringe or a glitch. |
 | Halftone *(Symphony)* | Turns shading into print dots on a turned grid, for a comic or screentone look. The dots are bigger where the image is darker, in one colour or the artwork's own. |
 | Find Edges *(Symphony)* | Keeps only the edges, as lines of one colour. |

@@ -342,7 +342,7 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
         NodeKind::Skeleton(_) => "Skeleton",
         NodeKind::Bone(_) => "Bone",
         NodeKind::MeshWarp(_) => "Mesh Warp",
-        NodeKind::Composite => "Composite",
+        NodeKind::Composite => "Combine",
         NodeKind::Display => "Camera",
         NodeKind::Write => "Write",
         NodeKind::Chart(_) => "Smart Chart",
@@ -446,10 +446,10 @@ fn fit_to_stage(s: &Session, kind: NodeKind) -> NodeKind {
 }
 
 pub(super) fn node_name(node: &Node) -> &str {
-    if matches!(node.kind, NodeKind::Display) && node.name == "Display" {
-        "Camera"
-    } else {
-        &node.name
+    match (&node.kind, node.name.as_str()) {
+        (NodeKind::Display, "Display") => "Camera",
+        (NodeKind::Composite, "Composite") => "Combine",
+        _ => &node.name,
     }
 }
 
@@ -2479,7 +2479,7 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                                     );
                                     if !can_restack {
                                         item.clone().on_disabled_hover_text(if filter.is_empty() {
-                                            "Composite inputs determine stacking in this graph."
+                                            "Combine inputs determine stacking in this graph."
                                         } else {
                                             "Clear the filter to reorder layers."
                                         });
@@ -5137,7 +5137,7 @@ pub fn kind_colour(kind: &NodeKind) -> egui::Color32 {
         ("Skeleton", (181, 139, 196)),
         ("Bone", (215, 180, 215)),
         ("Mesh Warp", (214, 168, 232)),
-        ("Composite", (128, 182, 214)),
+        ("Combine", (128, 182, 214)),
         ("Camera", (214, 214, 220)),
         ("Write", (168, 172, 180)),
         ("Blur", (222, 143, 160)),
@@ -8379,10 +8379,10 @@ mod tests {
                 (session, NodeViewState::default()),
             );
         harness.run_steps(2);
-        assert!(harness.query_by_label("Composite").is_some());
+        assert!(harness.query_by_label("Combine").is_some());
         harness.state_mut().1.layer_filter = "blur".into();
         harness.run_steps(2);
-        assert!(harness.query_by_label("Composite").is_none());
+        assert!(harness.query_by_label("Combine").is_none());
         harness.get_by_label("Unconnected blur").click();
         harness.run_steps(2);
         assert_eq!(harness.state().0.selected_node, Some(loose));

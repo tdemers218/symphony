@@ -206,7 +206,7 @@ In the 3D View, drag with the left or right button to orbit, middle-drag
 to pan, and scroll to zoom. **Reset view** goes back.
 
 Stacking order still comes from the Composite node's port order, not from
-depth. See [Node view and effects](nodes.md#composite-order).
+depth. See [Node view and effects](nodes.md#combine-order).
 
 ## Camera view controls
 
