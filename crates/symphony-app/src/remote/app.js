@@ -50,7 +50,12 @@
     if (standalone || fragment.get("m")) history.replaceState(null, "", location.pathname);
   }
 
-  const key = () => (pairing ? pairing.key : saved && saved.key);
+  // Pairing by the six digits Symphony shows: a key pair for this try,
+  // the digits, and the key agreed with Symphony once it answers.
+  let typed = null;
+  const key = () => (typed ? typed.key : pairing ? pairing.key : saved && saved.key);
+  // The page Symphony serves now (server.rs page_version).
+  const PAGE = (document.querySelector('meta[name="symphony-page"]') || {}).content;
   let ws = null;
   let seq = 0;
   // Answered, then hung up before welcoming us: not trusted (anymore).
@@ -1298,13 +1303,8 @@
       return true;
     }
     pairing = { code, key };
-    clearTimeout(retry);
-    if (ws) {
-      ws.onclose = null;
-      ws.close();
-      ws = null;
-    }
-    connect();
+    typed = null;
+    restart();
     return true;
   }
   $("scan").addEventListener("click", () => $("scan-input").click());
@@ -1349,10 +1349,56 @@
 
   let retry = null;
 
+  const PAIR_HELP = "In Symphony, open Preferences → Devices (or search “Connect device”) and type its 6-digit code here.";
+
+  // The key from Symphony's answer to a typed pairing, as seal.rs agree
+  // makes it: SHA-512 of a label, the shared secret and both public keys.
+  function agree(theirs) {
+    const shared = nacl.scalarMult(typed.pair.secretKey, theirs);
+    const label = utf8.encode("symphony pairing");
+    const all = new Uint8Array(label.length + 96);
+    all.set(label);
+    all.set(shared, label.length);
+    all.set(typed.pair.publicKey, label.length + 32);
+    all.set(theirs, label.length + 64);
+    return nacl.hash(all).slice(0, 32);
+  }
+
+  function restart() {
+    clearTimeout(retry);
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+      ws = null;
+    }
+    connect();
+  }
+
+  function pairByCode(text) {
+    const code = text.replace(/\D/g, "");
+    if (code.length !== 6) {
+      help("The code has 6 digits. " + PAIR_HELP, true);
+      return;
+    }
+    $("pair-code").blur();
+    pairing = null;
+    typed = { code, pair: nacl.box.keyPair(), key: null };
+    restart();
+  }
+  $("pair-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    pairByCode($("pair-code").value);
+  });
+  // The sixth digit pairs: nothing else to tap.
+  $("pair-code").addEventListener("input", () => {
+    const digits = $("pair-code").value.replace(/\D/g, "");
+    if (digits.length === 6) pairByCode(digits);
+  });
+
   function connect() {
-    if (!key()) {
+    if (!key() && !typed) {
       status("Not paired", "off");
-      help("In Symphony, open Preferences → Devices (or search “Connect device”), then scan its code here.", true);
+      help(PAIR_HELP, true);
       return;
     }
     status("Connecting…");
@@ -1363,20 +1409,48 @@
     ws.onopen = () => {
       opened = true;
       const hello = { kind: "hello", name: deviceName() };
-      if (pairing) send(hello, { p: pairing.code });
+      // A typed code: first agree on a key (Symphony answers with its half).
+      if (typed) ws.send(JSON.stringify({ x: toB64(typed.pair.publicKey) }));
+      else if (pairing) send(hello, { p: pairing.code });
       else send(hello, { d: saved.id });
     };
     ws.onmessage = (e) => {
+      if (typed && !typed.key) {
+        let theirs = null;
+        try {
+          theirs = fromB64(JSON.parse(e.data).x);
+        } catch (err) { /* not an answer */ }
+        if (!theirs || theirs.length !== 32) return;
+        typed.key = agree(theirs);
+        send({ kind: "hello", name: deviceName(), code: typed.code });
+        return;
+      }
       const m = open(e.data);
       if (!m) return;
       if (m.kind === "welcome") {
         welcomed = true;
-        if (pairing) {
-          saved = { id: m.device, key: pairing.key };
+        const paired = typed || pairing;
+        if (paired) {
+          saved = { id: m.device, key: paired.key };
           try {
             localStorage.setItem(STORE, JSON.stringify({ id: saved.id, key: toB64(saved.key) }));
           } catch (err) { /* stays paired until the page closes */ }
           pairing = null;
+          typed = null;
+          $("pair-code").value = "";
+        }
+        // Symphony was updated while this page stayed open: load the new
+        // one (once, in case something serves the old page again).
+        if (m.page && PAGE && m.page !== PAGE) {
+          let tried = null;
+          try { tried = sessionStorage.getItem("symphony.page"); } catch (err) { /* reload anyway */ }
+          if (tried !== m.page) {
+            try { sessionStorage.setItem("symphony.page", m.page); } catch (err) { /* once is likely */ }
+            ws.onclose = null;
+            ws.close();
+            location.reload();
+            return;
+          }
         }
         status("Connected", "on");
         help("");
@@ -1404,12 +1478,20 @@
     };
     ws.onclose = () => {
       ws = null;
+      if (typed) {
+        typed = null;
+        hidePanels();
+        status("Pairing failed", "off");
+        help("That code didn't work. Check the 6 digits in Symphony's Preferences → Devices (each code works once, for 5 minutes) and try again.", true);
+        $("pair-code").value = "";
+        return;
+      }
       if (pairing) {
         // The code was refused (used, old or wrong).
         pairing = null;
         hidePanels();
         status("Pairing failed", "off");
-        help("That code has expired or was already used. Show a new code in Symphony and scan it again.", true);
+        help("That code has expired or was already used. " + PAIR_HELP, true);
         return;
       }
       if (opened && !welcomed) {
@@ -1418,11 +1500,11 @@
         try { localStorage.removeItem(STORE); } catch (err) { /* nothing kept */ }
         hidePanels();
         status("Not paired", "off");
-        help("Symphony doesn't know this phone anymore. Show a new code in Preferences → Devices and scan it.", true);
+        help("Symphony doesn't know this device anymore. " + PAIR_HELP, true);
         return;
       }
       status("Reconnecting…", "off");
-      help("Symphony isn't answering. This page reconnects by itself once Symphony is open, on the same Wi-Fi.", true);
+      help("Symphony isn't answering. This page reconnects by itself once Symphony is open, on the same Wi-Fi.");
       retry = setTimeout(connect, 2000);
     };
   }

@@ -1,10 +1,10 @@
 // scripts/remote-browser.sh: drives real headless Chrome, at iPhone size,
-// through the DevTools protocol. It pairs with the link, then uses each
+// through the DevTools protocol. It pairs by typing the digits, then uses each
 // panel the way a thumb would and checks that Symphony answered: what a
 // panel shows always comes back from the desktop, so a change that shows
 // up is a change Symphony made.
 import fs from "node:fs";
-const [port, link, out] = process.argv.slice(2);
+const [port, link, out, digits] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let targets;
 for (let i = 0; i < 50; i++) {
@@ -40,14 +40,19 @@ await call("Runtime.enable"); await call("Log.enable"); await call("Page.enable"
 await call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
 await call("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" });
 await call("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-// Not paired yet: the page itself scans the code, from a photo (live
-// camera needs HTTPS). Symphony saved its QR code as a picture to "photograph".
+// Not paired yet: type the six digits Symphony shows. A wrong code first.
 await call("Page.navigate", { url: new URL(link).origin + "/" });
-check("unpaired, it offers to scan", await until(`document.getElementById("status").textContent === "Not paired" && !document.getElementById("scan-row").classList.contains("hidden")`));
-const doc = await call("DOM.getDocument");
-const input = await call("DOM.querySelector", { nodeId: doc.result.root.nodeId, selector: "#scan-input" });
-await call("DOM.setFileInputFiles", { nodeId: input.result.nodeId, files: [fs.realpathSync(`${out}/qr.png`)] });
-check("pairs from a photo of the code", await until(`document.getElementById("status").textContent === "Connected"`, 8000));
+check("unpaired, it asks for the code", await until(`document.getElementById("status").textContent === "Not paired" && !document.getElementById("scan-row").classList.contains("hidden")`));
+await shot("0-pair");
+const type = async (code) => {
+  await js(`(() => { const e = document.getElementById("pair-code"); e.value = ""; e.focus(); })()`);
+  await call("Input.insertText", { text: code });
+};
+await type(digits === "000000" ? "111111" : "000000");
+check("a wrong code is refused", await until(`document.getElementById("status").textContent === "Pairing failed" && !document.getElementById("scan-row").classList.contains("hidden")`));
+await type(digits.slice(0, 3) + " " + digits.slice(3));
+check("pairs by typing the code", await until(`document.getElementById("status").textContent === "Connected"`, 8000), digits);
+check("the draw tab shows", await js(`!!document.querySelector('[data-tab="draw"]') && document.querySelector('[data-tab="draw"]').getBoundingClientRect().width > 0`));
 // Once connected, the page moves to the computer's local name (it stays
 // when the address changes) and reconnects there without a code.
 const named = await until(`location.hostname.endsWith(".local") && document.getElementById("status").textContent === "Connected"`, 8000);
@@ -195,9 +200,18 @@ await sleep(300);
 await call("Page.navigate", { url: home });
 check("the Home Screen link reconnects with empty storage", await until(`document.getElementById("status").textContent === "Connected"`));
 
-// The link the code holds was used by the scan: opening it now pairs no
-// more, takes the key out of the address bar, and offers to scan anew.
+// The code was used by typing: a photo of its QR code now reads, but
+// pairs no more.
 await js("localStorage.clear()");
+await call("Page.navigate", { url: "about:blank" });
+await sleep(300);
+await call("Page.navigate", { url: new URL(link).origin + "/" });
+await until(`!document.getElementById("scan-row").classList.contains("hidden")`);
+const doc = await call("DOM.getDocument");
+const input = await call("DOM.querySelector", { nodeId: doc.result.root.nodeId, selector: "#scan-input" });
+await call("DOM.setFileInputFiles", { nodeId: input.result.nodeId, files: [fs.realpathSync(`${out}/qr.png`)] });
+check("a photo of a used code reads, and is refused", await until(`document.getElementById("status").textContent === "Pairing failed"`, 8000), await text("#status"));
+// Its link opened directly: refused too, and the key leaves the address.
 await call("Page.navigate", { url: "about:blank" });
 await sleep(300);
 await call("Page.navigate", { url: link });

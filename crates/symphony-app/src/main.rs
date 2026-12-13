@@ -876,7 +876,9 @@ impl SymphonyApp {
             && std::env::var_os("SYMPHONY_SCREENSHOT").is_none()
         {
             let waker = cc.egui_ctx.clone();
-            if let Err(e) = remote.start(std::sync::Arc::new(move || waker.request_repaint())) {
+            if let Err(e) =
+                remote.start_at_launch(std::sync::Arc::new(move || waker.request_repaint()))
+            {
                 remote.notice = Some((e, std::time::Instant::now()));
             }
         }
@@ -3319,6 +3321,9 @@ impl SymphonyApp {
                     }
                 }
                 println!("Pairing link: {link}");
+                if let Some(digits) = self.remote.digits() {
+                    println!("Pairing digits: {digits}");
+                }
             }
             let texture = qr_texture(ctx, &link);
             self.pairing = Some((link, texture));
@@ -3358,9 +3363,11 @@ impl SymphonyApp {
                 ui,
                 &match self.remote.home() {
                     Some(home) => format!(
-                        "Paired devices reconnect by themselves while Symphony is open: open                          {home} on them (or their Home Screen icon). No need to scan again."
+                        "Paired devices reconnect by themselves while Symphony is open: open \
+                         {home} on them (or their Home Screen icon). No need to pair again."
                     ),
-                    None => "Paired devices reconnect by themselves while Symphony is open.                              No need to scan again."
+                    None => "Paired devices reconnect by themselves while Symphony is open. No need to pair \
+                         again."
                         .to_owned(),
                 },
             );
@@ -3369,20 +3376,58 @@ impl SymphonyApp {
             ui.add_space(8.0);
             match (&self.pairing, self.remote.code_left()) {
                 (Some((link, texture)), Some(left)) => {
-                    ui.label("Scan with the phone's camera:");
-                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(220.0, 220.0)));
+                    // Type the code (the usual way), or scan it.
+                    let page = self
+                        .remote
+                        .home()
+                        .or_else(|| self.remote.address().map(|a| a.to_string()))
+                        .unwrap_or_default();
+                    let page = page.trim_start_matches("http://").to_owned();
+                    ui.label("On the phone or tablet, open this in the browser:");
                     ui.add(
-                        egui::Label::new(egui::RichText::new(link).monospace().small())
+                        egui::Label::new(egui::RichText::new(&page).monospace().strong())
                             .selectable(true),
                     );
+                    if let Some(digits) = self.remote.digits() {
+                        ui.add_space(6.0);
+                        ui.label("Then type this code:");
+                        let (a, b) = digits.split_at(digits.len() / 2);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!("{a} {b}"))
+                                    .monospace()
+                                    .size(28.0)
+                                    .color(theme::TEXT_PRIMARY),
+                            )
+                            .selectable(true),
+                        );
+                    }
                     hint(
                         ui,
                         &format!(
-                            "Works once, for {} s more. The link carries the key that encrypts \
-                             everything, so only show it to your own devices.",
-                            left.as_secs()
+                            "Works once, for {}:{:02} more. Only show it to your own devices.",
+                            left.as_secs() / 60,
+                            left.as_secs() % 60
                         ),
                     );
+                    ui.add_space(8.0);
+                    egui::CollapsingHeader::new("Or scan a QR code")
+                        .id_salt("pairing-qr")
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Image::new(texture)
+                                    .fit_to_exact_size(egui::vec2(180.0, 180.0)),
+                            );
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(link).monospace().small())
+                                    .selectable(true),
+                            );
+                            hint(
+                                ui,
+                                "Scan with the phone's camera app. The link carries the key \
+                                 that encrypts everything.",
+                            );
+                        });
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_secs(1));
                 }
@@ -3424,10 +3469,10 @@ impl SymphonyApp {
         ui.add_space(12.0);
         hint(
             ui,
-            "Messages are encrypted with a key that only travels inside the QR code. The \
-             page itself loads over plain HTTP, so someone already attacking your network \
-             at that moment could change it: pair on networks you trust. A device stays \
-             paired until you forget it.",
+            "Messages are encrypted. A typed code agrees on a key that nobody listening can \
+             work out; a QR code carries one. The page itself loads over plain HTTP, so \
+             someone already attacking your network at that moment could change it: pair on \
+             networks you trust. A device stays paired until you forget it.",
         );
     }
 
@@ -4314,7 +4359,7 @@ impl SymphonyApp {
             (
                 "Connect device",
                 Setting::ConnectDevice,
-                "phone tablet ipad iphone android remote wireless wifi qr second screen pair",
+                "phone tablet ipad iphone android remote wireless wifi qr code second screen pair pairing",
             ),
             (
                 "Harmony shortcut profile",

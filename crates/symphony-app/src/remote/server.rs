@@ -23,6 +23,19 @@ pub const PAGE: &str = include_str!("page.html");
 
 /// The page, with Symphony's own icons inlined where it says
 /// `<!--ICONS-->` (made once, from the same code the app draws them with).
+/// Which page this Symphony serves: a hash of the page and its scripts. A
+/// page left open across an update hears a different one in the welcome
+/// and reloads (app.js), so it never runs without the newest panels.
+fn page_version() -> &'static str {
+    use std::hash::{Hash, Hasher};
+    static MADE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| {
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        (PAGE, SCRIPT, NACL).hash(&mut hash);
+        format!("{:016x}", hash.finish())
+    })
+}
+
 fn page() -> &'static str {
     use symphony_ui::icons::{svg, Icon};
     static MADE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -58,6 +71,7 @@ fn page() -> &'static str {
         }
         sprite.push_str("</svg>");
         PAGE.replacen("<!--ICONS-->", &sprite, 1)
+            .replacen("<!--VERSION-->", page_version(), 1)
     })
 }
 pub const SCRIPT: &str = include_str!("app.js");
@@ -70,16 +84,18 @@ pub const JSQR: &str = include_str!("jsqr.js");
 pub const ICON: &[u8] = include_bytes!("../../assets/phone-icon.png");
 
 /// How long a pairing code lasts.
-pub const CODE_LIFE: Duration = Duration::from_secs(120);
+pub const CODE_LIFE: Duration = Duration::from_secs(300);
 const MAX_DEVICES: usize = 8;
 const MAX_MESSAGE: usize = 64 * 1024;
 const MAX_PER_SECOND: u32 = 200;
 const MAX_BAD_PAIRINGS: usize = 10;
 
-/// A one-time pairing code and the key the new device will use.
+/// A one-time pairing code and the key the new device will use: the QR
+/// code's link carries `code` and `key`; a typed pairing uses `digits`.
 pub struct Offer {
     pub code: String,
     pub key: [u8; KEY_LEN],
+    pub digits: String,
     pub made: Instant,
     pub used: bool,
 }
@@ -168,6 +184,9 @@ enum In {
         seq: u64,
         #[serde(default)]
         name: String,
+        /// The six digits, when pairing by typed code.
+        #[serde(default)]
+        code: String,
     },
     Subscribe {
         seq: u64,
@@ -518,6 +537,9 @@ fn greet(
         }
     };
     let frame: Frame = serde_json::from_str(&first).ok()?;
+    if let Some(device) = &frame.x {
+        return typed_pairing(ws, shared, events, device);
+    }
     if let Some(code) = &frame.p {
         let mut offer = shared.offer.lock().ok()?;
         let fresh = offer
@@ -528,23 +550,13 @@ fn greet(
             return None;
         };
         let plain = seal::open(&key, &frame)?;
-        let In::Hello { seq, name } = serde_json::from_str(&plain).ok()? else {
+        let In::Hello { seq, name, .. } = serde_json::from_str(&plain).ok()? else {
             return None;
         };
         if let Some(o) = offer.as_mut() {
             o.used = true;
         }
-        let id = seal::to_url(&seal::random::<12>());
-        if let Ok(mut keys) = shared.keys.lock() {
-            keys.insert(id.clone(), key);
-        }
-        let name = clean_name(&name);
-        let _ = events.send(Event::Paired {
-            id: id.clone(),
-            name,
-            key,
-        });
-        return Some((id, key, seq));
+        return Some((admit(shared, events, key, &name), key, seq));
     }
     let id = frame.d.clone()?;
     let key = *shared.keys.lock().ok()?.get(&id)?;
@@ -553,6 +565,71 @@ fn greet(
         return None;
     };
     Some((id, key, seq))
+}
+
+/// Pairing by the six digits Symphony shows (no camera needed): agree on
+/// a key with the device (`seal::agree`), then its hello, sealed with that
+/// key, must carry the digits. The agreed key is the device's from then on.
+fn typed_pairing(
+    ws: &mut WebSocket<TcpStream>,
+    shared: &Shared,
+    events: &Events,
+    device: &str,
+) -> Option<(String, [u8; KEY_LEN], u64)> {
+    // Nothing to agree for while no code shows.
+    if !shared
+        .offer
+        .lock()
+        .ok()?
+        .as_ref()
+        .is_some_and(|o| !o.used && o.made.elapsed() < CODE_LIFE)
+    {
+        return None;
+    }
+    let device = seal::from_b64(device)?;
+    let (secret, ours) = seal::key_pair();
+    let key = seal::agree(secret, &ours, &device)?;
+    let answer = serde_json::json!({ "x": seal::to_b64(&ours) }).to_string();
+    ws.send(Message::text(answer)).ok()?;
+    let hello = loop {
+        match ws.read() {
+            Ok(Message::Text(t)) => break t,
+            Ok(Message::Ping(_) | Message::Pong(_)) => continue,
+            _ => return None,
+        }
+    };
+    let frame: Frame = serde_json::from_str(&hello).ok()?;
+    let In::Hello { seq, name, code } = serde_json::from_str(&seal::open(&key, &frame)?).ok()?
+    else {
+        return None;
+    };
+    let mut offer = shared.offer.lock().ok()?;
+    let digits: String = code.chars().filter(char::is_ascii_digit).collect();
+    let right = offer
+        .as_ref()
+        .is_some_and(|o| !o.used && o.made.elapsed() < CODE_LIFE && o.digits == digits);
+    if !right {
+        refuse_pairing(shared, &mut offer, events);
+        return None;
+    }
+    if let Some(o) = offer.as_mut() {
+        o.used = true;
+    }
+    Some((admit(shared, events, key, &name), key, seq))
+}
+
+/// Trust a newly paired device: a new id, its key kept, the app told.
+fn admit(shared: &Shared, events: &Events, key: [u8; KEY_LEN], name: &str) -> String {
+    let id = seal::to_url(&seal::random::<12>());
+    if let Ok(mut keys) = shared.keys.lock() {
+        keys.insert(id.clone(), key);
+    }
+    let _ = events.send(Event::Paired {
+        id: id.clone(),
+        name: clean_name(name),
+        key,
+    });
+    id
 }
 
 /// A wrong or stale pairing code. Too many in a minute ends pairing until a
@@ -571,7 +648,7 @@ fn refuse_pairing(shared: &Shared, offer: &mut Option<Offer>, events: &Events) {
         ));
     } else {
         let _ = events.send(Event::Refused(
-            "A device tried an old or wrong pairing code. Show a new code and scan again.".into(),
+            "A device tried an old or wrong pairing code. Show a new code and try again.".into(),
         ));
     }
 }
@@ -593,7 +670,13 @@ fn device(mut ws: WebSocket<TcpStream>, shared: &Shared, events: &Events) {
         return;
     };
     let home = shared.home.lock().ok().and_then(|h| h.clone());
-    let welcome = serde_json::json!({ "kind": "welcome", "device": id, "home": home }).to_string();
+    let welcome = serde_json::json!({
+        "kind": "welcome",
+        "device": id,
+        "home": home,
+        "page": page_version(),
+    })
+    .to_string();
     if !send(&mut ws, &key, &welcome) {
         return;
     }

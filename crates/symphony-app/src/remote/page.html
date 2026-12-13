@@ -6,6 +6,8 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0e0f11">
 <title>Symphony</title>
+<!-- This page's version: when Symphony brings a newer one, the page reloads. -->
+<meta name="symphony-page" content="<!--VERSION-->">
 <!-- Added to the Home Screen, it opens as its own app, without the browser. -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -171,6 +173,12 @@
     border: 0; border-radius: var(--radius-control); padding: 0 8px; -webkit-user-select: text; user-select: text; }
   .field:focus { outline: 1px solid var(--accent-select); }
   .field::placeholder { color: var(--text-disabled); }
+  /* Pairing: the six digits Symphony shows, big enough to type at a glance
+     (16 px or more, so iOS doesn't zoom in on it). */
+  .pair { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .pair .code { height: 36px; font-family: Mono, ui-monospace, monospace; font-size: 20px; letter-spacing: 4px;
+    text-align: center; }
+  .pair .button { height: 36px; padding: 0 16px; }
   .results { display: flex; flex-direction: column; }
   .hit { display: flex; align-items: center; gap: 8px; height: 34px; width: 100%; padding: 0 10px; background: none;
     border: 0; border-radius: var(--radius-control); text-align: left; }
@@ -307,7 +315,15 @@
   <section class="card hidden" id="help-card">
     <div class="body" style="padding-top: var(--card-pad)">
       <div class="hint" id="help"></div>
-      <div class="row hidden" id="scan-row"><button class="button on" id="scan">Scan the code…</button></div>
+      <div class="pair hidden" id="scan-row">
+        <form class="row" id="pair-form">
+          <input id="pair-code" class="field code" type="text" inputmode="numeric" pattern="[0-9 ]*" maxlength="7"
+            autocomplete="one-time-code" autocorrect="off" spellcheck="false" enterkeyhint="go"
+            placeholder="Code" aria-label="Pairing code">
+          <button class="button on" id="pair" type="submit">Pair</button>
+        </form>
+        <div class="row"><button class="button" id="scan" type="button">Scan the QR code instead…</button></div>
+      </div>
       <input type="file" id="scan-input" accept="image/*" capture="environment" hidden>
     </div>
   </section>

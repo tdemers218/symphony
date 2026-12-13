@@ -176,11 +176,16 @@ browser: no app to install and no account.
 
 1. Open **Preferences → Devices** and click **Start**, or search
    **Connect device** (`Tab`).
-2. Scan the QR code with the phone's camera and open the link. On a
-   page that isn't paired yet, such as a Home Screen icon, tap **Scan the
-   code…** instead: the phone takes a photo and reads the code from it,
-   on the phone. (Browsers only allow a live camera on secure pages,
-   which a page on your home network can't be.)
+2. On the phone or tablet, open the address Symphony shows (such as
+   `studio-mac.local:7313`) in the web browser and type the 6-digit code
+   Symphony shows. It pairs as you type the last digit. A Home Screen icon
+   that isn't paired yet asks for a code the same way.
+
+   You can scan a QR code instead: open **Or scan a QR code** and scan it
+   with the phone's camera, or tap **Scan the QR code instead…** on the
+   page, which takes a photo and reads the code from it, on the phone.
+   (Browsers only allow a live camera on secure pages, which a page on
+   your home network can't be.)
 3. The phone shows the **tool size** of the Brush, Pencil, Line or Eraser
    at the top, and a tab bar along the bottom of the screen with five
    panels:
@@ -206,10 +211,12 @@ browser: no app to install and no account.
 
 The phone looks like Symphony: the same fonts, colours, icons, sliders,
 lists and Timeline ruler, a little bigger for fingers. Everything stays
-in step both ways: change something in Symphony and the phone follows. Choosing which panels each device shows comes next: see
+in step both ways: change something in Symphony and the phone follows.
+When Symphony is updated, an open page reloads itself to get the new
+panels. Choosing which panels each device shows comes next: see
 [Planned](planned.md#remote-workspace).
 
-**Scan once.** A device stays paired, and reconnects by itself whenever
+**Pair once.** A device stays paired, and reconnects by itself whenever
 Symphony is open: Symphony listens for paired devices from the moment it
 starts, so just open the page (or its Home Screen icon) and wait a
 second. After pairing, the page moves to this computer's name on the
@@ -218,8 +225,14 @@ working when the network gives the computer a new address; bookmark it
 or add it to the Home Screen from there. (If a phone can't find the
 name, as some Android phones can't, the page stays on the address.)
 **Stop** in Preferences → Devices stops listening until you **Start**
-again, also after Symphony restarts. Symphony only answers devices on
-your home or office network.
+again, also after Symphony restarts. If Symphony is open twice, only the
+first one listens. Symphony only answers devices on your home or office
+network.
+
+On an iPhone or iPad, an icon added to the Home Screen opens with
+storage of its own, separate from Safari's. If the icon opens as
+**Not paired**, type a new code there once; from then on it reconnects
+by itself.
 
 ### Draw from another device
 
@@ -268,13 +281,16 @@ app it reconnects at once.
 
 **Paired devices** stay paired: the next time Devices is started, the
 phone's page reconnects by itself. **Forget** disconnects a device and
-stops trusting it. If this computer's address on the network changes
-(another router or network), scan a new code.
+stops trusting it. If the device can't reach this computer any more
+(another router or network), pair it again with a new code.
 
 **Privacy and safety.** Nothing leaves your network, and Devices only
-runs after you start it. Each code works once, for 2 minutes. Every
-message is encrypted with a key that travels only inside the QR code, so
-only show it to your own devices. The page itself loads over plain HTTP
+runs after you start it. Each code works once, for 5 minutes, and after
+10 wrong tries in a minute the code stops working. Every message is
+encrypted. With a typed code, the device and Symphony agree on the key
+in a way nobody listening on the network can work out, and the digits
+travel inside it. With a QR code, the key travels inside the code. Either
+way, only show the code to your own devices. The page itself loads over plain HTTP
 (home networks have no practical alternative), so someone already
 attacking your network at the moment you open it could tamper with it:
 pair on networks you trust.

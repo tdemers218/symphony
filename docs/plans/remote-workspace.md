@@ -86,7 +86,7 @@ The server starts only when you ask for it. "Let trusted devices reconnect when 
 ## Security
 
 - **Explicit start.** The server binds only to the local network address, never `0.0.0.0` on all interfaces, and never sets up port forwarding.
-- **Pairing codes** are 128-bit random, single use, and expire after 2 minutes. More than 10 bad attempts a minute close pairing until a new code is shown.
+- **Pairing codes** are 128-bit random, single use, and expire after 2 minutes. More than 10 bad attempts a minute close pairing until a new code is shown. (Typed six-digit codes came later, with a key agreed over X25519: see "Pairing by typed code" below.)
 - **Device secrets** are random and stored hashed on the desktop. Forgetting a device closes its socket at once.
 - **WebSocket checks:** the `Origin` must be the page Symphony served, and the first message must be a valid sealed `hello`, or the socket closes. Limits:
   - 8 sockets;
@@ -187,6 +187,7 @@ All are small, pure Rust and GPL-compatible:
 - TweetNaCl-js 1.0.3 (public domain), bundled in the page.
 - Later: jsQR 1.4.0 (Apache-2.0), bundled and loaded only when the page
   scans a code from a photo.
+- Later: `x25519-dalek` (BSD-3-Clause), for pairing by typed code.
 
 ## Milestone 1 as built (2026-11-29)
 
@@ -337,6 +338,38 @@ DHCP can change.
 Not yet checked on real devices: iPhone Safari resolving the name and
 following the move; Android Chrome, which may not resolve `.local` and
 then stays on the address.
+
+### Pairing by typed code (2026-12-13)
+
+On his iPhone, the Home Screen icon opened disconnected and the Draw tab
+was missing. The icon gets storage of its own, so it needs a pairing of
+its own. The Draw tab was missing because a page left open from before
+the update kept running the old script. Two copies of Symphony were also
+open, on ports 7313 and 7314, splitting the devices between them. He
+asked for a code to type instead of scanning.
+
+- Preferences → Devices shows the address to open (the name, else the
+  IP) and six digits, large; the QR code folds under **Or scan a QR
+  code**. Codes last 5 minutes (was 2) and are used once.
+- The page opens with `{x: public key}` (X25519, TweetNaCl
+  `nacl.box.keyPair`), and Symphony answers with its own. Both make the
+  key as SHA-512("symphony pairing" ‖ shared ‖ device key ‖ Symphony's
+  key), first 32 bytes (`seal::agree`, app.js `agree`; a test pins the
+  two together). The hello, sealed with that key, carries the digits.
+  Wrong digits count toward the 10-a-minute limit. That key is the
+  device's key from then on. A passive listener can't learn it. An
+  active attacker on the network at that moment could, but the same
+  attacker could already swap the plain-HTTP page, so the trust model is
+  unchanged.
+- The page pairs on the sixth digit (`autocomplete="one-time-code"`,
+  numeric keypad). Scanning stays as the second choice.
+- The welcome carries `page`, a hash of the page and its scripts. A page
+  that hears a different one reloads, once per version.
+- At launch Symphony listens only if the usual port is free on every
+  address. A second copy stays quiet instead of taking 7314.
+- The browser test now pairs by typing (a wrong code first), checks the
+  Draw tab shows, and then checks that a photo of the used QR code is
+  refused.
 
 ### Scanning from the page, and a native feel (2026-12-11)
 
