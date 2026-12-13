@@ -189,6 +189,58 @@ The **Camera** node is what the Camera view and exports show.
   **Camera X** and **Camera Y** to pan, and **Dolly Z** to push in.
   Positive dolly moves the camera forward.
 
+The Camera also works like a real camera: it focuses, takes the light and
+records on film or tape. Open its settings by double-clicking **Camera**
+in the Node view, or search **Camera Settings** (`Tab`). Everything here
+shows in the Camera view (while **Render effects** is on) and in every
+export.
+
+### Depth of field
+
+Turn on **Blur by depth** and artwork blurs by how far it is from the
+focus, using each layer's depth (its peg's **Z**, see
+[Multiplane and depth](#multiplane-and-depth)). Nothing to set up per
+layer.
+
+- **Focus on**: **The stage** (depth 0, where artwork sits until a peg
+  moves it), a **layer** (focus stays on it as it moves in depth), or
+  **A distance**, set by **Focus distance**. Key the distance to pull
+  focus from one layer to another.
+- **Aperture**: the f-number, as on a lens. Lower (f/1.4) blurs more and
+  keeps less in focus; higher (f/16) keeps more sharp. It can have keys.
+  A tighter field of view blurs more, as a longer lens does.
+- **Blur**: **Soft**, or in the lens's shape, **Round** or **Blades**,
+  where bright spots become disks or polygons (bokeh).
+
+### Light
+
+- **Exposure**, in stops: +1 doubles the light, -1 halves it. It can have
+  keys, for a fade up or a flash.
+- **Temperature** (cooler to warmer), **Tint** (greener to more magenta)
+  and **Saturation**.
+- **Glow**: bright parts glow into what's around them. **Glow from**
+  sets how bright, **Glow size** how far it spreads.
+- **Halation**: film's red-orange halo around bright edges.
+- **Vignette**: darker corners.
+
+### Look
+
+**Start from** sets the light and look together: **Clean**, **Film**,
+**8 mm**, **VHS** or **Camcorder**. Exposure and focus stay as they are.
+Then adjust:
+
+- **Records on**: **Digital**, **Film** or **VHS**.
+- **Softness** (a softer lens or fewer lines), **Colour fringes** (red
+  and blue part toward the corners) and **Grain**, new on every frame.
+- On **Film**: **Gate weave** (the picture shifts a little each frame),
+  **Flicker** and **Dust** (specks and the odd hair).
+- On **VHS**: **Colour bleed** (colour smears sideways), **Scanlines**
+  and **Tracking** (rows jitter, a band of noise rolls through and the
+  bottom of the picture tears).
+
+Grain, flicker, dust and tracking change from frame to frame but are the
+same each time a frame renders, so exports repeat exactly.
+
 ## Multiplane and depth
 
 Give drawings depth and move the camera, and near artwork moves faster

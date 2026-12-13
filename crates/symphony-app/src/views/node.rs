@@ -302,6 +302,8 @@ struct PropertyDraft {
     fov: Option<f32>,
     initial_motion: Option<symphony_core::doc::CameraMotion>,
     motion: Option<symphony_core::doc::CameraMotion>,
+    initial_camera: Option<symphony_core::camera::CameraSettings>,
+    camera: Option<symphony_core::camera::CameraSettings>,
     node: Node,
     bone_thumb: Option<Option<egui::TextureHandle>>,
 }
@@ -312,6 +314,7 @@ impl PropertyDraft {
         node.name = node_name(&node).to_owned();
         let fov = (id == s.doc.display).then(|| s.doc.camera_fov.at(s.frame));
         let motion = (id == s.doc.display).then(|| s.doc.camera_motion.clone());
+        let camera = (id == s.doc.display).then(|| s.doc.camera.clone());
         Some(Self {
             id,
             scene: s.key.clone(),
@@ -322,6 +325,8 @@ impl PropertyDraft {
             fov,
             initial_motion: motion.clone(),
             motion,
+            initial_camera: camera.clone(),
+            camera,
             node,
             bone_thumb: None,
         })
@@ -914,6 +919,13 @@ pub fn show_selected_properties(s: &Session, state: &mut NodeViewState) {
     if let Some(id) = selected_node(s) {
         open_properties(s, state, id);
     }
+}
+
+/// The Camera node's properties, wherever the Node view is.
+pub fn show_camera_properties(s: &mut Session, state: &mut NodeViewState) {
+    // The properties follow the selected node.
+    s.select_graph_node(s.doc.display, false);
+    open_properties(s, state, s.doc.display);
 }
 
 pub fn reset_view(state: &mut NodeViewState) {
@@ -4262,6 +4274,15 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                     peg_value(ui, "Dolly Z", &mut motion.dolly, s.frame, s.animate);
                 });
             }
+            if let Some(camera) = &mut draft.camera {
+                let layers: Vec<(NodeId, String)> = s
+                    .doc
+                    .layers
+                    .iter()
+                    .filter_map(|l| Some((l.node, node_name(s.doc.graph.node(l.node)?).to_owned())))
+                    .collect();
+                camera_settings(ui, camera, &layers, s.frame, s.animate);
+            }
         }
         NodeKind::Effect(Effect::Blur { radius, mode }) => {
             egui::ComboBox::from_label("Blur type")
@@ -4472,7 +4493,9 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
         }
         return;
     }
-    let camera_changed = draft.fov != draft.initial_fov || draft.motion != draft.initial_motion;
+    let camera_changed = draft.fov != draft.initial_fov
+        || draft.motion != draft.initial_motion
+        || draft.camera != draft.initial_camera;
     let changed =
         (draft.node != draft.initial || camera_changed) && !draft.node.name.trim().is_empty();
     let keyed = s.doc.graph.has_key(draft.id, s.frame);
@@ -4732,6 +4755,27 @@ fn apply_properties(s: &mut Session, draft: &mut PropertyDraft, key: bool, delet
             edits.push(Edit::SetCameraFov { before, after });
         }
     }
+    if let Some(camera) = &draft.camera {
+        let before = s.doc.camera.clone();
+        let mut after = if delete {
+            before.clone()
+        } else {
+            camera.clone()
+        };
+        for (_, value) in after.values_mut() {
+            if delete {
+                value.remove_key(s.frame);
+            } else if key {
+                value.set_key(s.frame, value.at(s.frame));
+            }
+        }
+        if before != after {
+            edits.push(Edit::SetCamera {
+                before: Box::new(before),
+                after: Box::new(after),
+            });
+        }
+    }
     if before != after {
         edits.push(Edit::SetNodeProperties { id, before, after });
     }
@@ -4768,6 +4812,289 @@ fn peg_value(
         }
     }
     changed
+}
+
+/// A setting that can have keys, as a slider: in Animate mode (or once it
+/// has keys) a change keys this frame.
+fn keyed_slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    help: &str,
+    value: &mut symphony_core::anim::Value,
+    range: std::ops::RangeInclusive<f32>,
+    suffix: &str,
+    (frame, animate): (u32, bool),
+) {
+    use symphony_core::anim::Value;
+    let mut number = value.at(frame);
+    let step = f64::from((range.end() - range.start()) / 200.0);
+    let changed = form::slider_row(
+        ui,
+        label,
+        Some(help),
+        egui::Slider::new(&mut number, range)
+            .step_by(step)
+            .suffix(suffix),
+    )
+    .changed();
+    if changed {
+        match value {
+            Value::Constant(current) if !animate => *current = number,
+            _ => value.set_key(frame, number),
+        }
+    }
+}
+
+/// A 0-to-1 amount, as a slider.
+fn amount(ui: &mut egui::Ui, label: &str, help: &str, value: &mut f32) {
+    form::slider_row(
+        ui,
+        label,
+        Some(help),
+        egui::Slider::new(value, 0.0..=1.0).step_by(0.01),
+    );
+}
+
+/// The Camera node's depth of field, light and look
+/// (symphony_core::camera), each in its own folding section.
+fn camera_settings(
+    ui: &mut egui::Ui,
+    camera: &mut symphony_core::camera::CameraSettings,
+    layers: &[(NodeId, String)],
+    frame: u32,
+    animate: bool,
+) {
+    use symphony_core::camera::{FocusOn, Medium, Preset};
+    use symphony_core::graph::{Bokeh, BokehShape};
+    let keys = (frame, animate);
+    let dof = &mut camera.focus;
+    let title = if dof.on {
+        format!("Depth of field · f/{}", dof.aperture.at(frame))
+    } else {
+        "Depth of field".to_owned()
+    };
+    form::section(ui, "camera-focus", &title, dof.on, |ui| {
+        form::toggle(
+            ui,
+            &mut dof.on,
+            "Blur by depth",
+            Some("Artwork nearer or farther than the focus blurs, by its depth (a peg's Z)."),
+        );
+        if !dof.on {
+            return;
+        }
+        let focus_name = match dof.focus {
+            FocusOn::Stage => "The stage".to_owned(),
+            FocusOn::Depth => "A distance".to_owned(),
+            FocusOn::Layer(node) => layers
+                .iter()
+                .find(|(id, _)| *id == node)
+                .map_or("A removed layer".to_owned(), |(_, name)| name.clone()),
+        };
+        form::row(
+            ui,
+            "Focus on",
+            Some("What stays sharp. A layer keeps focus as it moves in depth."),
+            |ui| {
+                egui::ComboBox::from_id_salt("camera-focus-on")
+                    .selected_text(focus_name)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut dof.focus, FocusOn::Stage, "The stage");
+                        for (node, name) in layers {
+                            ui.selectable_value(&mut dof.focus, FocusOn::Layer(*node), name);
+                        }
+                        ui.selectable_value(&mut dof.focus, FocusOn::Depth, "A distance");
+                    });
+            },
+        );
+        if dof.focus == FocusOn::Depth {
+            keyed_slider(
+                ui,
+                "Focus distance",
+                "The depth in focus, as a peg's Z: more is farther. Key it for a focus pull.",
+                &mut dof.depth,
+                -1000.0..=4000.0,
+                "",
+                keys,
+            );
+        }
+        keyed_slider(
+            ui,
+            "Aperture",
+            "The f-number. Lower blurs more (f/1.4); higher keeps more sharp (f/16).",
+            &mut dof.aperture,
+            1.0..=22.0,
+            "",
+            keys,
+        );
+        let mut lens = match dof.bokeh {
+            None => 0,
+            Some(Bokeh {
+                shape: BokehShape::Blades,
+                ..
+            }) => 2,
+            Some(_) => 1,
+        };
+        if form::choice(
+            ui,
+            "Blur",
+            Some("Soft, or in the lens's shape: bright spots become disks or polygons."),
+            &mut lens,
+            &[(0, "Soft"), (1, "Round"), (2, "Blades")],
+        ) {
+            dof.bokeh = match lens {
+                0 => None,
+                1 => Some(Bokeh::default()),
+                _ => Some(Bokeh {
+                    shape: BokehShape::Blades,
+                    ..Bokeh::default()
+                }),
+            };
+        }
+    });
+
+    let light = &mut camera.light;
+    form::section(ui, "camera-light", "Light", false, |ui| {
+        keyed_slider(
+            ui,
+            "Exposure",
+            "In stops: +1 doubles the light, -1 halves it.",
+            &mut light.exposure,
+            -4.0..=4.0,
+            " EV",
+            keys,
+        );
+        form::slider_row(
+            ui,
+            "Temperature",
+            Some("Cooler (blue) to warmer (orange)."),
+            egui::Slider::new(&mut light.temperature, -1.0..=1.0).step_by(0.01),
+        );
+        form::slider_row(
+            ui,
+            "Tint",
+            Some("Greener to more magenta."),
+            egui::Slider::new(&mut light.tint, -1.0..=1.0).step_by(0.01),
+        );
+        form::slider_row(
+            ui,
+            "Saturation",
+            Some("0 is grey, 1 as it is."),
+            egui::Slider::new(&mut light.saturation, 0.0..=2.0).step_by(0.01),
+        );
+        amount(
+            ui,
+            "Glow",
+            "Bright parts glow into what's around them.",
+            &mut light.glow,
+        );
+        if light.glow > 0.0 {
+            amount(
+                ui,
+                "Glow from",
+                "How bright a part must be to glow.",
+                &mut light.glow_threshold,
+            );
+            form::slider_row(
+                ui,
+                "Glow size",
+                Some("How far the glow spreads."),
+                egui::Slider::new(&mut light.glow_size, 1.0..=120.0)
+                    .step_by(0.5)
+                    .suffix(" px"),
+            );
+        }
+        amount(
+            ui,
+            "Halation",
+            "Film's red-orange halo around bright edges.",
+            &mut light.halation,
+        );
+        amount(ui, "Vignette", "Darker corners.", &mut light.vignette);
+    });
+
+    let matching = Preset::matching(camera);
+    let title = match matching {
+        Some(Preset::Clean) | None => "Look".to_owned(),
+        Some(p) => format!("Look · {}", p.title()),
+    };
+    form::section(ui, "camera-look", &title, false, |ui| {
+        let mut chosen = matching;
+        let options: Vec<(Option<Preset>, &str)> =
+            Preset::ALL.iter().map(|p| (Some(*p), p.title())).collect();
+        if form::choice(
+            ui,
+            "Start from",
+            Some("Sets the light and look together. Exposure and focus stay."),
+            &mut chosen,
+            &options,
+        ) {
+            if let Some(p) = chosen {
+                p.apply(camera);
+            }
+        }
+        let look = &mut camera.look;
+        form::choice(
+            ui,
+            "Records on",
+            Some("Film and tape each add their own flaws, below."),
+            &mut look.medium,
+            &Medium::ALL.map(|m| (m, m.title())),
+        );
+        amount(
+            ui,
+            "Softness",
+            "A softer lens, or fewer lines of resolution.",
+            &mut look.softness,
+        );
+        form::slider_row(
+            ui,
+            "Colour fringes",
+            Some("Red and blue part toward the corners, as in a cheap lens."),
+            egui::Slider::new(&mut look.fringe, 0.0..=8.0)
+                .step_by(0.1)
+                .suffix(" px"),
+        );
+        amount(ui, "Grain", "New on every frame.", &mut look.grain);
+        match look.medium {
+            Medium::Film => {
+                amount(
+                    ui,
+                    "Gate weave",
+                    "The picture shifts a little each frame.",
+                    &mut look.weave,
+                );
+                amount(
+                    ui,
+                    "Flicker",
+                    "Brightness changes from frame to frame.",
+                    &mut look.flicker,
+                );
+                amount(ui, "Dust", "Specks and the odd hair.", &mut look.dust);
+            }
+            Medium::Vhs => {
+                amount(
+                    ui,
+                    "Colour bleed",
+                    "Colour smears sideways past the edges.",
+                    &mut look.bleed,
+                );
+                amount(
+                    ui,
+                    "Scanlines",
+                    "Dark lines across the picture.",
+                    &mut look.scanlines,
+                );
+                amount(
+                    ui,
+                    "Tracking",
+                    "Rows jitter, a band of noise rolls through and the bottom tears.",
+                    &mut look.tracking,
+                );
+            }
+            Medium::Digital => {}
+        }
+    });
 }
 
 fn preview(ctx: &egui::Context, s: &Session, state: &mut NodeViewState) {

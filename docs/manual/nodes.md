@@ -30,7 +30,7 @@ same groups.
 | Blend Modes | Blends its input onto what's behind it: Multiply, Screen, Overlay and 17 more, at an opacity. |
 | Gradient | Makes a gradient image on its own, for backgrounds. |
 | Filters | Colour and image filters, named as in Harmony, and **Distort**. See [Filters](#filters). |
-| Camera | What the Camera view and exports show. Double-click it for the field of view. |
+| Camera | What the Camera view and File → Export show. Double-click it for the lens, depth of field, light and look (film, VHS). See [The camera](animating.md#the-camera). |
 | Write | Exports the image connected to its input. |
 
 **Windows → Node Library** lists every node type, and a searchable

@@ -167,6 +167,11 @@ pub enum Edit {
         before: crate::anim::Value,
         after: crate::anim::Value,
     },
+    /// Boxed: the settings are big.
+    SetCamera {
+        before: Box<crate::camera::CameraSettings>,
+        after: Box<crate::camera::CameraSettings>,
+    },
     SetFrameRate {
         before: f32,
         after: f32,
@@ -510,6 +515,9 @@ impl Edit {
             }
             Edit::SetCameraFov { before, after } => {
                 s.camera_fov = if forward { after } else { before }.clone();
+            }
+            Edit::SetCamera { before, after } => {
+                s.camera = (**if forward { after } else { before }).clone();
             }
             Edit::SetFrameRate { before, after } => {
                 s.settings.fps = if forward { *after } else { *before };
