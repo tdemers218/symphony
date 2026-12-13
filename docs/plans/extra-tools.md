@@ -42,11 +42,14 @@ prompts exist, and they'll start reviewed-only.
 
 **Status (2026-12-12):** the motion list, Orbit, Bounce, Pendulum, Spin,
 Spring, Follow, Look at and Bake are in (`symphony-core/src/motion.rs`,
-`Graph::linked_motion`, `Graph::bake_motions`). Shake stays its own
-field rather than moving into the list, so files don't change; the
-panel shows it beside the motions. Wiggle is Shake. A spring replays
+`Graph::linked_motion`, `Graph::bake_motions`). Shake is a motion
+too (`MotionKind::Shake`); scenes that kept it in the peg's old `shake`
+field load it as the first motion (`PegFile`). Wiggle is Shake. A spring replays
 the last 72 frames from rest, with springs above it left out of the
-replay, so chains stay linear in cost. Next: Code motions, expressions.
+replay, so chains stay linear in cost. Code motions are in too:
+`symphony_code::compile_motion` with `position/angle/scale/depth`
+functions, `MotionKind::Code(CodeNode)`, and the code editor opens a
+`CodeTarget::Motion`. Next: expressions; sharing motions as extras.
 
 Pegs already are Symphony's motion nodes: they move what's under them,
 stack, key, follow Smart Charts and shake. So motion grows inside the

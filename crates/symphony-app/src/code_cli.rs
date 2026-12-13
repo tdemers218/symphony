@@ -55,9 +55,16 @@ fn check(file: &str) -> i32 {
             return 1;
         }
     };
-    match symphony_code::compile(&source) {
+    match symphony_code::compile_as(&source, None) {
         Ok(p) => {
-            println!("Runs.");
+            println!(
+                "{}",
+                if p.is_motion() {
+                    "Runs, as a motion on a peg."
+                } else {
+                    "Runs."
+                }
+            );
             let settings: Vec<_> = p.settings().collect();
             if settings.is_empty() {
                 println!("No settings.");
@@ -78,6 +85,17 @@ fn check(file: &str) -> i32 {
                         _ => 1,
                     }]
                 );
+            }
+            if p.is_motion() {
+                // How it moves, so it can be checked without the app.
+                let values = p.uniform_values(&|_| None);
+                for frame in [1, 6, 12, 18, 24, 48] {
+                    let m = p.run_motion(&values, frame as f32, 24.0);
+                    println!(
+                        "Frame {frame}: position ({:.1}, {:.1}), angle {:.1}, scale ({:.2}, {:.2}), depth {:.1}",
+                        m.position[0], m.position[1], m.angle, m.scale[0], m.scale[1], m.depth
+                    );
+                }
             }
             0
         }
@@ -115,7 +133,12 @@ fn load(path: &str) -> Result<(Vec<u8>, u32, u32), String> {
 fn render(args: &[String]) -> Result<(), String> {
     let (file, input, output) = (&args[0], &args[1], &args[2]);
     let source = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-    let program = symphony_code::compile(&source).map_err(|e| report(file, &e))?;
+    let program = symphony_code::compile_as(&source, None).map_err(|e| report(file, &e))?;
+    if program.is_motion() {
+        return Err(format!(
+            "{file} is a motion on a peg, not a code node: `symphony code check {file}` shows how it moves."
+        ));
+    }
     let mut frame = 1.0f32;
     let mut set: Vec<(String, [f32; 4])> = Vec::new();
     let mut more: [Option<String>; 3] = Default::default();

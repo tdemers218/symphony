@@ -46,10 +46,16 @@
       saved = { id: fragment.get("d"), key: fromUrl(fragment.get("k")) };
       localStorage.setItem(STORE, JSON.stringify({ id: saved.id, key: toB64(saved.key) }));
     } catch (e) { /* stays paired while the page is open */ }
-    if (standalone) history.replaceState(null, "", location.pathname);
+    // "m": moved here from the computer's address (see moveHome).
+    if (standalone || fragment.get("m")) history.replaceState(null, "", location.pathname);
   }
 
-  const key = () => (pairing ? pairing.key : saved && saved.key);
+  // Pairing by the six digits Symphony shows: a key pair for this try,
+  // the digits, and the key agreed with Symphony once it answers.
+  let typed = null;
+  const key = () => (typed ? typed.key : pairing ? pairing.key : saved && saved.key);
+  // The page Symphony serves now (server.rs page_version).
+  const PAGE = (document.querySelector('meta[name="symphony-page"]') || {}).content;
   let ws = null;
   let seq = 0;
   // Answered, then hung up before welcoming us: not trusted (anymore).
@@ -763,8 +769,367 @@
 
   // ---- Tabs: a bar along the bottom, as phones have ------------------
 
-  const TABS = ["brushes", "colours", "play", "search"];
-  const TITLES = { brushes: "Brushes", colours: "Colours", play: "Playback", search: "Search" };
+
+  // ---- Draw --------------------------------------------------------------
+  // The frame as a picture from Symphony, drawn on with a pen, a finger or
+  // a mouse. The stroke shows at once under the pen, drawn here; its
+  // samples go to Symphony in scene units, which makes the real stroke
+  // with its own brush, and the next picture brings it back.
+  //
+  // Once a pen has drawn, fingers navigate (and a resting palm draws
+  // nothing): two fingers pan and pinch, a two-finger tap undoes, three
+  // redo. With no pen, one finger draws and two navigate. A mouse draws;
+  // its wheel zooms.
+
+  const stage = $("stage");
+  const canvas = $("draw-canvas");
+  // Cancel the page's zoom: the canvas works in the screen's own pixels.
+  stage.style.zoom = String(1 / ZOOM);
+  const draw = {
+    state: null,
+    picture: null,        // an Image of the frame
+    pictureRev: -1,
+    subscribed: false,
+    view: null,           // { k, ox, oy }: screen = scene * k + (ox, oy)
+    strokes: [],          // previews: { pts: [[x, y, p]], colour, size, eraser, doneAt, rev }
+    stroke: null,         // the one being drawn
+    pen: false,           // a pen has drawn here
+    touches: new Map(),
+    gesture: null,
+    tap: null,
+    queued: [],           // samples not sent yet
+  };
+
+  function stageSize() {
+    const r = canvas.getBoundingClientRect();
+    return { w: r.width, h: r.height, left: r.left, top: r.top };
+  }
+
+  function fit() {
+    const st = draw.state;
+    if (!st) return;
+    const { w, h } = stageSize();
+    const k = Math.min(w / st.w, h / st.h) * 0.94;
+    draw.view = { k, ox: w / 2, oy: h / 2 };
+    paintStage();
+  }
+
+  function toScene(clientX, clientY) {
+    const { left, top } = stageSize();
+    const v = draw.view;
+    return [(clientX - left - v.ox) / v.k, (clientY - top - v.oy) / v.k];
+  }
+
+  function paintStage() {
+    const st = draw.state;
+    const dpr = window.devicePixelRatio || 1;
+    const { w, h } = stageSize();
+    const cw = Math.max(1, Math.round(w * dpr)), ch = Math.max(1, Math.round(h * dpr));
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+    const g = canvas.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = "#000";
+    g.fillRect(0, 0, cw, ch);
+    if (!st || !draw.view) return;
+    const v = draw.view;
+    g.setTransform(dpr * v.k, 0, 0, dpr * v.k, dpr * v.ox, dpr * v.oy);
+    // The stage: Symphony's picture, or plain paper until it comes.
+    if (draw.picture) {
+      g.imageSmoothingQuality = "high";
+      g.drawImage(draw.picture, -st.w / 2, -st.h / 2, st.w, st.h);
+    } else {
+      g.fillStyle = token("--stage");
+      g.fillRect(-st.w / 2, -st.h / 2, st.w, st.h);
+    }
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    for (const s of draw.strokes.concat(draw.stroke ? [draw.stroke] : [])) {
+      g.strokeStyle = s.eraser ? "rgba(212,213,215,0.9)" : rgba(s.colour);
+      for (let i = 1; i < s.pts.length; i++) {
+        const a = s.pts[i - 1], b = s.pts[i];
+        g.lineWidth = Math.max(0.5 / v.k, s.size * (s.pressure ? b[2] : 1));
+        g.beginPath();
+        g.moveTo(a[0], a[1]);
+        g.lineTo(b[0], b[1]);
+        g.stroke();
+      }
+      if (s.pts.length === 1) {
+        const p = s.pts[0];
+        g.fillStyle = g.strokeStyle;
+        g.beginPath();
+        g.arc(p[0], p[1], s.size / 2, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+  }
+  let painting = false;
+  function repaint() {
+    if (painting) return;
+    painting = true;
+    requestAnimationFrame(() => {
+      painting = false;
+      paintStage();
+    });
+  }
+
+  function showDraw(st) {
+    const first = !draw.state;
+    const resized = draw.state && (draw.state.w !== st.w || draw.state.h !== st.h);
+    draw.state = st;
+    if (st.picture) {
+      const img = new Image();
+      const rev = st.picture_rev;
+      img.onload = () => {
+        if (rev < draw.pictureRev) return;
+        draw.picture = img;
+        draw.pictureRev = rev;
+        // Strokes this picture already has, or that never made it (a
+        // locked layer), stop standing in.
+        draw.strokes = draw.strokes.filter((s) => s.rev > rev && Date.now() - s.doneAt < 4000);
+        repaint();
+      };
+      img.src = "data:image/jpeg;base64," + st.picture.replace(/-/g, "+").replace(/_/g, "/");
+    }
+    for (const b of document.querySelectorAll("[data-tool]")) {
+      b.classList.toggle("on", b.dataset.tool === st.tool);
+    }
+    $("draw-colour").style.background = rgba(st.colour);
+    $("draw-undo").disabled = !st.undo;
+    $("draw-undo").title = st.undo ? "Undo " + st.undo : "Nothing to undo";
+    $("draw-redo").disabled = !st.redo;
+    const note = $("stage-note");
+    const text = $("stage-text");
+    text.textContent = "";
+    if (st.locked) {
+      text.append(st.layer + " is locked");
+    } else {
+      const b = el("b", "", st.layer);
+      text.append(b, " · Frame " + st.frame + (st.empty ? " · draw to start a drawing" : ""));
+    }
+    note.classList.toggle("warn", !!st.locked);
+    if (first || resized || !draw.view) {
+      if (tab === "draw") fit();
+    } else {
+      repaint();
+    }
+  }
+
+  function sendDraw(action) {
+    send({ kind: "act", panel: "draw", action });
+  }
+  const round = (v) => Math.round(v * 100) / 100;
+  function sample(e) {
+    const [x, y] = toScene(e.clientX, e.clientY);
+    const pen = e.pointerType === "pen";
+    // A mouse or a finger has no pressure: full, as on the desktop.
+    const p = pen ? (e.pressure > 0 ? e.pressure : 0.5) : 1;
+    return [round(x), round(y), round(p), pen ? e.tiltX || 0 : 0, pen ? e.tiltY || 0 : 0];
+  }
+
+  function startStroke(e, eraser) {
+    const st = draw.state;
+    if (!st || st.locked) return;
+    const first = sample(e);
+    const erasing = eraser || st.tool === "eraser";
+    draw.stroke = {
+      id: e.pointerId,
+      touch: e.pointerType === "touch",
+      start: performance.now(),
+      pts: [first],
+      colour: st.colour,
+      size: st.size,
+      pressure: e.pointerType === "pen",
+      eraser: erasing,
+    };
+    if (st.tool === "paint" && !erasing) {
+      // Paint fills where it's tapped; nothing to preview.
+      draw.stroke = null;
+      sendDraw({ t: "down", px: round(1 / draw.view.k), pts: [first] });
+      sendDraw({ t: "up", px: round(1 / draw.view.k), pts: [] });
+      return;
+    }
+    draw.queued = [];
+    sendDraw({ t: "down", px: round(1 / draw.view.k), eraser: !!eraser, pts: [first] });
+    repaint();
+  }
+
+  let flushing = false;
+  function queue(points) {
+    draw.queued.push.apply(draw.queued, points);
+    if (flushing) return;
+    flushing = true;
+    requestAnimationFrame(() => {
+      flushing = false;
+      if (draw.stroke && draw.queued.length) {
+        sendDraw({ t: "move", px: round(1 / draw.view.k), pts: draw.queued.splice(0, 400) });
+      }
+    });
+  }
+
+  function extendStroke(e) {
+    const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    const points = (events.length ? events : [e]).map(sample);
+    draw.stroke.pts.push.apply(draw.stroke.pts, points);
+    queue(points);
+    repaint();
+  }
+
+  function endStroke(e) {
+    const s = draw.stroke;
+    draw.stroke = null;
+    const last = e ? [sample(e)] : [];
+    sendDraw({ t: "up", px: round(1 / draw.view.k), pts: draw.queued.splice(0).concat(last) });
+    s.doneAt = Date.now();
+    s.rev = draw.state ? draw.state.rev + 1 : 0;
+    draw.strokes.push(s);
+    repaint();
+  }
+
+  function cancelStroke() {
+    if (!draw.stroke) return;
+    draw.stroke = null;
+    draw.queued = [];
+    sendDraw({ t: "cancel" });
+    repaint();
+  }
+
+  function startGesture() {
+    const pts = Array.from(draw.touches.values());
+    if (pts.length < 2) return;
+    const [a, b] = pts;
+    draw.gesture = {
+      dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+      mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      view: Object.assign({}, draw.view),
+    };
+  }
+
+  function moveGesture() {
+    const g = draw.gesture;
+    const pts = Array.from(draw.touches.values());
+    if (!g || pts.length < 2) return;
+    const [a, b] = pts;
+    const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const { left, top } = stageSize();
+    const k = Math.min(64, Math.max(0.02, g.view.k * dist / g.dist));
+    // The scene point under the fingers' middle stays under it.
+    const sx = (g.mid.x - left - g.view.ox) / g.view.k;
+    const sy = (g.mid.y - top - g.view.oy) / g.view.k;
+    draw.view = { k, ox: mid.x - left - sx * k, oy: mid.y - top - sy * k };
+    if (draw.tap && (Math.abs(dist - g.dist) > 10 || Math.hypot(mid.x - g.mid.x, mid.y - g.mid.y) > 10)) {
+      draw.tap.moved = true;
+    }
+    repaint();
+  }
+
+  const fingersDraw = () => !draw.pen;
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!draw.view) return;
+    e.preventDefault();
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
+    if (e.pointerType === "pen") {
+      draw.pen = true;
+      if (!draw.stroke) startStroke(e, e.button === 5 || (e.buttons & 32) !== 0);
+      return;
+    }
+    if (e.pointerType === "mouse") {
+      if (e.button === 0 && !draw.stroke) startStroke(e, false);
+      else if (e.button === 1) draw.drag = { x: e.clientX, y: e.clientY, view: Object.assign({}, draw.view) };
+      return;
+    }
+    draw.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (draw.touches.size === 1) {
+      draw.tap = { count: 1, at: performance.now(), moved: false };
+      if (fingersDraw() && !draw.stroke) startStroke(e, false);
+    } else {
+      // A second finger: it was a gesture, not a stroke, if the stroke
+      // has only just begun.
+      if (draw.stroke && draw.stroke.touch) {
+        if (performance.now() - draw.stroke.start < 300) cancelStroke();
+        else return;
+      }
+      if (draw.tap) draw.tap.count = Math.max(draw.tap.count, draw.touches.size);
+      startGesture();
+    }
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    if (draw.stroke && draw.stroke.id === e.pointerId) {
+      extendStroke(e);
+      return;
+    }
+    if (draw.drag && e.pointerType === "mouse") {
+      const d = draw.drag;
+      draw.view = Object.assign({}, d.view, { ox: d.view.ox + e.clientX - d.x, oy: d.view.oy + e.clientY - d.y });
+      repaint();
+      return;
+    }
+    if (draw.touches.has(e.pointerId)) {
+      draw.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      moveGesture();
+    }
+  });
+
+  function lifted(e) {
+    if (draw.stroke && draw.stroke.id === e.pointerId) {
+      if (e.type === "pointercancel") cancelStroke();
+      else endStroke(e);
+    }
+    if (e.pointerType === "mouse") draw.drag = null;
+    if (!draw.touches.delete(e.pointerId)) return;
+    if (draw.touches.size < 2) draw.gesture = null;
+    if (draw.touches.size === 0 && draw.tap) {
+      const t = draw.tap;
+      draw.tap = null;
+      // A quick tap with two or three fingers: undo or redo.
+      if (!t.moved && t.count >= 2 && performance.now() - t.at < 300 && e.type !== "pointercancel") {
+        sendDraw({ t: t.count === 2 ? "undo" : "redo" });
+      }
+    }
+  }
+  canvas.addEventListener("pointerup", lifted);
+  canvas.addEventListener("pointercancel", lifted);
+
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    if (!draw.view) return;
+    const { left, top } = stageSize();
+    const v = draw.view;
+    const k = Math.min(64, Math.max(0.02, v.k * Math.exp(-e.deltaY * 0.002)));
+    const sx = (e.clientX - left - v.ox) / v.k, sy = (e.clientY - top - v.oy) / v.k;
+    draw.view = { k, ox: e.clientX - left - sx * k, oy: e.clientY - top - sy * k };
+    repaint();
+  }, { passive: false });
+
+  for (const b of document.querySelectorAll("[data-tool]")) {
+    b.addEventListener("click", () => sendDraw({ t: "tool", tool: b.dataset.tool }));
+  }
+  $("draw-undo").addEventListener("click", () => sendDraw({ t: "undo" }));
+  $("draw-redo").addEventListener("click", () => sendDraw({ t: "redo" }));
+  $("draw-previous").addEventListener("click", () => sendDraw({ t: "previous" }));
+  $("draw-next").addEventListener("click", () => sendDraw({ t: "next" }));
+  $("draw-fit").addEventListener("click", fit);
+  $("draw-colour").addEventListener("click", () => showTab("colours"));
+
+  function enterDraw(on) {
+    stage.classList.toggle("hidden", !on);
+    $("draw-bar").classList.toggle("hidden", !on);
+    document.body.classList.toggle("drawing", on);
+    if (!on) return;
+    if (!draw.subscribed) {
+      draw.subscribed = true;
+      send({ kind: "subscribe", panel: "draw" });
+    }
+    if (draw.state) fit();
+  }
+
+  const TABS = ["draw", "brushes", "colours", "play", "search"];
+  const TITLES = { draw: "Draw", brushes: "Brushes", colours: "Colours", play: "Playback", search: "Search" };
   let tab = "brushes";
   try { tab = localStorage.getItem("symphony.tab") || tab; } catch (e) { /* default */ }
   if (!TABS.includes(tab)) tab = "brushes";
@@ -778,6 +1143,7 @@
       else b.removeAttribute("aria-current");
     }
     $("view-title").textContent = TITLES[name];
+    enterDraw(name === "draw");
     if (name === "brushes") drawBrushes();
     if (name === "colours" && editor.open) drawEditor();
     if (name === "play") drawRuler(shownFrame);
@@ -799,6 +1165,7 @@
     });
   }
   window.addEventListener("resize", () => {
+    if (tab === "draw") fit();
     if (tab === "brushes") drawBrushes();
     if (tab === "play") drawRuler(shownFrame);
   });
@@ -871,6 +1238,7 @@
 
   function hidePanels() {
     for (const id of ["size", "views", "tabbar"]) $(id).classList.add("hidden");
+    enterDraw(false);
     document.body.classList.remove("with-bar");
     document.documentElement.classList.remove("with-bar");
     offerHome(false);
@@ -935,13 +1303,8 @@
       return true;
     }
     pairing = { code, key };
-    clearTimeout(retry);
-    if (ws) {
-      ws.onclose = null;
-      ws.close();
-      ws = null;
-    }
-    connect();
+    typed = null;
+    restart();
     return true;
   }
   $("scan").addEventListener("click", () => $("scan-input").click());
@@ -965,12 +1328,77 @@
 
   // ---- Connection ------------------------------------------------------
 
+  // The QR code opens the computer's network address, which can change
+  // from one day to the next, and a page's pairing is kept per address.
+  // Symphony also answers at the computer's name (name.local), which
+  // stays: if this phone can reach it, move there with the pairing, so
+  // the page, a bookmark or a Home Screen icon reconnects by itself from
+  // now on. A Home Screen app stays put (iOS would open the move in
+  // Safari).
+  function moveHome(home) {
+    if (!home || !saved || standalone || location.origin.toLowerCase() === home.toLowerCase()) return;
+    const stop = new AbortController();
+    const late = setTimeout(() => stop.abort(), 2500);
+    fetch(home + "/icon.png", { mode: "no-cors", cache: "no-store", signal: stop.signal })
+      .then(() => {
+        clearTimeout(late);
+        location.replace(home + "/#d=" + encodeURIComponent(saved.id) + "&k=" + toUrl(saved.key) + "&m=1");
+      })
+      .catch(() => clearTimeout(late));
+  }
+
   let retry = null;
 
+  const PAIR_HELP = "In Symphony, open Preferences → Devices (or search “Connect device”) and type its 6-digit code here.";
+
+  // The key from Symphony's answer to a typed pairing, as seal.rs agree
+  // makes it: SHA-512 of a label, the shared secret and both public keys.
+  function agree(theirs) {
+    const shared = nacl.scalarMult(typed.pair.secretKey, theirs);
+    const label = utf8.encode("symphony pairing");
+    const all = new Uint8Array(label.length + 96);
+    all.set(label);
+    all.set(shared, label.length);
+    all.set(typed.pair.publicKey, label.length + 32);
+    all.set(theirs, label.length + 64);
+    return nacl.hash(all).slice(0, 32);
+  }
+
+  function restart() {
+    clearTimeout(retry);
+    if (ws) {
+      ws.onclose = null;
+      ws.close();
+      ws = null;
+    }
+    connect();
+  }
+
+  function pairByCode(text) {
+    const code = text.replace(/\D/g, "");
+    if (code.length !== 6) {
+      help("The code has 6 digits. " + PAIR_HELP, true);
+      return;
+    }
+    $("pair-code").blur();
+    pairing = null;
+    typed = { code, pair: nacl.box.keyPair(), key: null };
+    restart();
+  }
+  $("pair-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    pairByCode($("pair-code").value);
+  });
+  // The sixth digit pairs: nothing else to tap.
+  $("pair-code").addEventListener("input", () => {
+    const digits = $("pair-code").value.replace(/\D/g, "");
+    if (digits.length === 6) pairByCode(digits);
+  });
+
   function connect() {
-    if (!key()) {
+    if (!key() && !typed) {
       status("Not paired", "off");
-      help("In Symphony, open Preferences → Devices (or search “Connect device”), then scan its code here.", true);
+      help(PAIR_HELP, true);
       return;
     }
     status("Connecting…");
@@ -981,26 +1409,57 @@
     ws.onopen = () => {
       opened = true;
       const hello = { kind: "hello", name: deviceName() };
-      if (pairing) send(hello, { p: pairing.code });
+      // A typed code: first agree on a key (Symphony answers with its half).
+      if (typed) ws.send(JSON.stringify({ x: toB64(typed.pair.publicKey) }));
+      else if (pairing) send(hello, { p: pairing.code });
       else send(hello, { d: saved.id });
     };
     ws.onmessage = (e) => {
+      if (typed && !typed.key) {
+        let theirs = null;
+        try {
+          theirs = fromB64(JSON.parse(e.data).x);
+        } catch (err) { /* not an answer */ }
+        if (!theirs || theirs.length !== 32) return;
+        typed.key = agree(theirs);
+        send({ kind: "hello", name: deviceName(), code: typed.code });
+        return;
+      }
       const m = open(e.data);
       if (!m) return;
       if (m.kind === "welcome") {
         welcomed = true;
-        if (pairing) {
-          saved = { id: m.device, key: pairing.key };
+        const paired = typed || pairing;
+        if (paired) {
+          saved = { id: m.device, key: paired.key };
           try {
             localStorage.setItem(STORE, JSON.stringify({ id: saved.id, key: toB64(saved.key) }));
           } catch (err) { /* stays paired until the page closes */ }
           pairing = null;
+          typed = null;
+          $("pair-code").value = "";
+        }
+        // Symphony was updated while this page stayed open: load the new
+        // one (once, in case something serves the old page again).
+        if (m.page && PAGE && m.page !== PAGE) {
+          let tried = null;
+          try { tried = sessionStorage.getItem("symphony.page"); } catch (err) { /* reload anyway */ }
+          if (tried !== m.page) {
+            try { sessionStorage.setItem("symphony.page", m.page); } catch (err) { /* once is likely */ }
+            ws.onclose = null;
+            ws.close();
+            location.reload();
+            return;
+          }
         }
         status("Connected", "on");
         help("");
+        moveHome(m.home);
         for (const panel of ["tool-size", "brushes", "colours", "playback"]) {
           send({ kind: "subscribe", panel });
         }
+        // A new connection: Draw subscribes again when it shows.
+        draw.subscribed = false;
         $("views").classList.remove("hidden");
         $("tabbar").classList.remove("hidden");
         document.body.classList.add("with-bar");
@@ -1012,18 +1471,27 @@
         else if (m.panel === "brushes") showBrushes(m.state);
         else if (m.panel === "colours") showColours(m.state);
         else if (m.panel === "playback") showPlay(m.state);
+        else if (m.panel === "draw") showDraw(m.state);
       } else if (m.kind === "results") {
         showResults(m);
       }
     };
     ws.onclose = () => {
       ws = null;
+      if (typed) {
+        typed = null;
+        hidePanels();
+        status("Pairing failed", "off");
+        help("That code didn't work. Check the 6 digits in Symphony's Preferences → Devices (each code works once, for 5 minutes) and try again.", true);
+        $("pair-code").value = "";
+        return;
+      }
       if (pairing) {
         // The code was refused (used, old or wrong).
         pairing = null;
         hidePanels();
         status("Pairing failed", "off");
-        help("That code has expired or was already used. Show a new code in Symphony and scan it again.", true);
+        help("That code has expired or was already used. " + PAIR_HELP, true);
         return;
       }
       if (opened && !welcomed) {
@@ -1032,11 +1500,11 @@
         try { localStorage.removeItem(STORE); } catch (err) { /* nothing kept */ }
         hidePanels();
         status("Not paired", "off");
-        help("Symphony doesn't know this phone anymore. Show a new code in Preferences → Devices and scan it.", true);
+        help("Symphony doesn't know this device anymore. " + PAIR_HELP, true);
         return;
       }
       status("Reconnecting…", "off");
-      help("Symphony isn't answering. Check that it's open with Devices started and that both are on the same Wi-Fi. If its address changed, scan a new code.", true);
+      help("Symphony isn't answering. This page reconnects by itself once Symphony is open, on the same Wi-Fi.");
       retry = setTimeout(connect, 2000);
     };
   }

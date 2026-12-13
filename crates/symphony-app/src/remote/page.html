@@ -6,6 +6,8 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0e0f11">
 <title>Symphony</title>
+<!-- This page's version: when Symphony brings a newer one, the page reloads. -->
+<meta name="symphony-page" content="<!--VERSION-->">
 <!-- Added to the Home Screen, it opens as its own app, without the browser. -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -171,6 +173,12 @@
     border: 0; border-radius: var(--radius-control); padding: 0 8px; -webkit-user-select: text; user-select: text; }
   .field:focus { outline: 1px solid var(--accent-select); }
   .field::placeholder { color: var(--text-disabled); }
+  /* Pairing: the six digits Symphony shows, big enough to type at a glance
+     (16 px or more, so iOS doesn't zoom in on it). */
+  .pair { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+  .pair .code { height: 36px; font-family: Mono, ui-monospace, monospace; font-size: 20px; letter-spacing: 4px;
+    text-align: center; }
+  .pair .button { height: 36px; padding: 0 16px; }
   .results { display: flex; flex-direction: column; }
   .hit { display: flex; align-items: center; gap: 8px; height: 34px; width: 100%; padding: 0 10px; background: none;
     border: 0; border-radius: var(--radius-control); text-align: left; }
@@ -178,6 +186,34 @@
   .hit small { font-size: 11px; color: var(--text-secondary); flex: none; }
   .hit.ask, .hit:active { background: var(--accent-select-fill); color: var(--on-accent); }
   .hit.ask small { color: var(--on-accent); }
+
+  /* Drawing (the Draw tab): the frame fills the room between the bars. The
+     stage cancels the page's zoom, so its canvas is in the screen's own
+     pixels and the pen lands exactly where it touches. */
+  body.drawing { overflow: hidden; }
+  body.drawing main { display: none; }
+  .stage { position: fixed; left: 0; right: 0; z-index: 1; background: #000; touch-action: none;
+    top: calc(40px * var(--zoom) + env(safe-area-inset-top));
+    bottom: calc((50px + 44px) * var(--zoom) + env(safe-area-inset-bottom)); }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+  .stage-note { position: absolute; left: 50%; transform: translateX(-50%); top: 8px; z-index: 2;
+    display: flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 999px;
+    background: rgba(14, 15, 17, 0.8); color: var(--text-secondary); font-size: 11px; white-space: nowrap;
+    -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+  .stage-note .icon-button { width: 24px; height: 24px; }
+  .stage-note .icon-button svg { width: 12px; height: 12px; }
+  .stage-note b { color: var(--text-primary); font-weight: 400; }
+  .stage-note.warn { color: var(--accent-time); }
+  .draw-bar { position: fixed; left: 0; right: 0; z-index: 4; height: 44px; display: flex;
+    align-items: center; justify-content: center; gap: 2px; padding: 0 6px;
+    bottom: calc(50px + env(safe-area-inset-bottom) / var(--zoom));
+    background: rgba(14, 15, 17, 0.8); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4); }
+  .draw-bar .icon-button { color: var(--text-secondary); }
+  .draw-bar .icon-button.on { background: var(--accent-select-fill); color: var(--on-accent); }
+  .draw-bar .gap { width: 8px; flex: none; }
+  .chip { width: 24px; height: 24px; border-radius: 12px; border: 0; padding: 0; margin: 0 4px;
+    box-shadow: 0 0 0 1px var(--line-strong); }
 </style>
 </head>
 <body>
@@ -257,6 +293,7 @@
       </div>
     </div>
 
+    <div class="body view hidden" id="tab-draw"></div>
     <div class="body view hidden" id="tab-search">
       <input id="query" class="field" type="search" placeholder="Search tools, actions, colours…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" aria-label="Search">
       <div class="results" id="results"></div>
@@ -278,12 +315,40 @@
   <section class="card hidden" id="help-card">
     <div class="body" style="padding-top: var(--card-pad)">
       <div class="hint" id="help"></div>
-      <div class="row hidden" id="scan-row"><button class="button on" id="scan">Scan the code…</button></div>
+      <div class="pair hidden" id="scan-row">
+        <form class="row" id="pair-form">
+          <input id="pair-code" class="field code" type="text" inputmode="numeric" pattern="[0-9 ]*" maxlength="7"
+            autocomplete="one-time-code" autocorrect="off" spellcheck="false" enterkeyhint="go"
+            placeholder="Code" aria-label="Pairing code">
+          <button class="button on" id="pair" type="submit">Pair</button>
+        </form>
+        <div class="row"><button class="button" id="scan" type="button">Scan the QR code instead…</button></div>
+      </div>
       <input type="file" id="scan-input" accept="image/*" capture="environment" hidden>
     </div>
   </section>
 </main>
+<div class="stage hidden" id="stage">
+  <canvas id="draw-canvas" aria-label="Drawing"></canvas>
+  <div class="stage-note" id="stage-note">
+    <button class="icon-button" id="draw-previous" aria-label="Previous frame"><svg><use href="#i-previous"/></svg></button>
+    <span id="stage-text">–</span>
+    <button class="icon-button" id="draw-next" aria-label="Next frame"><svg><use href="#i-next"/></svg></button>
+  </div>
+</div>
+<div class="draw-bar hidden" id="draw-bar">
+  <button class="icon-button" data-tool="brush" aria-label="Brush"><svg><use href="#i-brush"/></svg></button>
+  <button class="icon-button" data-tool="pencil" aria-label="Pencil"><svg><use href="#i-pencil"/></svg></button>
+  <button class="icon-button" data-tool="eraser" aria-label="Eraser"><svg><use href="#i-eraser"/></svg></button>
+  <button class="icon-button" data-tool="paint" aria-label="Paint"><svg><use href="#i-paint"/></svg></button>
+  <button class="chip" id="draw-colour" aria-label="Colour"></button>
+  <span class="gap"></span>
+  <button class="icon-button" id="draw-undo" aria-label="Undo"><svg><use href="#i-undo"/></svg></button>
+  <button class="icon-button" id="draw-redo" aria-label="Redo"><svg><use href="#i-redo"/></svg></button>
+  <button class="icon-button" id="draw-fit" aria-label="Fit the frame"><svg><use href="#i-fit"/></svg></button>
+</div>
 <nav class="tabbar hidden" id="tabbar" aria-label="Panels">
+  <button class="bar-item" data-tab="draw"><svg><use href="#i-pen"/></svg>Draw</button>
   <button class="bar-item" data-tab="brushes"><svg><use href="#i-brush"/></svg>Brushes</button>
   <button class="bar-item" data-tab="colours"><svg><use href="#i-paint"/></svg>Colours</button>
   <button class="bar-item" data-tab="play"><svg><use href="#i-play"/></svg>Playback</button>

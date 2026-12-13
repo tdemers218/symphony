@@ -51,10 +51,9 @@ Static colours stay the default; everything below is optional.
 
 ## Animation and rigs
 
-- **More motions on pegs**: your own motion written in code like a
-  [code node](nodes.md#code-nodes), and an expression on any function.
-  ([Orbit, Bounce, Pendulum, Spin, Spring, Follow, Look at and Bake are
-  in](animating.md#motions).)
+- **Expressions** on any peg function: a one-line formula instead of
+  keys, like Harmony's expression columns. ([Motions, including your own
+  in code, are in](animating.md#motions).)
 - **Library**: templates and symbols, and drawing substitution by role
   (mouth shapes, hands).
 - **Curve, Envelope and other deformers**.
@@ -111,13 +110,13 @@ with soft, painted light rather than a 3D look. See the
 Phones, tablets and other computers as extra panels over your local
 network, through a web browser: no app, no account, no cloud.
 
-(The tool size, brushes, colours, playback and search are in: see
-[Phones and tablets](workspace.md#phones-and-tablets).)
+(The tool size, brushes, colours, playback, search and drawing are in:
+see [Phones and tablets](workspace.md#phones-and-tablets).)
 
 - Choose which panels each device shows, and move a panel to a device.
-- **Draw on a tablet**: an iPad with Apple Pencil or an Android tablet
-  with S Pen shows the Drawing view, with pressure, and strokes go into
-  the scene on your computer.
+- **More for drawing from a device**: onion skins and the light table on
+  the device, its own brush and layer pickers, and strokes that appear
+  in Symphony while they're drawn.
 
 ## Projects and production
 

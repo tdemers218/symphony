@@ -39,6 +39,8 @@ serde_json = "1"
 tungstenite = "0.30"
 qrcode = { version = "0.14", default-features = false }
 crypto_secretbox = "0.1"
+# Pairing by a typed code: a key both sides agree on that no listener can.
+x25519-dalek = "2"
 base64 = "0.22"
 sha2 = "0.11"
 symphony-assist = { path = "../symphony-assist" }

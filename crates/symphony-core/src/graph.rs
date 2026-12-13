@@ -20,6 +20,7 @@ pub struct NodeId(pub usize);
 /// Transform parameters on a peg. Order: scale and rotate around the
 /// pivot, then translate by position.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "PegFile")]
 pub struct PegParams {
     pub x: Value,
     pub y: Value,
@@ -40,13 +41,62 @@ pub struct PegParams {
     /// connected there.
     #[serde(default, skip_serializing_if = "Follow::is_default")]
     pub follow: Follow,
-    /// Random motion on top (Harmony's Shake and Quake), when on. Boxed:
-    /// most pegs don't shake.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shake: Option<Box<crate::shake::Shake>>,
-    /// Movement it makes by itself (Orbit, Bounce…), on top of its keys.
+    /// Movement it makes by itself (Shake, Orbit, Bounce…), on top of its
+    /// keys.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub motions: Vec<crate::motion::Motion>,
+}
+
+/// A peg as files store it. Scenes from before motions kept a peg's shake
+/// in a field of its own; it loads as the first motion.
+#[derive(Deserialize)]
+struct PegFile {
+    x: Value,
+    y: Value,
+    #[serde(default)]
+    z: Value,
+    rotation: Value,
+    #[serde(default)]
+    tilt: Option<Box<[Value; 2]>>,
+    #[serde(default)]
+    tilt_enabled: bool,
+    #[serde(default)]
+    face_camera: bool,
+    scale_x: Option<Value>,
+    scale_y: Option<Value>,
+    pivot: (f32, f32),
+    #[serde(default)]
+    follow: Follow,
+    #[serde(default)]
+    shake: Option<Box<crate::shake::Shake>>,
+    #[serde(default)]
+    motions: Vec<crate::motion::Motion>,
+}
+
+impl From<PegFile> for PegParams {
+    fn from(f: PegFile) -> Self {
+        let mut motions = f.motions;
+        if let Some(shake) = f.shake {
+            motions.insert(
+                0,
+                crate::motion::Motion::new(crate::motion::MotionKind::Shake(shake)),
+            );
+        }
+        PegParams {
+            x: f.x,
+            y: f.y,
+            z: f.z,
+            rotation: f.rotation,
+            tilt: f.tilt,
+            tilt_enabled: f.tilt_enabled,
+            face_camera: f.face_camera,
+            scale_x: f.scale_x,
+            scale_y: f.scale_y,
+            pivot: f.pivot,
+            follow: f.follow,
+            motions,
+        }
+    }
 }
 
 /// Which parts of a chart's motion a following peg takes. Position always.
@@ -143,16 +193,22 @@ impl PegParams {
         .flatten()
         .chain(self.tilt.iter().flat_map(|angles| angles.iter()))
         .any(|v| v.has_key(frame))
-            || self.shake.as_ref().is_some_and(|s| s.has_key(frame))
             || self.motions.iter().any(|m| m.has_key(frame))
     }
 
-    /// Does it move by itself (a shake or motions)?
+    /// Does it move by itself (any motion on)?
     pub fn moves_by_itself(&self) -> bool {
-        self.shake.is_some() || self.motions.iter().any(|m| m.on)
+        self.motions.iter().any(|m| m.on)
     }
 
-    /// The peg's shake and motions on `frame`, given where its keys and
+    /// Does it shake (the library's Shake)?
+    pub fn shakes(&self) -> bool {
+        self.motions
+            .iter()
+            .any(|m| matches!(m.kind, crate::motion::MotionKind::Shake(_)))
+    }
+
+    /// The peg's motions on `frame`, given where its keys and
     /// chart put it (`placed`): what goes before `placed` (moves and turns
     /// in its parent's space), what goes after (a scale in its own space),
     /// and the depth change. None when it doesn't move by itself.
@@ -169,14 +225,7 @@ impl PegParams {
         }
         let mut total = crate::motion::total(&self.motions, frame);
         total.add(linked);
-        let (mut before, after, mut dz) = total.around(placed, self.pivot);
-        if let Some(shake) = &self.shake {
-            let moved = before.compose(placed).compose(after);
-            let (t, z) = shake.transform(frame, moved.apply(self.pivot.0, self.pivot.1));
-            before = t.compose(before);
-            dz += z;
-        }
-        Some((before, after, dz))
+        Some(total.around(placed, self.pivot))
     }
 }
 
@@ -2262,7 +2311,6 @@ impl Graph {
                 .any(|k| (k.value - before.map_or(1.0, |v| v.at(k.frame))).abs() > 1e-4)
         };
         let mut out = peg.clone();
-        out.shake = None;
         out.motions.clear();
         out.x = Value::Keys(x);
         out.y = Value::Keys(y);
@@ -2673,7 +2721,9 @@ mod tests {
         let (mut g, xs, display, peg) = scene();
         let plain = body_moves(&g.render_commands(display, &xs, 2).unwrap());
         if let Some(NodeKind::Peg(p)) = g.node_mut(peg).map(|n| &mut n.kind) {
-            p.shake = Some(Box::default());
+            p.motions.push(crate::motion::Motion::new(
+                crate::motion::MotionKind::Shake(Box::default()),
+            ));
         }
         let shaken = body_moves(&g.render_commands(display, &xs, 2).unwrap());
         assert_ne!(plain, shaken);
@@ -2687,11 +2737,13 @@ mod tests {
     fn motions_move_the_render_and_bake_to_the_same_keys() {
         let (mut g, xs, display, peg) = scene();
         let plain = body_moves(&g.render_commands(display, &xs, 2).unwrap());
-        let [orbit, bounce, pendulum, _] = crate::motion::Motion::defaults();
+        let [_, orbit, bounce, pendulum, _] = crate::motion::Motion::defaults();
         if let Some(NodeKind::Peg(p)) = g.node_mut(peg).map(|n| &mut n.kind) {
             p.pivot = (5.0, 3.0);
             p.motions = vec![orbit, bounce, pendulum];
-            p.shake = Some(Box::default());
+            p.motions.push(crate::motion::Motion::new(
+                crate::motion::MotionKind::Shake(Box::default()),
+            ));
         }
         // The body is only exposed on frames 1 and 2: read the peg itself.
         let at = |g: &Graph, f| g.eval_transform(peg, f, 0).unwrap().transform;
@@ -2833,6 +2885,27 @@ mod tests {
         assert!(g.carries(b, a));
         let t = g.eval_transform(b, 1, 0).unwrap().transform;
         assert_eq!(t.b, 0.0);
+    }
+
+    /// Scenes saved before motions kept the shake in its own field: it
+    /// loads as the first motion, and saves back as one.
+    #[test]
+    fn an_old_shake_loads_as_a_motion() {
+        let old = r#"{"x":{"Constant":0.0},"y":{"Constant":0.0},"rotation":{"Constant":0.0},
+            "scale_x":null,"scale_y":null,"pivot":[0.0,0.0],
+            "shake":{"style":"Quake","seed":3,"position":[{"Constant":12.0},{"Constant":12.0},{"Constant":0.0}],
+            "rotation":{"Constant":1.0},"frequency":0.5,"octaves":1,"multiplier":0.5,"steps":1,
+            "pivot":[0.0,0.0],"hold":2,"interpolate":false,"move_amplitude":{"Constant":12.0},
+            "axes":[true,true,false],"rotation_amplitude":{"Constant":0.0}},
+            "motions":[{"kind":{"type":"Spin","speed":{"Constant":1.0}}}]}"#;
+        let peg: PegParams = serde_json::from_str(old).unwrap();
+        assert_eq!(peg.motions.len(), 2);
+        let crate::motion::MotionKind::Shake(sh) = &peg.motions[0].kind else {
+            panic!("{:?}", peg.motions[0]);
+        };
+        assert_eq!((sh.seed, sh.hold), (3, 2));
+        let again: PegParams = serde_json::from_str(&serde_json::to_string(&peg).unwrap()).unwrap();
+        assert_eq!(again, peg);
     }
 
     #[test]

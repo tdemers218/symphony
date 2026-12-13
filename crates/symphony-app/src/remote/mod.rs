@@ -10,12 +10,13 @@
 //! "Connect device" in search). The interface thread only reads a channel
 //! and, while a device listens, sends what changed.
 
+pub mod draw;
 pub mod panels;
 pub mod seal;
 mod server;
 
 use std::collections::{HashMap, HashSet};
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
@@ -75,6 +76,12 @@ pub struct Remote {
     sent: HashMap<(String, String), u64>,
     /// The last thing refused or gone wrong, with when.
     pub notice: Option<(String, Instant)>,
+    /// Wakes the interface from other threads (a repaint).
+    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The frame as a picture, for devices drawing.
+    feed: draw::Feed,
+    /// Strokes in progress from devices, one per device.
+    pens: HashMap<String, draw::DevicePen>,
 }
 
 impl Remote {
@@ -98,6 +105,12 @@ impl Remote {
         self.connected.contains_key(id)
     }
 
+    /// This server by the computer's local name, once known.
+    pub fn home(&self) -> Option<String> {
+        let (shared, _) = self.server.as_ref()?;
+        shared.home.lock().ok()?.clone()
+    }
+
     /// Start listening on the local network. `wake` is called from the
     /// network threads whenever a device sends something (a repaint).
     pub fn start(&mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Result<SocketAddr, String> {
@@ -108,6 +121,17 @@ impl Remote {
             "This computer isn't on a network. Join the same Wi-Fi as your phone and try again.",
         )?;
         self.start_on(ip, PORT, wake)
+    }
+
+    /// Listen as Symphony opens, for paired devices to come back to. Only
+    /// on the usual port: when another Symphony already has it, that one
+    /// keeps the devices (two would split them, and a Home Screen icon
+    /// would lead to whichever opened first).
+    pub fn start_at_launch(&mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Result<(), String> {
+        if std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, PORT)).is_err() {
+            return Ok(());
+        }
+        self.start(wake).map(|_| ())
     }
 
     fn start_on(
@@ -122,6 +146,7 @@ impl Remote {
             .filter_map(|d| Some((d.id.clone(), d.key()?)))
             .collect();
         let (tx, rx) = std::sync::mpsc::channel();
+        self.wake = Some(wake.clone());
         let shared = server::start(ip, port, keys, server::Events { tx, wake })?;
         let address = shared.address;
         self.server = Some((shared, rx));
@@ -153,10 +178,18 @@ impl Remote {
         *shared.offer.lock().ok()? = Some(server::Offer {
             code,
             key,
+            digits: seal::digits(),
             made: Instant::now(),
             used: false,
         });
         Some(link)
+    }
+
+    /// The six digits to type on a device, while the code is unused.
+    pub fn digits(&self) -> Option<String> {
+        let (shared, _) = self.server.as_ref()?;
+        let offer = shared.offer.lock().ok()?;
+        offer.as_ref().filter(|o| !o.used).map(|o| o.digits.clone())
     }
 
     /// The pairing code's time left, if one is showing and unused.
@@ -210,6 +243,11 @@ impl Remote {
                     }
                 }
                 server::Event::Gone { id } => {
+                    // A stroke cut off mid-way is dropped, never left half
+                    // drawn.
+                    if let Some(mut pen) = self.pens.remove(&id) {
+                        pen.act(s, &serde_json::json!({ "t": "cancel" }));
+                    }
                     self.connected.remove(&id);
                     self.sent.retain(|(d, _), _| *d != id);
                 }
@@ -228,8 +266,13 @@ impl Remote {
                         s.scale_tool_size(|_| value as f32);
                     }
                 }
-                server::Event::Act { panel, action } => {
-                    if let Some(cmd) = panels::act(&panel, &action, s, presets) {
+                server::Event::Act { id, panel, action } => {
+                    let cmd = if panel == panels::DRAW {
+                        self.pens.entry(id).or_default().act(s, &action)
+                    } else {
+                        panels::act(&panel, &action, s, presets)
+                    };
+                    if let Some(cmd) = cmd {
                         out.push(Request::Command(cmd));
                     }
                 }
@@ -255,10 +298,11 @@ impl Remote {
         if self.connected.is_empty() {
             return;
         }
+        self.publish_draw(c.s);
         let mut made: HashMap<&str, Option<(u64, serde_json::Value)>> = HashMap::new();
         for (id, (to, subscribed)) in &self.connected {
             for panel in panels::ALL {
-                if !subscribed.contains(panel) {
+                if !subscribed.contains(panel) || panel == panels::DRAW {
                     continue;
                 }
                 let Some((fingerprint, state)) =
@@ -277,6 +321,53 @@ impl Remote {
                 });
                 if to.send(message.to_string()).is_ok() {
                     self.sent.insert(key, *fingerprint);
+                }
+            }
+        }
+    }
+
+    /// The Draw panel: its state when it changes, with the frame's
+    /// picture only when the device hasn't had it yet.
+    fn publish_draw(&mut self, s: &Session) {
+        let drawing = self
+            .connected
+            .values()
+            .any(|(_, subscribed)| subscribed.contains(panels::DRAW));
+        if !drawing {
+            return;
+        }
+        if let Some(wake) = &self.wake {
+            self.feed.update(s, wake);
+        }
+        let state = draw::state(s);
+        let meta = panels::fingerprint(&state.to_string());
+        let picture = self.feed.shown.clone();
+        for (id, (to, subscribed)) in &self.connected {
+            if !subscribed.contains(panels::DRAW) {
+                continue;
+            }
+            let key = (id.clone(), panels::DRAW.to_owned());
+            let image_key = (id.clone(), "draw-picture".to_owned());
+            let new_picture = picture
+                .as_ref()
+                .filter(|(k, ..)| self.sent.get(&image_key) != Some(k));
+            if self.sent.get(&key) == Some(&meta) && new_picture.is_none() {
+                continue;
+            }
+            let mut state = state.clone();
+            if let Some((_, rev, jpeg)) = new_picture {
+                state["picture"] = serde_json::Value::String(jpeg.to_string());
+                state["picture_rev"] = (*rev).into();
+            }
+            let message = serde_json::json!({
+                "kind": "snapshot",
+                "panel": panels::DRAW,
+                "state": state,
+            });
+            if to.send(message.to_string()).is_ok() {
+                self.sent.insert(key, meta);
+                if let Some((k, ..)) = new_picture {
+                    self.sent.insert(image_key, *k);
                 }
             }
         }
@@ -358,6 +449,38 @@ mod tests {
                 r#"{"kind":"hello","seq":1,"name":"Test phone"}"#,
             );
             phone.seq = 1;
+            let welcome = phone.read()?;
+            phone.id = welcome["device"].as_str().map(str::to_owned);
+            Some(phone)
+        }
+
+        /// Pair as the page does with typed digits (app.js pairByCode).
+        fn pair_typed(addr: SocketAddr, digits: &str) -> Option<Phone> {
+            let mut ws = Self::connect(addr, &format!("http://{addr}"))?;
+            let (secret, public) = seal::key_pair();
+            let opening = serde_json::json!({ "x": seal::to_b64(&public) }).to_string();
+            ws.send(tungstenite::Message::text(opening)).ok()?;
+            let answer = loop {
+                match ws.read().ok()? {
+                    tungstenite::Message::Text(t) => break t,
+                    tungstenite::Message::Close(_) => return None,
+                    _ => continue,
+                }
+            };
+            let answer: serde_json::Value = serde_json::from_str(answer.as_str()).ok()?;
+            let theirs: [u8; 32] = seal::from_b64(answer["x"].as_str()?)?.try_into().ok()?;
+            let shared = secret.diffie_hellman(&x25519_dalek::PublicKey::from(theirs));
+            let key = seal::derive(shared.as_bytes(), &public, &theirs);
+            let mut phone = Phone {
+                ws,
+                key,
+                id: None,
+                seq: 1,
+            };
+            let hello = serde_json::json!({
+                "kind": "hello", "seq": 1, "name": "Typed phone", "code": digits,
+            });
+            phone.send_with_code(None, &hello.to_string());
             let welcome = phone.read()?;
             phone.id = welcome["device"].as_str().map(str::to_owned);
             Some(phone)
@@ -466,6 +589,78 @@ mod tests {
         pump(&mut r, &mut s, |r, _| r.notice.is_some());
         assert!(r.notice.is_some());
         assert_eq!(r.devices.len(), 1);
+        r.stop();
+    }
+
+    /// Typing the six digits pairs too: wrong digits don't, the right
+    /// ones work once, and the agreed key is the device's from then on.
+    #[test]
+    fn typed_digits_pair_once() {
+        let mut r = local();
+        let mut s = Session::new_scene();
+        let addr = r.address().unwrap();
+        r.new_code().unwrap();
+        let digits = r.digits().expect("digits show with the code");
+        let wrong = if digits == "000000" {
+            "000001"
+        } else {
+            "000000"
+        };
+        assert!(Phone::pair_typed(addr, wrong).is_none());
+        let spaced = format!("{} {}", &digits[..3], &digits[3..]);
+        let mut phone = Phone::pair_typed(addr, &spaced).expect("pairs");
+        assert!(Phone::pair_typed(addr, &digits).is_none(), "works once");
+        assert_eq!(r.digits(), None);
+        pump(&mut r, &mut s, |r, _| {
+            r.devices.len() == 1 && !r.connected.is_empty()
+        });
+        assert_eq!(r.devices.len(), 1);
+        assert_eq!(r.devices[0].name, "Typed phone");
+        // Back again with the agreed key, as a paired device.
+        let ws = Phone::connect(addr, &format!("http://{addr}")).unwrap();
+        let mut again = Phone {
+            ws,
+            key: phone.key,
+            id: phone.id.clone(),
+            seq: 10,
+        };
+        again.send_with_code(None, r#"{"kind":"hello","seq":11,"name":"Typed phone"}"#);
+        assert_eq!(again.read().expect("welcomed")["kind"], "welcome");
+        phone.send(serde_json::json!({"kind":"ping"}));
+        r.stop();
+    }
+
+    /// The page can also come from the computer's local name, which
+    /// stays when its address changes; the welcome says what it is.
+    #[test]
+    fn a_page_at_the_computers_name_connects_too() {
+        let mut r = local();
+        let mut s = Session::new_scene();
+        let addr = r.address().unwrap();
+        let start = Instant::now();
+        while r.home().is_none() && start.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let Some(home) = r.home() else {
+            // No local name on this machine (some CI runners): nothing to check.
+            r.stop();
+            return;
+        };
+        assert!(home.ends_with(&format!(".local:{}", addr.port())), "{home}");
+        let link = r.new_code().unwrap();
+        let mut phone = Phone::pair(addr, &link).expect("pairs");
+        pump(&mut r, &mut s, |r, _| !r.connected.is_empty());
+        let ws = Phone::connect(addr, &home).expect("the name's origin is let in");
+        let mut again = Phone {
+            ws,
+            key: phone.key,
+            id: phone.id.clone(),
+            seq: 100,
+        };
+        again.send_with_code(None, r#"{"kind":"hello","seq":101,"name":"Test phone"}"#);
+        let welcome = again.read().expect("welcomed");
+        assert_eq!(welcome["home"].as_str(), Some(home.as_str()));
+        phone.send(serde_json::json!({"kind":"ping"}));
         r.stop();
     }
 

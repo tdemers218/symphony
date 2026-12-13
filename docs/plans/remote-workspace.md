@@ -86,7 +86,7 @@ The server starts only when you ask for it. "Let trusted devices reconnect when 
 ## Security
 
 - **Explicit start.** The server binds only to the local network address, never `0.0.0.0` on all interfaces, and never sets up port forwarding.
-- **Pairing codes** are 128-bit random, single use, and expire after 2 minutes. More than 10 bad attempts a minute close pairing until a new code is shown.
+- **Pairing codes** are 128-bit random, single use, and expire after 2 minutes. More than 10 bad attempts a minute close pairing until a new code is shown. (Typed six-digit codes came later, with a key agreed over X25519: see "Pairing by typed code" below.)
 - **Device secrets** are random and stored hashed on the desktop. Forgetting a device closes its socket at once.
 - **WebSocket checks:** the `Origin` must be the page Symphony served, and the first message must be a valid sealed `hello`, or the socket closes. Limits:
   - 8 sockets;
@@ -187,6 +187,7 @@ All are small, pure Rust and GPL-compatible:
 - TweetNaCl-js 1.0.3 (public domain), bundled in the page.
 - Later: jsQR 1.4.0 (Apache-2.0), bundled and loaded only when the page
   scans a code from a photo.
+- Later: `x25519-dalek` (BSD-3-Clause), for pairing by typed code.
 
 ## Milestone 1 as built (2026-11-29)
 
@@ -278,6 +279,97 @@ icon saves that address, and opened as a web app the page reads it and
 tidies the address. There's no manifest on purpose: a manifest's
 `start_url` replaces the address iOS saves. Not yet checked on a real
 iPhone: that iOS keeps the fragment in the icon's address.
+
+## Milestone 4 as built: drawing from any device (2026-12-12)
+
+Tristan's addition: not only tablets with pens, but any device that
+opens the page (phones with a finger, another computer with a mouse).
+
+- **No vector sync yet.** The desktop renders the current frame
+  (`remote/draw.rs`, `Feed`) off the interface thread whenever
+  `History::revision` (new), the frame or the art layer changes, one
+  render at a time, as a JPEG up to 1600 px, and sends it only to devices
+  that haven't had it. That shows exactly what Symphony shows, textured
+  brushes included, without porting the renderer; vector data stays the
+  later option.
+- **Strokes** arrive as samples in scene units with the device's scale
+  (`px`), and `DevicePen` runs them through the same steps as the Camera
+  view: pressure curve, Smoother with stabilization, stencil, stroke
+  detail, `commit_stroke` or `paint_stroke`; erasing uses `Session::erase`
+  with discs along the path; Paint fills. One `DevicePen` per device; a
+  device that drops mid-stroke cancels its stroke.
+- **The page** draws the stroke itself at once and keeps it until a
+  picture made at a later revision arrives. Its stage cancels the page's
+  CSS zoom so the canvas is in screen pixels. Pen draws (eraser end
+  erases); once a pen has been seen, fingers only navigate; otherwise one
+  finger draws, and a second finger within 300 ms turns the stroke into
+  a gesture. Two- and three-finger taps undo and redo.
+- `scripts/remote-browser.sh` draws a finger stroke in headless Chrome
+  and checks Symphony's undo names it, then undoes with a two-finger tap,
+  and screenshots phone and tablet sizes.
+
+Still to check on real devices: Apple Pencil pressure and tilt in Safari,
+S Pen in Chrome, and that the stage's zoom cancelling lands the pen
+exactly under the tip in Safari.
+
+### Reconnecting without scanning (2026-12-12)
+
+Tristan: having to scan every time is the pain, and the page's scanner
+reads badly. Two causes: Symphony only listened after **Start** (which
+also made a new code), and the page's pairing is kept per address, which
+DHCP can change.
+
+- Symphony listens at launch when it has paired devices, unless the
+  artist pressed **Stop** (`devices_stopped`, saved). No code is made.
+- The welcome carries `home`, `http://name.local:port` (macOS
+  `scutil --get LocalHostName`, lowercased as browsers write it). The
+  page checks the name answers (a no-cors fetch of the icon, 2.5 s) and
+  moves there with its pairing in the fragment, then tidies the address.
+  A Home Screen app doesn't move (iOS would open Safari).
+- A name can lead to any of the computer's addresses (Wi-Fi and
+  Ethernet), so the server listens on every IPv4 address and drops
+  connections from outside private, link-local and loopback ranges;
+  sockets are let in from the QR code's address, the name, or another
+  private address on the port. A port another program holds on the main
+  address is skipped (macOS lets a wildcard bind share it).
+- The page's CSP allows the socket back to the Host it was served from
+  and to the name.
+
+Not yet checked on real devices: iPhone Safari resolving the name and
+following the move; Android Chrome, which may not resolve `.local` and
+then stays on the address.
+
+### Pairing by typed code (2026-12-13)
+
+On his iPhone, the Home Screen icon opened disconnected and the Draw tab
+was missing. The icon gets storage of its own, so it needs a pairing of
+its own. The Draw tab was missing because a page left open from before
+the update kept running the old script. Two copies of Symphony were also
+open, on ports 7313 and 7314, splitting the devices between them. He
+asked for a code to type instead of scanning.
+
+- Preferences → Devices shows the address to open (the name, else the
+  IP) and six digits, large; the QR code folds under **Or scan a QR
+  code**. Codes last 5 minutes (was 2) and are used once.
+- The page opens with `{x: public key}` (X25519, TweetNaCl
+  `nacl.box.keyPair`), and Symphony answers with its own. Both make the
+  key as SHA-512("symphony pairing" ‖ shared ‖ device key ‖ Symphony's
+  key), first 32 bytes (`seal::agree`, app.js `agree`; a test pins the
+  two together). The hello, sealed with that key, carries the digits.
+  Wrong digits count toward the 10-a-minute limit. That key is the
+  device's key from then on. A passive listener can't learn it. An
+  active attacker on the network at that moment could, but the same
+  attacker could already swap the plain-HTTP page, so the trust model is
+  unchanged.
+- The page pairs on the sixth digit (`autocomplete="one-time-code"`,
+  numeric keypad). Scanning stays as the second choice.
+- The welcome carries `page`, a hash of the page and its scripts. A page
+  that hears a different one reloads, once per version.
+- At launch Symphony listens only if the usual port is free on every
+  address. A second copy stays quiet instead of taking 7314.
+- The browser test now pairs by typing (a wrong code first), checks the
+  Draw tab shows, and then checks that a photo of the used QR code is
+  refused.
 
 ### Scanning from the page, and a native feel (2026-12-11)
 

@@ -83,9 +83,9 @@ and shows where they are.
   bitmap art on separate bitmap layers.
 - **Smart rigs**: Locked anchors that keep feet planted, Aim targets,
   two-bone smart joints and stretchy bones. See [Rigs](rigging.md).
-- **Motions on pegs**: Orbit, Bounce with squash, Pendulum, Spin, Spring
-  follow-through, Follow and Look at, keyable and combined, and **Bake to
-  keys**. See
+- **Motions on pegs**: Shake, Orbit, Bounce with squash, Pendulum, Spin, Spring
+  follow-through, Follow, Look at and your own written in code, keyable
+  and combined, and **Bake to keys**. See
   [Motions](animating.md#motions).
 - **Code nodes**: write your own effect in a GLSL-like language, with
   keyable settings, a panel laid out by its comments and handles on the
@@ -96,7 +96,9 @@ and shows where they are.
 - The **Colour Lab** (light a colour to find its shades and blend
   recipes) and **dynamic colours** that change as you paint. See
   [Colour](colour.md#colour-lab).
-- **Phones and tablets as extra panels** over your own network: brushes,
+- **Draw from a tablet or phone** over your own network, with the pen's
+  pressure, into the open scene, and **phones and tablets as extra
+  panels**: brushes,
   colours, playback and search. See
   [Phones and tablets](workspace.md#phones-and-tablets).
 - **Time-lapse**: replay and export how a scene was made. See

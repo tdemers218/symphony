@@ -1,10 +1,10 @@
 // scripts/remote-browser.sh: drives real headless Chrome, at iPhone size,
-// through the DevTools protocol. It pairs with the link, then uses each
+// through the DevTools protocol. It pairs by typing the digits, then uses each
 // panel the way a thumb would and checks that Symphony answered: what a
 // panel shows always comes back from the desktop, so a change that shows
 // up is a change Symphony made.
 import fs from "node:fs";
-const [port, link, out] = process.argv.slice(2);
+const [port, link, out, digits] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let targets;
 for (let i = 0; i < 50; i++) {
@@ -21,6 +21,10 @@ ws.onmessage = (e) => {
   if (m.method === "Runtime.exceptionThrown") { failed++; logs.push("EXCEPTION: " + JSON.stringify(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text)); }
   if (m.method === "Log.entryAdded") logs.push("log: " + m.params.entry.text);
 };
+// A crash still writes what happened so far.
+const bail = (e) => { fs.writeFileSync(`${out}/log.txt`, logs.join("\n") + "\nCRASH: " + (e?.stack ?? e) + "\n"); process.exit(1); };
+process.on("uncaughtException", bail);
+process.on("unhandledRejection", bail);
 const call = (method, params = {}) => new Promise((r) => { const n = ++id; waiting[n] = r; ws.send(JSON.stringify({ id: n, method, params })); });
 const js = async (expr) => (await call("Runtime.evaluate", { expression: expr, returnByValue: true })).result?.result?.value;
 const shot = async (name) => {
@@ -36,14 +40,24 @@ await call("Runtime.enable"); await call("Log.enable"); await call("Page.enable"
 await call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
 await call("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" });
 await call("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-// Not paired yet: the page itself scans the code, from a photo (live
-// camera needs HTTPS). Symphony saved its QR code as a picture to "photograph".
+// Not paired yet: type the six digits Symphony shows. A wrong code first.
 await call("Page.navigate", { url: new URL(link).origin + "/" });
-check("unpaired, it offers to scan", await until(`document.getElementById("status").textContent === "Not paired" && !document.getElementById("scan-row").classList.contains("hidden")`));
-const doc = await call("DOM.getDocument");
-const input = await call("DOM.querySelector", { nodeId: doc.result.root.nodeId, selector: "#scan-input" });
-await call("DOM.setFileInputFiles", { nodeId: input.result.nodeId, files: [fs.realpathSync(`${out}/qr.png`)] });
-check("pairs from a photo of the code", await until(`document.getElementById("status").textContent === "Connected"`, 8000));
+check("unpaired, it asks for the code", await until(`document.getElementById("status").textContent === "Not paired" && !document.getElementById("scan-row").classList.contains("hidden")`));
+await shot("0-pair");
+const type = async (code) => {
+  await js(`(() => { const e = document.getElementById("pair-code"); e.value = ""; e.focus(); })()`);
+  await call("Input.insertText", { text: code });
+};
+await type(digits === "000000" ? "111111" : "000000");
+check("a wrong code is refused", await until(`document.getElementById("status").textContent === "Pairing failed" && !document.getElementById("scan-row").classList.contains("hidden")`));
+await type(digits.slice(0, 3) + " " + digits.slice(3));
+check("pairs by typing the code", await until(`document.getElementById("status").textContent === "Connected"`, 8000), digits);
+check("the draw tab shows", await js(`!!document.querySelector('[data-tab="draw"]') && document.querySelector('[data-tab="draw"]').getBoundingClientRect().width > 0`));
+// Once connected, the page moves to the computer's local name (it stays
+// when the address changes) and reconnects there without a code.
+const named = await until(`location.hostname.endsWith(".local") && document.getElementById("status").textContent === "Connected"`, 8000);
+check("moves to the computer's name and reconnects", named, await js("location.href"));
+check("the move leaves no key in the address", !(await js("location.href")).includes("#"));
 await until(`document.querySelectorAll(".preset").length > 0`);
 
 // Tool size.
@@ -126,6 +140,33 @@ await tap(".hit");
 check("asks before deleting", (await text(".hit small")) === "Tap again");
 await shot("4-search");
 
+// Draw: the frame arrives as a picture, a finger stroke lands in
+// Symphony (its undo names it), and a two-finger tap undoes it.
+await tap("[data-tab=draw]");
+const centre = `(() => { const c = document.getElementById("draw-canvas"); if (c.width < 10) return null; const d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return [d[0], d[1], d[2]]; })()`;
+check("shows the frame", await until(`(${centre}) !== null && (${centre})[0] > 100`, 8000), JSON.stringify(await js(centre)));
+const [bx, by, bw, bh] = await js(`(() => { const r = document.getElementById("draw-canvas").getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
+const onStage = (fx, fy) => ({ x: bx + bw * fx, y: by + bh * fy });
+await call("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [onStage(0.3, 0.45)] });
+for (let i = 1; i <= 12; i++) {
+  await call("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [onStage(0.3 + i * 0.03, 0.45 + Math.sin(i / 2) * 0.05)] });
+  await sleep(16);
+}
+await call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+check("a finger stroke lands in Symphony", await until(`document.getElementById("draw-undo").title === "Undo Brush stroke"`, 4000), await js(`document.getElementById("draw-undo").title`));
+await sleep(1200);
+await shot("7-draw");
+await call("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [onStage(0.4, 0.5), onStage(0.6, 0.5)] });
+await sleep(60);
+await call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+check("a two-finger tap undoes", await until(`document.getElementById("draw-undo").title !== "Undo Brush stroke"`), await js(`document.getElementById("draw-undo").title`));
+// The same page on a tablet.
+await call("Emulation.setDeviceMetricsOverride", { width: 1024, height: 1366, deviceScaleFactor: 2, mobile: true });
+await sleep(800);
+await shot("8-draw-tablet");
+await call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
+await sleep(300);
+
 // Brushes again: the preset still reads as unchanged.
 await tap("[data-tab=brushes]");
 check("the preset stays unchanged", (await text("#brushes-note")) === "", await text("#brushes-note"));
@@ -159,9 +200,18 @@ await sleep(300);
 await call("Page.navigate", { url: home });
 check("the Home Screen link reconnects with empty storage", await until(`document.getElementById("status").textContent === "Connected"`));
 
-// The link the code holds was used by the scan: opening it now pairs no
-// more, takes the key out of the address bar, and offers to scan anew.
+// The code was used by typing: a photo of its QR code now reads, but
+// pairs no more.
 await js("localStorage.clear()");
+await call("Page.navigate", { url: "about:blank" });
+await sleep(300);
+await call("Page.navigate", { url: new URL(link).origin + "/" });
+await until(`!document.getElementById("scan-row").classList.contains("hidden")`);
+const doc = await call("DOM.getDocument");
+const input = await call("DOM.querySelector", { nodeId: doc.result.root.nodeId, selector: "#scan-input" });
+await call("DOM.setFileInputFiles", { nodeId: input.result.nodeId, files: [fs.realpathSync(`${out}/qr.png`)] });
+check("a photo of a used code reads, and is refused", await until(`document.getElementById("status").textContent === "Pairing failed"`, 8000), await text("#status"));
+// Its link opened directly: refused too, and the key leaves the address.
 await call("Page.navigate", { url: "about:blank" });
 await sleep(300);
 await call("Page.navigate", { url: link });

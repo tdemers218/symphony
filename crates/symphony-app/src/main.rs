@@ -206,6 +206,9 @@ struct Saved {
     /// Phones and tablets paired for the remote workspace.
     #[serde(default)]
     devices: Vec<remote::TrustedDevice>,
+    /// Stopped in Preferences → Devices: don't listen for them at launch.
+    #[serde(default)]
+    devices_stopped: bool,
     #[serde(default)]
     pressure_gamma: Option<f32>,
     /// Brush size cursor, on by default (Tristan: the size preview is
@@ -351,6 +354,8 @@ struct SymphonyApp {
     extras_browser: extras::Browser,
     /// Phones and tablets as extra panels (Preferences → Devices).
     remote: remote::Remote,
+    /// Devices were stopped in Preferences: don't listen at launch.
+    devices_stopped: bool,
     /// The pairing link the Devices page shows as a QR code.
     pairing: Option<(String, egui::TextureHandle)>,
     pen: Option<PenInput>,
@@ -862,6 +867,21 @@ impl SymphonyApp {
             .as_ref()
             .map(|s| s.devices.clone())
             .unwrap_or_default();
+        let devices_stopped = saved.as_ref().is_some_and(|s| s.devices_stopped);
+        let mut remote = remote::Remote::with_devices(saved_devices);
+        // Paired devices reconnect by themselves: listen from the start,
+        // unless the artist stopped it. Never in screenshot or test runs.
+        if !devices_stopped
+            && !remote.devices.is_empty()
+            && std::env::var_os("SYMPHONY_SCREENSHOT").is_none()
+        {
+            let waker = cc.egui_ctx.clone();
+            if let Err(e) =
+                remote.start_at_launch(std::sync::Arc::new(move || waker.request_repaint()))
+            {
+                remote.notice = Some((e, std::time::Instant::now()));
+            }
+        }
         if let Some(file) = saved.as_ref().and_then(|s| s.depth_model.clone()) {
             symphony_assist::choose_depth(&file);
         }
@@ -1073,7 +1093,7 @@ impl SymphonyApp {
                         s.fit_tool_to_context();
                     }
                     if mode != "spotlight" {
-                        s.code_editor = Some(code);
+                        s.code_editor = Some(session::CodeTarget::Node(code));
                     }
                 }
             }
@@ -1081,21 +1101,35 @@ impl SymphonyApp {
             // the selected layer, selected, on a frame mid-hop.
             if std::env::var_os("SYMPHONY_SHOT_MOTION").is_some() {
                 if let Some(node) = s.doc.layers.get(s.selected).map(|l| l.node) {
-                    let mut kind = views::node::motion_pegs().nth(1).expect("Bounce");
+                    let mut kind = views::node::motion_pegs().nth(2).expect("Bounce");
                     // =linked: a Spring and a Look at instead.
                     let linked = std::env::var("SYMPHONY_SHOT_MOTION").is_ok_and(|v| v == "linked");
                     if let symphony_core::graph::NodeKind::Peg(p) = &mut kind {
                         use symphony_core::motion::Motion;
-                        if linked {
+                        let mode = std::env::var("SYMPHONY_SHOT_MOTION").unwrap_or_default();
+                        // =code: the Float example as a Code motion, its code open.
+                        if mode == "code" {
+                            let mut m = Motion::code();
+                            if let symphony_core::motion::MotionKind::Code(c) = &mut m.kind {
+                                c.source = symphony_code::MOTION_EXAMPLES[1].1.to_owned();
+                            }
+                            p.motions = vec![m];
+                        // =shake: a Shake and a Bounce.
+                        } else if mode == "shake" {
+                            p.motions.insert(0, Motion::defaults()[0].clone());
+                        } else if linked {
                             let [spring, _, look] = Motion::linked_defaults();
                             p.motions = vec![spring, look];
                         } else {
-                            p.motions.push(Motion::defaults()[2].clone());
+                            p.motions.push(Motion::defaults()[3].clone());
                         }
                     }
                     views::node::insert_near(&mut s, node, kind);
                     if let Some(peg) = s.doc.graph.input(node, 0) {
                         s.select_graph_node(peg, false);
+                        if std::env::var("SYMPHONY_SHOT_MOTION").is_ok_and(|v| v == "code") {
+                            s.code_editor = Some(session::CodeTarget::Motion(peg, 0));
+                        }
                     }
                     s.frame = 5;
                 }
@@ -1391,7 +1425,8 @@ impl SymphonyApp {
             models: panels::Models::default(),
             extras: extras::installed(),
             extras_browser: extras::Browser::default(),
-            remote: remote::Remote::with_devices(saved_devices),
+            remote,
+            devices_stopped,
             pairing: None,
             pen,
             pen_backlog: Vec::new(),
@@ -3286,6 +3321,9 @@ impl SymphonyApp {
                     }
                 }
                 println!("Pairing link: {link}");
+                if let Some(digits) = self.remote.digits() {
+                    println!("Pairing digits: {digits}");
+                }
             }
             let texture = qr_texture(ctx, &link);
             self.pairing = Some((link, texture));
@@ -3313,29 +3351,83 @@ impl SymphonyApp {
                 if ui.button("Stop").clicked() {
                     self.remote.stop();
                     self.pairing = None;
+                    self.devices_stopped = true;
                 }
             });
         } else if symphony_ui::widgets::primary_button(ui, "Start", true).clicked() {
+            self.devices_stopped = false;
             self.start_pairing(ui.ctx());
+        }
+        if self.remote.running() && !self.remote.devices.is_empty() {
+            hint(
+                ui,
+                &match self.remote.home() {
+                    Some(home) => format!(
+                        "Paired devices reconnect by themselves while Symphony is open: open \
+                         {home} on them (or their Home Screen icon). No need to pair again."
+                    ),
+                    None => "Paired devices reconnect by themselves while Symphony is open. No need to pair \
+                         again."
+                        .to_owned(),
+                },
+            );
         }
         if self.remote.running() {
             ui.add_space(8.0);
             match (&self.pairing, self.remote.code_left()) {
                 (Some((link, texture)), Some(left)) => {
-                    ui.label("Scan with the phone's camera:");
-                    ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(220.0, 220.0)));
+                    // Type the code (the usual way), or scan it.
+                    let page = self
+                        .remote
+                        .home()
+                        .or_else(|| self.remote.address().map(|a| a.to_string()))
+                        .unwrap_or_default();
+                    let page = page.trim_start_matches("http://").to_owned();
+                    ui.label("On the phone or tablet, open this in the browser:");
                     ui.add(
-                        egui::Label::new(egui::RichText::new(link).monospace().small())
+                        egui::Label::new(egui::RichText::new(&page).monospace().strong())
                             .selectable(true),
                     );
+                    if let Some(digits) = self.remote.digits() {
+                        ui.add_space(6.0);
+                        ui.label("Then type this code:");
+                        let (a, b) = digits.split_at(digits.len() / 2);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!("{a} {b}"))
+                                    .monospace()
+                                    .size(28.0)
+                                    .color(theme::TEXT_PRIMARY),
+                            )
+                            .selectable(true),
+                        );
+                    }
                     hint(
                         ui,
                         &format!(
-                            "Works once, for {} s more. The link carries the key that encrypts \
-                             everything, so only show it to your own devices.",
-                            left.as_secs()
+                            "Works once, for {}:{:02} more. Only show it to your own devices.",
+                            left.as_secs() / 60,
+                            left.as_secs() % 60
                         ),
                     );
+                    ui.add_space(8.0);
+                    egui::CollapsingHeader::new("Or scan a QR code")
+                        .id_salt("pairing-qr")
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Image::new(texture)
+                                    .fit_to_exact_size(egui::vec2(180.0, 180.0)),
+                            );
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(link).monospace().small())
+                                    .selectable(true),
+                            );
+                            hint(
+                                ui,
+                                "Scan with the phone's camera app. The link carries the key \
+                                 that encrypts everything.",
+                            );
+                        });
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_secs(1));
                 }
@@ -3377,10 +3469,10 @@ impl SymphonyApp {
         ui.add_space(12.0);
         hint(
             ui,
-            "Messages are encrypted with a key that only travels inside the QR code. The \
-             page itself loads over plain HTTP, so someone already attacking your network \
-             at that moment could change it: pair on networks you trust. A device stays \
-             paired until you forget it; if this computer's address changes, scan again.",
+            "Messages are encrypted. A typed code agrees on a key that nobody listening can \
+             work out; a QR code carries one. The page itself loads over plain HTTP, so \
+             someone already attacking your network at that moment could change it: pair on \
+             networks you trust. A device stays paired until you forget it.",
         );
     }
 
@@ -3846,12 +3938,13 @@ impl SymphonyApp {
                     "node create insert effect time posterize twos threes hold step stutter \
                      offset delay retime"
                 }
-                NodeKind::Peg(p) if p.shake.is_some() => {
-                    "node create shake quake camera shake impact jitter vibrate tremble wiggle"
-                }
-                NodeKind::Peg(p) if p.motions.first().is_some_and(|m| !m.is_linked()) => {
+                NodeKind::Peg(p) if !p.motions.is_empty() && name != "Peg" => {
                     use symphony_core::motion::MotionKind;
                     match p.motions[0].kind {
+                        MotionKind::Shake(_) => {
+                            "node create motion peg shake quake camera shake impact jitter \
+                             vibrate tremble wiggle"
+                        }
                         MotionKind::Orbit { .. } => {
                             "node create motion peg orbit circle round ellipse loop cycle"
                         }
@@ -4266,7 +4359,7 @@ impl SymphonyApp {
             (
                 "Connect device",
                 Setting::ConnectDevice,
-                "phone tablet ipad iphone android remote wireless wifi qr second screen pair",
+                "phone tablet ipad iphone android remote wireless wifi qr code second screen pair pairing",
             ),
             (
                 "Harmony shortcut profile",
@@ -5633,6 +5726,7 @@ impl eframe::App for SymphonyApp {
             use_no_ai: self.use_no_ai,
             depth_model: Some(symphony_assist::depth_model().file.to_owned()),
             devices: self.remote.devices.clone(),
+            devices_stopped: self.devices_stopped,
             pressure_gamma: Some(self.s.pressure_gamma),
             brush_size_cursor: self.s.brush_size_cursor,
             overlay_underlay: self.s.overlay_underlay,
