@@ -181,19 +181,50 @@ the key.
 
 The **Camera** node is what the Camera view and exports show.
 
-- **Field of view**: double-click **Camera** in the Node view. Presets are
-  **Tight** (35°), **Standard** (60°) and **Wide** (90°), with a slider
-  for anything in between. Click or drag a slider, then press `Left` or
+- **Field of view**: double-click **Camera** in the Node view and set the
+  **Focal length** (see [Lenses](#lenses)), or open **Field of view** for
+  **Tight** (35°), **Standard** (60°) and **Wide** (90°) and a slider in
+  degrees, from 6° to 150°. Click or drag a slider, then press `Left` or
   `Right` for small steps.
 - **Camera moves**: open **Camera properties** (in the 3D View) and key
   **Camera X** and **Camera Y** to pan, and **Dolly Z** to push in.
   Positive dolly moves the camera forward.
 
-The Camera also works like a real camera: it focuses, takes the light and
-records on film or tape. Open its settings by double-clicking **Camera**
-in the Node view, or search **Camera Settings** (`Tab`). Everything here
-shows in the Camera view (while **Render effects** is on) and in every
-export.
+The Camera also works like a real camera: it has a lens, focuses, takes
+the light and records on film or tape. Open its settings by
+double-clicking **Camera** in the Node view, or search **Camera Settings**
+(`Tab`). Everything here shows in the Camera view (while **Render
+effects** is on) and in every export. Nothing is on until you turn it on,
+and **Light** and **Look** each have **Use these**, to switch them off
+without losing their settings.
+
+### Lenses
+
+- **Lens**: pick one from the camera bag, from a **16 mm fisheye** to a
+  **200 mm telephoto**, an **anamorphic**, a **tilt-shift**, a **sweet
+  spot**, a **Petzval** and a **pinhole**. It sets the focal length and
+  the lens type together.
+- **Focal length**, in mm as on a full-frame camera: short is wide, long
+  is close and flat. **Field of view** shows the same in degrees.
+- **Lens type**, each with its own settings:
+  - **Standard**: **Distortion** bows straight lines out (barrel, below
+    0) or in (pincushion).
+  - **Fisheye**: the picture bends around its middle. **Circular** shows
+    the round picture of a full fisheye, black around it.
+  - **Anamorphic**: cinema's widescreen lens. With depth of field, blur
+    and bokeh are taller than wide (**Squeeze**), and bright lights throw
+    long blue **Streaks**. Pair it with **Cinematic 2.39** in the Camera
+    toolbar's **Bars**.
+  - **Tilt-shift**: only a band across the picture is sharp, which makes
+    a scene look like a miniature. Set its **Angle**, **Position**, how
+    wide the **Sharp band** is and how soft the rest gets (**Blur**).
+  - **Sweet spot**: a sharp spot you place, blur around it, as with a
+    Lensbaby.
+  - **Swirl (Petzval)**: the picture swirls around the middle, more
+    toward the edges, as with a Petzval portrait lens.
+  - **Pinhole**: no glass at all, so nothing is quite sharp
+    (**Softness**) and the light falls off toward the edges
+    (**Falloff**).
 
 ### Depth of field
 
@@ -208,7 +239,7 @@ layer.
   focus from one layer to another.
 - **Aperture**: the f-number, as on a lens. Lower (f/1.4) blurs more and
   keeps less in focus; higher (f/16) keeps more sharp. It can have keys.
-  A tighter field of view blurs more, as a longer lens does.
+  A longer lens blurs more, as on a real camera.
 - **Blur**: **Soft**, or in the lens's shape, **Round** or **Blades**,
   where bright spots become disks or polygons (bokeh).
 
@@ -222,6 +253,9 @@ layer.
   sets how bright, **Glow size** how far it spreads.
 - **Halation**: film's red-orange halo around bright edges.
 - **Vignette**: darker corners.
+- **Lens flare**: coloured ghosts of bright lights across the middle of
+  the picture. Only lights that stand out flare (a lamp, the sun, a
+  glint), not a white page.
 
 ### Look
 

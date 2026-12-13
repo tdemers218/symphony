@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CameraSettings {
+    /// The kind of lens: its shape of picture and its own blur.
+    pub lens: Lens,
     pub focus: DepthOfField,
     pub light: Light,
     pub look: Look,
@@ -21,10 +23,10 @@ impl CameraSettings {
         *self == Self::default()
     }
 
-    /// Anything changes the picture after it's composited (the light or
-    /// the look). Depth of field happens while compositing.
+    /// Anything changes the picture after it's composited (the lens, the
+    /// light or the look). Depth of field happens while compositing.
     pub fn post(&self) -> bool {
-        self.light != Light::default() || self.look != Look::default()
+        self.lens.changes_picture() || self.light.changes_picture() || self.look.changes_picture()
     }
 
     /// Anything at all changes the picture.
@@ -115,6 +117,8 @@ impl DepthOfField {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Light {
+    /// Off keeps the settings but leaves the picture as it is.
+    pub on: bool,
     /// In stops: +1 doubles the light, -1 halves it.
     pub exposure: Value,
     /// Cooler (below 0, blue) or warmer (above 0, orange), -1 to 1.
@@ -133,11 +137,25 @@ pub struct Light {
     pub halation: f32,
     /// Darker corners, 0 to 1.
     pub vignette: f32,
+    /// Ghosts of bright lights across the picture, 0 to 1.
+    pub flare: f32,
+}
+
+impl Light {
+    pub fn changes_picture(&self) -> bool {
+        self.on
+            && *self
+                != (Light {
+                    on: true,
+                    ..Light::default()
+                })
+    }
 }
 
 impl Default for Light {
     fn default() -> Self {
         Light {
+            on: true,
             exposure: Value::Constant(0.0),
             temperature: 0.0,
             tint: 0.0,
@@ -147,6 +165,7 @@ impl Default for Light {
             glow_size: 24.0,
             halation: 0.0,
             vignette: 0.0,
+            flare: 0.0,
         }
     }
 }
@@ -175,6 +194,8 @@ impl Medium {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Look {
+    /// Off keeps the settings but leaves the picture as it is.
+    pub on: bool,
     /// Colour fringes toward the corners, in stage pixels at the edge.
     pub fringe: f32,
     /// Lost sharpness, 0 to 1 (a cheap lens or a low resolution).
@@ -200,6 +221,7 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         Look {
+            on: true,
             fringe: 0.0,
             softness: 0.0,
             grain: 0.0,
@@ -213,6 +235,197 @@ impl Default for Look {
         }
     }
 }
+
+impl Look {
+    pub fn changes_picture(&self) -> bool {
+        self.on
+            && *self
+                != (Look {
+                    on: true,
+                    ..Look::default()
+                })
+    }
+}
+
+/// The lens: most keep the picture's shape; some bend it or blur parts of
+/// it by where they are in the picture, as special lenses do.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Lens {
+    /// Straight lines stay nearly straight. `distortion` below 0 bows them
+    /// out (barrel), above 0 in (pincushion), -1 to 1.
+    Standard { distortion: f32 },
+    /// The picture bends around its middle, 0 to 1; `circular` shows the
+    /// round image a full fisheye makes, black outside it.
+    Fisheye { amount: f32, circular: bool },
+    /// Cinema's widescreen lens: out-of-focus blur and bokeh are taller
+    /// than wide by `squeeze` (1.33 or 2), and bright lights throw long
+    /// blue `streaks` (0 to 1).
+    Anamorphic { squeeze: f32, streaks: f32 },
+    /// A tilted lens: only a band across the picture is sharp, which makes
+    /// a scene look like a miniature. `angle` in degrees, `position` from
+    /// -1 (top) to 1 (bottom), `width` of the sharp band 0 to 1, `blur` in
+    /// stage pixels at the edges.
+    TiltShift {
+        angle: f32,
+        position: f32,
+        width: f32,
+        blur: f32,
+    },
+    /// A sharp spot (`centre` from -1 to 1 each way, `size` 0 to 1) and
+    /// blur around it, as with a Lensbaby.
+    SweetSpot {
+        centre: [f32; 2],
+        size: f32,
+        blur: f32,
+    },
+    /// A Petzval portrait lens: the background swirls around the middle,
+    /// more toward the edges, 0 to 1.
+    Swirl { amount: f32 },
+    /// No glass at all: everything a little soft (`softness` 0 to 1) and
+    /// dark toward the edges (`falloff` 0 to 1).
+    Pinhole { softness: f32, falloff: f32 },
+}
+
+impl Default for Lens {
+    fn default() -> Self {
+        Lens::Standard { distortion: 0.0 }
+    }
+}
+
+impl Lens {
+    pub const KINDS: [Lens; 7] = [
+        Lens::Standard { distortion: 0.0 },
+        Lens::Fisheye {
+            amount: 0.7,
+            circular: false,
+        },
+        Lens::Anamorphic {
+            squeeze: 1.33,
+            streaks: 0.4,
+        },
+        Lens::TiltShift {
+            angle: 0.0,
+            position: 0.15,
+            width: 0.25,
+            blur: 18.0,
+        },
+        Lens::SweetSpot {
+            centre: [0.0, 0.0],
+            size: 0.35,
+            blur: 20.0,
+        },
+        Lens::Swirl { amount: 0.5 },
+        Lens::Pinhole {
+            softness: 0.4,
+            falloff: 0.6,
+        },
+    ];
+
+    pub fn title(&self) -> &'static str {
+        match self {
+            Lens::Standard { .. } => "Standard",
+            Lens::Fisheye { .. } => "Fisheye",
+            Lens::Anamorphic { .. } => "Anamorphic",
+            Lens::TiltShift { .. } => "Tilt-shift",
+            Lens::SweetSpot { .. } => "Sweet spot",
+            Lens::Swirl { .. } => "Swirl (Petzval)",
+            Lens::Pinhole { .. } => "Pinhole",
+        }
+    }
+
+    pub fn changes_picture(&self) -> bool {
+        match *self {
+            Lens::Standard { distortion } => distortion != 0.0,
+            Lens::Fisheye { amount, circular } => amount > 0.0 || circular,
+            Lens::Anamorphic { streaks, .. } => streaks > 0.0,
+            Lens::TiltShift { blur, .. } | Lens::SweetSpot { blur, .. } => blur > 0.0,
+            Lens::Swirl { amount } => amount > 0.0,
+            Lens::Pinhole { softness, falloff } => softness > 0.0 || falloff > 0.0,
+        }
+    }
+
+    /// How much taller than wide out-of-focus blur is.
+    pub fn squeeze(&self) -> f32 {
+        match *self {
+            Lens::Anamorphic { squeeze, .. } if squeeze.is_finite() => squeeze.clamp(1.0, 3.0),
+            _ => 1.0,
+        }
+    }
+}
+
+/// The horizontal field of view, in degrees, of a lens `mm` long on a
+/// full-frame (36 mm wide) camera.
+pub fn fov_of_mm(mm: f32) -> f32 {
+    (2.0 * (18.0 / mm.max(1.0)).atan()).to_degrees()
+}
+
+/// The lens length, in mm on a full-frame camera, for a horizontal field
+/// of view in degrees.
+pub fn mm_of_fov(fov: f32) -> f32 {
+    18.0 / (fov.clamp(1.0, 179.0).to_radians() / 2.0).tan()
+}
+
+/// Lenses from a camera bag: a length and a kind. Picking one sets both.
+pub const KIT: [(&str, f32, Lens); 12] = [
+    (
+        "16 mm fisheye",
+        16.0,
+        Lens::Fisheye {
+            amount: 0.9,
+            circular: false,
+        },
+    ),
+    (
+        "14 mm ultra-wide",
+        14.0,
+        Lens::Standard { distortion: -0.15 },
+    ),
+    ("24 mm wide", 24.0, Lens::Standard { distortion: -0.05 }),
+    ("35 mm", 35.0, Lens::Standard { distortion: 0.0 }),
+    ("50 mm normal", 50.0, Lens::Standard { distortion: 0.0 }),
+    ("85 mm portrait", 85.0, Lens::Standard { distortion: 0.0 }),
+    (
+        "200 mm telephoto",
+        200.0,
+        Lens::Standard { distortion: 0.03 },
+    ),
+    (
+        "40 mm anamorphic",
+        40.0,
+        Lens::Anamorphic {
+            squeeze: 2.0,
+            streaks: 0.5,
+        },
+    ),
+    (
+        "45 mm tilt-shift",
+        45.0,
+        Lens::TiltShift {
+            angle: 0.0,
+            position: 0.15,
+            width: 0.25,
+            blur: 18.0,
+        },
+    ),
+    (
+        "50 mm sweet spot",
+        50.0,
+        Lens::SweetSpot {
+            centre: [0.0, 0.0],
+            size: 0.35,
+            blur: 20.0,
+        },
+    ),
+    ("85 mm Petzval", 85.0, Lens::Swirl { amount: 0.6 }),
+    (
+        "Pinhole",
+        30.0,
+        Lens::Pinhole {
+            softness: 0.4,
+            falloff: 0.6,
+        },
+    ),
+];
 
 /// Starting points for the light and look together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,6 +602,35 @@ mod tests {
         assert_eq!(Preset::matching(&camera), Some(Preset::Vhs));
         camera.look.grain = 0.9;
         assert_eq!(Preset::matching(&camera), None);
+    }
+
+    #[test]
+    fn switching_a_section_off_keeps_its_settings_but_not_its_effect() {
+        let mut camera = CameraSettings::default();
+        Preset::Film.apply(&mut camera);
+        assert!(camera.post());
+        camera.light.on = false;
+        camera.look.on = false;
+        assert!(!camera.post());
+        assert!(camera.look.grain > 0.0);
+    }
+
+    #[test]
+    fn lens_lengths_and_fields_of_view_agree() {
+        // A 50 mm on full frame sees about 39.6 degrees across.
+        assert!((fov_of_mm(50.0) - 39.6).abs() < 0.1);
+        assert!((mm_of_fov(fov_of_mm(85.0)) - 85.0).abs() < 0.01);
+        // The kit's lenses all fit the camera's range.
+        for (_, mm, _) in KIT {
+            let fov = fov_of_mm(mm);
+            assert!((6.0..=150.0).contains(&fov), "{mm} mm");
+        }
+    }
+
+    #[test]
+    fn a_plain_lens_changes_nothing() {
+        assert!(!Lens::default().changes_picture());
+        assert!(Lens::KINDS[1..].iter().all(Lens::changes_picture));
     }
 
     #[test]

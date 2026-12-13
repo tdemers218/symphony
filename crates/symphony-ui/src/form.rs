@@ -141,9 +141,22 @@ pub fn slider_row(
     slider: egui::Slider<'_>,
 ) -> egui::Response {
     labelled_row(ui, label, help, |ui, id| {
+        // The value box is as wide as its number. Leave it what it took last
+        // time: a row wider than its panel pushes the panel wider, which
+        // makes room for a longer slider, and the panel grows each frame.
+        let key = id.with("value-box");
+        let room = ui
+            .data(|d| d.get_temp::<f32>(key))
+            .unwrap_or(64.0)
+            .max(64.0);
+        let start = ui.cursor().left();
         // Past a point a longer track only adds travel: wide panels stop it.
-        ui.spacing_mut().slider_width = (ui.available_width() - 64.0).clamp(60.0, 360.0);
-        widgets::precise_slider(ui, slider).labelled_by(id)
+        let track = (ui.available_width() - room).clamp(60.0, 360.0);
+        ui.spacing_mut().slider_width = track;
+        let response = widgets::precise_slider(ui, slider).labelled_by(id);
+        let taken = ui.cursor().left() - start - track;
+        ui.data_mut(|d| d.insert_temp(key, taken));
+        response
     })
 }
 

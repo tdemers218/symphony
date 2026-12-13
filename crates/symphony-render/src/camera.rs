@@ -12,7 +12,7 @@
 )]
 
 use crate::distort::blur_floats;
-use symphony_core::camera::{CameraSettings, Medium};
+use symphony_core::camera::{CameraSettings, Lens, Light, Look, Medium};
 use tiny_skia::Pixmap;
 
 /// A repeatable random number from 0 to 1 for these inputs.
@@ -92,9 +92,23 @@ pub fn apply(image: &mut Pixmap, camera: &CameraSettings, frame: u32, scale: f32
     if !camera.post() || image.width() < 2 || image.height() < 2 {
         return;
     }
-    let (light, look) = (&camera.light, &camera.look);
+    // A section switched off counts as its defaults, which change nothing.
+    let (plain_light, plain_look) = (Light::default(), Look::default());
+    let light = if camera.light.on {
+        &camera.light
+    } else {
+        &plain_light
+    };
+    let look = if camera.look.on {
+        &camera.look
+    } else {
+        &plain_look
+    };
     let mut p = Planes::from(image);
     let (w, h) = (p.w, p.h);
+
+    // The lens first: how it bends the picture, then how it blurs it.
+    lens(&mut p, &camera.lens, scale);
     let film = look.medium == Medium::Film;
     let vhs = look.medium == Medium::Vhs;
 
@@ -162,6 +176,24 @@ pub fn apply(image: &mut Pixmap, camera: &CameraSettings, frame: u32, scale: f32
             for (k, colour) in [1.0, 0.3, 0.08].into_iter().enumerate() {
                 for i in 0..w * h {
                     p.rgb[k][i] += halo[i] * colour * amount;
+                }
+            }
+        }
+    }
+
+    // Flare: ghosts of bright lights, mirrored through the middle.
+    if light.flare > 0.0 {
+        flare(&mut p, light.flare, scale);
+    }
+    // An anamorphic lens's long blue streaks.
+    if let Lens::Anamorphic { streaks, .. } = camera.lens {
+        if streaks > 0.0 {
+            let mut streak = spots(&p, 0.8, scale);
+            blur_axis(&mut streak, w, h, w as f32 * 0.12, true);
+            let amount = streaks.clamp(0.0, 1.0) * 3.0;
+            for (k, colour) in [0.35, 0.6, 1.0].into_iter().enumerate() {
+                for i in 0..w * h {
+                    p.rgb[k][i] += streak[i] * colour * amount;
                 }
             }
         }
@@ -238,7 +270,277 @@ pub fn apply(image: &mut Pixmap, camera: &CameraSettings, frame: u32, scale: f32
         }
     }
 
+    // A pinhole's light falls off toward the edges (the cosine-fourth law).
+    if let Lens::Pinhole { falloff, .. } = camera.lens {
+        if falloff > 0.0 {
+            let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+            let corner = cx.hypot(cy);
+            let reach = falloff.clamp(0.0, 1.0) * 1.1;
+            for y in 0..h {
+                for x in 0..w {
+                    let r = (x as f32 - cx).hypot(y as f32 - cy) / corner;
+                    let fall = (r * reach).cos().powi(4);
+                    let i = y * w + x;
+                    for k in 0..3 {
+                        p.rgb[k][i] *= fall;
+                    }
+                }
+            }
+        }
+    }
+
     p.write(image);
+}
+
+/// What the lens does to the picture: bends it (distortion, fisheye) or
+/// blurs it by where things are in it (tilt-shift, sweet spot, swirl,
+/// pinhole).
+fn lens(p: &mut Planes, lens: &Lens, scale: f32) {
+    let (w, h) = (p.w, p.h);
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let corner = cx.hypot(cy);
+    match *lens {
+        Lens::Standard { distortion } if distortion != 0.0 => {
+            // Corners stay put; in between bows out (barrel, below 0) or
+            // in (pincushion).
+            let k = -distortion.clamp(-1.0, 1.0) * 0.3;
+            remap(p, |r| r * (1.0 + k * r * r) / (1.0 + k));
+        }
+        Lens::Fisheye { amount, circular } => {
+            let most = amount.clamp(0.0, 1.0) * 1.35;
+            // A full fisheye's round picture, as tall as the frame.
+            let fit = if circular { corner / cy } else { 1.0 };
+            let bend = move |r: f32| {
+                let r = r * fit;
+                if most < 1e-3 {
+                    r
+                } else {
+                    (r * most).tan() / most.tan()
+                }
+            };
+            remap(p, bend);
+            if circular {
+                for y in 0..h {
+                    for x in 0..w {
+                        let d = (x as f32 - cx).hypot(y as f32 - cy);
+                        let cover = (cy - d + 0.5).clamp(0.0, 1.0);
+                        let i = y * w + x;
+                        for k in 0..3 {
+                            p.rgb[k][i] *= cover;
+                        }
+                        p.alpha[i] = p.alpha[i] * cover + (1.0 - cover);
+                    }
+                }
+            }
+        }
+        Lens::TiltShift {
+            angle,
+            position,
+            width,
+            blur,
+        } => {
+            let (s, c) = angle.to_radians().sin_cos();
+            let half = width.clamp(0.0, 2.0);
+            focus_blur(p, blur * scale, |x, y| {
+                // Across the band, in half-heights from its middle.
+                let along = ((y - cy) * c - (x - cx) * s) / cy - position;
+                along.abs() - half
+            });
+        }
+        Lens::SweetSpot { centre, size, blur } => {
+            let (sx, sy) = (cx + centre[0] * cx, cy + centre[1] * cy);
+            let size = size.clamp(0.0, 2.0);
+            focus_blur(p, blur * scale, |x, y| (x - sx).hypot(y - sy) / cy - size);
+        }
+        Lens::Swirl { amount } if amount > 0.0 => {
+            // Each point blurs along the circle around the middle, more
+            // toward the edges: the background swirls.
+            let old = p.rgb.clone();
+            let most = amount.clamp(0.0, 1.0) * 0.12;
+            const TAPS: usize = 9;
+            for y in 0..h {
+                for x in 0..w {
+                    let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+                    let r = dx.hypot(dy) / corner;
+                    let span = most * r * r;
+                    if span * dx.hypot(dy) < 0.5 {
+                        continue;
+                    }
+                    let i = y * w + x;
+                    let mut sum = [0.0f32; 3];
+                    for tap in 0..TAPS {
+                        let a = span * (tap as f32 / (TAPS - 1) as f32 * 2.0 - 1.0);
+                        let (s, c) = a.sin_cos();
+                        let (sx, sy) = (cx + dx * c - dy * s, cy + dx * s + dy * c);
+                        for k in 0..3 {
+                            sum[k] += p.sample(&old[k], sx, sy);
+                        }
+                    }
+                    for k in 0..3 {
+                        p.rgb[k][i] = sum[k] / TAPS as f32;
+                    }
+                }
+            }
+        }
+        Lens::Pinhole { softness, .. } if softness > 0.0 => {
+            let reach = softness.clamp(0.0, 1.0) * 6.0 * scale;
+            for plane in &mut p.rgb {
+                blur_floats(plane, w, h, reach);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Bend the picture around its middle: the point `r` from the middle (in
+/// half-diagonals) shows what was at `bend(r)`.
+fn remap(p: &mut Planes, bend: impl Fn(f32) -> f32) {
+    let (cx, cy) = (p.w as f32 / 2.0, p.h as f32 / 2.0);
+    let corner = cx.hypot(cy);
+    let old = p.rgb.clone();
+    let alpha = p.alpha.clone();
+    for y in 0..p.h {
+        for x in 0..p.w {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let r = dx.hypot(dy) / corner;
+            let k = if r > 1e-6 { bend(r) / r } else { 1.0 };
+            let (sx, sy) = (cx + dx * k, cy + dy * k);
+            let i = y * p.w + x;
+            for c in 0..3 {
+                p.rgb[c][i] = p.sample(&old[c], sx, sy);
+            }
+            p.alpha[i] = p.sample(&alpha, sx, sy);
+        }
+    }
+}
+
+/// Blur by place: sharp where `outside(x, y)` is 0 or less, blurring up
+/// to `most` pixels by 0.8 further out (in half-heights).
+fn focus_blur(p: &mut Planes, most: f32, outside: impl Fn(f32, f32) -> f32) {
+    if !most.is_finite() || most < 0.5 {
+        return;
+    }
+    const LEVELS: usize = 5;
+    let (w, h) = (p.w, p.h);
+    let amount: Vec<f32> = (0..w * h)
+        .map(|i| {
+            let t = (outside((i % w) as f32, (i / w) as f32) / 0.8).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        })
+        .collect();
+    for plane in &mut p.rgb {
+        let copies: Vec<Vec<f32>> = (1..LEVELS)
+            .map(|level| {
+                let mut copy = plane.clone();
+                blur_floats(&mut copy, w, h, most * level as f32 / (LEVELS - 1) as f32);
+                copy
+            })
+            .collect();
+        for i in 0..w * h {
+            let at = amount[i] * (LEVELS - 1) as f32;
+            let lo = at.floor() as usize;
+            let t = at - lo as f32;
+            let level = |n: usize| {
+                if n == 0 {
+                    plane[i]
+                } else {
+                    copies[n.min(LEVELS - 1) - 1][i]
+                }
+            };
+            let (a, b) = (level(lo), level((lo + 1).min(LEVELS - 1)));
+            plane[i] = a + (b - a) * t;
+        }
+    }
+}
+
+/// A soft blur along one axis only (`across`: along rows).
+fn blur_axis(v: &mut [f32], w: usize, h: usize, pixels: f32, across: bool) {
+    let sigma = (pixels / 2.0).max(0.0);
+    let r = (((1.0 + sigma * sigma * 4.0).sqrt() - 1.0) / 2.0).round() as usize;
+    if r == 0 || w == 0 || h == 0 {
+        return;
+    }
+    let (len, count, step, stride) = if across { (w, h, 1, w) } else { (h, w, w, 1) };
+    let mut line = vec![0.0; len];
+    for _ in 0..3 {
+        for n in 0..count {
+            let start = n * stride;
+            for (i, slot) in line.iter_mut().enumerate() {
+                *slot = v[start + i * step];
+            }
+            let mut sum = 0.0;
+            let window = 2 * r + 1;
+            for i in 0..len + r {
+                if i < len {
+                    sum += line[i];
+                }
+                if i >= window {
+                    sum -= line[i - window];
+                }
+                if i >= r {
+                    v[start + (i - r) * step] = sum / window as f32;
+                }
+            }
+        }
+    }
+}
+
+/// Lights: parts brighter than `threshold` and than what's around them.
+/// A white page is bright all over, and lights nothing: only spots that
+/// stand out (a lamp, the sun, a glint) flare and streak.
+fn spots(p: &Planes, threshold: f32, scale: f32) -> Vec<f32> {
+    let (w, h) = (p.w, p.h);
+    let bright: Vec<f32> = (0..w * h)
+        .map(|i| ((p.luma(i) - threshold) / (1.0 - threshold)).max(0.0) * p.alpha[i])
+        .collect();
+    let mut around = bright.clone();
+    blur_floats(&mut around, w, h, 48.0 * scale);
+    bright
+        .iter()
+        .zip(&around)
+        .map(|(b, a)| ((b - a) * 2.0).clamp(0.0, 1.0))
+        .collect()
+}
+
+/// Lens flare: the brightest parts reflect between the lens's glass as
+/// soft coloured ghosts on a line through the middle.
+fn flare(p: &mut Planes, amount: f32, scale: f32) {
+    let (w, h) = (p.w, p.h);
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let bright = spots(p, 0.85, scale);
+    if bright.iter().all(|&b| b == 0.0) {
+        return;
+    }
+    // Where each ghost lands, as a multiple of a light's offset from the
+    // middle (below 0: across it), and its colour.
+    const GHOSTS: [(f32, [f32; 3]); 4] = [
+        (-1.0, [0.45, 0.7, 1.0]),
+        (-0.55, [1.0, 0.65, 0.3]),
+        (-1.8, [0.6, 1.0, 0.6]),
+        (0.45, [0.85, 0.5, 1.0]),
+    ];
+    let mut ghosts = [vec![0.0; w * h], vec![0.0; w * h], vec![0.0; w * h]];
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let i = y * w + x;
+            for (k, colour) in GHOSTS {
+                let b = p.sample(&bright, cx + dx / k, cy + dy / k);
+                if b > 0.0 {
+                    for c in 0..3 {
+                        ghosts[c][i] += b * colour[c];
+                    }
+                }
+            }
+        }
+    }
+    let amount = amount.clamp(0.0, 1.0) * 0.6;
+    for (c, ghost) in ghosts.iter_mut().enumerate() {
+        blur_floats(ghost, w, h, 14.0 * scale);
+        for i in 0..w * h {
+            p.rgb[c][i] += ghost[i] * amount;
+        }
+    }
 }
 
 /// Move the whole picture by (`dx`, `dy`) pixels, edges held.
@@ -486,6 +788,147 @@ mod tests {
             assert_eq!(render(3), render(3), "{}", preset.title());
             assert_ne!(render(3), render(4), "{}", preset.title());
         }
+    }
+
+    /// A white picture with a black square in the middle.
+    fn square(w: u32, h: u32) -> Pixmap {
+        let mut pix = grey(w, h, 255);
+        let mut paint = tiny_skia::Paint::default();
+        paint.set_color_rgba8(0, 0, 0, 255);
+        let (x, y) = (w as f32 / 2.0 - 4.0, h as f32 / 2.0 - 4.0);
+        pix.fill_rect(
+            tiny_skia::Rect::from_xywh(x, y, 8.0, 8.0).unwrap(),
+            &paint,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+        pix
+    }
+
+    #[test]
+    fn a_fisheye_magnifies_the_middle() {
+        let camera = CameraSettings {
+            lens: Lens::Fisheye {
+                amount: 1.0,
+                circular: false,
+            },
+            ..CameraSettings::default()
+        };
+        let mut pix = square(64, 64);
+        apply(&mut pix, &camera, 1, 1.0);
+        // The square, 8 wide, now reaches past where its edge was.
+        let dark = (0..64)
+            .filter(|&x| pix.data()[(32 * 64 + x) * 4] < 128)
+            .count();
+        assert!(dark > 9, "{dark}");
+    }
+
+    #[test]
+    fn a_circular_fisheye_is_black_outside_its_circle() {
+        let camera = CameraSettings {
+            lens: Lens::Fisheye {
+                amount: 0.5,
+                circular: true,
+            },
+            ..CameraSettings::default()
+        };
+        let mut pix = grey(64, 36, 200);
+        apply(&mut pix, &camera, 1, 1.0);
+        assert_eq!(&pix.data()[..4], &[0, 0, 0, 255]);
+        assert_eq!(pix.data()[(18 * 64 + 32) * 4], 200);
+    }
+
+    #[test]
+    fn tilt_shift_keeps_its_band_sharp_and_blurs_the_rest() {
+        let camera = CameraSettings {
+            lens: Lens::TiltShift {
+                angle: 0.0,
+                position: 0.0,
+                width: 0.2,
+                blur: 12.0,
+            },
+            ..CameraSettings::default()
+        };
+        // Stripes: sharp, each pixel black or white; blurred, grey.
+        let mut pix = grey(64, 64, 255);
+        for x in (0..64).step_by(2) {
+            let mut paint = tiny_skia::Paint::default();
+            paint.set_color_rgba8(0, 0, 0, 255);
+            pix.fill_rect(
+                tiny_skia::Rect::from_xywh(x as f32, 0.0, 1.0, 64.0).unwrap(),
+                &paint,
+                tiny_skia::Transform::identity(),
+                None,
+            );
+        }
+        apply(&mut pix, &camera, 1, 1.0);
+        let contrast = |y: usize| {
+            let a = i32::from(pix.data()[(y * 64 + 30) * 4]);
+            let b = i32::from(pix.data()[(y * 64 + 31) * 4]);
+            (a - b).abs()
+        };
+        assert!(contrast(32) > 200, "{}", contrast(32));
+        assert!(contrast(2) < 40, "{}", contrast(2));
+    }
+
+    #[test]
+    fn anamorphic_streaks_run_sideways_from_a_light() {
+        let camera = CameraSettings {
+            lens: Lens::Anamorphic {
+                squeeze: 2.0,
+                streaks: 1.0,
+            },
+            ..CameraSettings::default()
+        };
+        let mut pix = grey(128, 64, 0);
+        let mut paint = tiny_skia::Paint::default();
+        paint.set_color_rgba8(255, 255, 255, 255);
+        pix.fill_rect(
+            tiny_skia::Rect::from_xywh(60.0, 28.0, 8.0, 8.0).unwrap(),
+            &paint,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+        apply(&mut pix, &camera, 1, 1.0);
+        let blue = |x: usize, y: usize| pix.data()[(y * 128 + x) * 4 + 2];
+        // Beside the light: blue. Above it: nothing.
+        assert!(blue(80, 32) > 20, "{}", blue(80, 32));
+        assert!(blue(64, 8) < 5, "{}", blue(64, 8));
+    }
+
+    #[test]
+    fn a_white_page_has_no_flare_but_a_light_on_dark_does() {
+        let mut camera = CameraSettings::default();
+        camera.light.flare = 1.0;
+        let mut page = grey(64, 64, 255);
+        let before = page.clone();
+        apply(&mut page, &camera, 1, 1.0);
+        assert_eq!(page, before);
+        let mut night = grey(128, 64, 0);
+        let mut paint = tiny_skia::Paint::default();
+        paint.set_color_rgba8(255, 255, 255, 255);
+        night.fill_rect(
+            tiny_skia::Rect::from_xywh(16.0, 8.0, 6.0, 6.0).unwrap(),
+            &paint,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+        apply(&mut night, &camera, 1, 1.0);
+        // A ghost across the middle, opposite the light.
+        let ghost = &night.data()[(53 * 128 + 109) * 4..(53 * 128 + 109) * 4 + 3];
+        assert!(ghost.iter().any(|&c| c > 10), "{ghost:?}");
+    }
+
+    #[test]
+    fn a_section_switched_off_changes_nothing() {
+        let mut camera = CameraSettings::default();
+        Preset::Vhs.apply(&mut camera);
+        camera.look.on = false;
+        camera.light.on = false;
+        let mut pix = grey(32, 18, 128);
+        let before = pix.clone();
+        apply(&mut pix, &camera, 1, 1.0);
+        assert_eq!(pix, before);
     }
 
     #[test]

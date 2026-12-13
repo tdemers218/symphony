@@ -420,6 +420,8 @@ struct DepthBlur<'a> {
     focus: f32,
     zoom: f32,
     width: f32,
+    /// An anamorphic lens: blur this much taller than wide.
+    squeeze: f32,
 }
 
 impl<'a> DepthBlur<'a> {
@@ -448,6 +450,7 @@ impl<'a> DepthBlur<'a> {
             focus: scene.distance_to_plane(frame, depth),
             zoom: scene.camera_scale(frame),
             width: width as f32,
+            squeeze: scene.camera.lens.squeeze(),
         })
     }
 
@@ -458,11 +461,43 @@ impl<'a> DepthBlur<'a> {
     }
 
     /// Blur `image` by `radius` and lay it over `onto`.
-    fn land(&self, onto: &mut Pixmap, mut image: Pixmap, radius: f32) {
-        match self.dof.bokeh {
-            Some(lens) => blurs::bokeh(&mut image, radius, lens, 1.0),
-            None => effects::blur(&mut image, radius, BlurMode::Gaussian, 1.0),
+    fn land(&self, onto: &mut Pixmap, image: Pixmap, radius: f32) {
+        let blur = |image: &mut Pixmap| match self.dof.bokeh {
+            Some(lens) => blurs::bokeh(image, radius, lens, 1.0),
+            None => effects::blur(image, radius, BlurMode::Gaussian, 1.0),
+        };
+        let smooth = PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..PixmapPaint::default()
+        };
+        if self.squeeze > 1.01 {
+            // Stretch wide, blur round, squeeze back: oval blur and bokeh,
+            // taller than wide, as an anamorphic lens makes.
+            let wide_w = (image.width() as f32 * self.squeeze).ceil() as u32;
+            let Some(mut wide) = Pixmap::new(wide_w, image.height()) else {
+                return;
+            };
+            wide.draw_pixmap(
+                0,
+                0,
+                image.as_ref(),
+                &smooth,
+                Transform::from_scale(self.squeeze, 1.0),
+                None,
+            );
+            blur(&mut wide);
+            onto.draw_pixmap(
+                0,
+                0,
+                wide.as_ref(),
+                &smooth,
+                Transform::from_scale(1.0 / self.squeeze, 1.0),
+                None,
+            );
+            return;
         }
+        let mut image = image;
+        blur(&mut image);
         onto.draw_pixmap(
             0,
             0,

@@ -5907,9 +5907,9 @@ impl SymphonyApp {
                 views::node::show_selected_properties(&self.s, &mut self.node_view);
             }
         }
-        // SYMPHONY_SHOT_CAMERA=focus|<preset title>: the back layer pushed
-        // far behind and focus on the front one, or a look preset, with the
-        // Camera's properties open.
+        // SYMPHONY_SHOT_CAMERA=focus|<preset title>|<kit lens name>: the
+        // back layer pushed far behind and focus on the front one, a look
+        // preset, or a lens from the kit, with the Camera's properties open.
         if let (Some(_), Ok(how)) = (&self.shot, std::env::var("SYMPHONY_SHOT_CAMERA")) {
             if self.s.doc.camera.is_default() {
                 use symphony_core::camera::{FocusOn, Preset};
@@ -5931,6 +5931,15 @@ impl SymphonyApp {
                         .map_or(FocusOn::Stage, |l| FocusOn::Layer(l.node));
                 } else if let Some(p) = Preset::ALL.into_iter().find(|p| p.title() == how) {
                     p.apply(&mut self.s.doc.camera);
+                } else if let Some((_, mm, lens)) = symphony_core::camera::KIT
+                    .iter()
+                    .find(|(name, ..)| *name == how)
+                {
+                    // A lens from the kit, with the back layer pushed away
+                    // so its blur shows.
+                    self.s.doc.camera_fov =
+                        symphony_core::anim::Value::Constant(symphony_core::camera::fov_of_mm(*mm));
+                    self.s.doc.camera.lens = *lens;
                 }
                 self.s.doc.version += 1;
                 views::node::show_camera_properties(&mut self.s, &mut self.node_view);

@@ -314,7 +314,7 @@ impl Scene {
     pub fn camera_scale(&self, frame: u32) -> f32 {
         let fov = self.camera_fov.at(frame);
         let fov = if fov.is_finite() {
-            fov.clamp(20.0, 120.0)
+            fov.clamp(6.0, 150.0)
         } else {
             DEFAULT_CAMERA_FOV
         };

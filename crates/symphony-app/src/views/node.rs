@@ -4246,26 +4246,8 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                 "Stage",
                 &format!("{} × {}", s.doc.settings.width, s.doc.settings.height),
             );
-            if let Some(fov) = &mut draft.fov {
-                form::choice(
-                    ui,
-                    "Lens",
-                    None,
-                    fov,
-                    &[(35.0, "Tight"), (60.0, "Standard"), (90.0, "Wide")],
-                );
-                egui::CollapsingHeader::new(format!("Lens · {:.1}°", *fov))
-                    .id_salt("camera-lens")
-                    .show(ui, |ui| {
-                        form::slider_row(
-                            ui,
-                            "Horizontal FOV",
-                            None,
-                            egui::Slider::new(fov, 20.0..=120.0)
-                                .step_by(0.1)
-                                .suffix("°"),
-                        );
-                    });
+            if let (Some(fov), Some(camera)) = (&mut draft.fov, &mut draft.camera) {
+                lens_settings(ui, fov, &mut camera.lens);
             }
             if let Some(motion) = &mut draft.motion {
                 form::section(ui, "camera-movement", "Camera movement", false, |ui| {
@@ -4814,30 +4796,51 @@ fn peg_value(
     changed
 }
 
+/// One of the Camera's numbers, as a slider. Whole steps of `decimals`
+/// places, and a short number: egui sizes the number's box by its text,
+/// and a box wider than a slider row leaves makes the window grow.
+fn camera_slider(
+    ui: &mut egui::Ui,
+    label: &str,
+    help: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    decimals: usize,
+    (prefix, suffix): (&str, &str),
+) -> bool {
+    let step = 10f64.powi(-(decimals as i32));
+    form::slider_row(
+        ui,
+        label,
+        Some(help),
+        egui::Slider::new(value, range)
+            .step_by(step)
+            .fixed_decimals(decimals)
+            .prefix(prefix)
+            .suffix(suffix),
+    )
+    .changed()
+}
+
 /// A setting that can have keys, as a slider: in Animate mode (or once it
 /// has keys) a change keys this frame.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a slider's label, help, range and text, plus the frame"
+)]
 fn keyed_slider(
     ui: &mut egui::Ui,
     label: &str,
     help: &str,
     value: &mut symphony_core::anim::Value,
     range: std::ops::RangeInclusive<f32>,
-    suffix: &str,
+    decimals: usize,
+    text: (&str, &str),
     (frame, animate): (u32, bool),
 ) {
     use symphony_core::anim::Value;
     let mut number = value.at(frame);
-    let step = f64::from((range.end() - range.start()) / 200.0);
-    let changed = form::slider_row(
-        ui,
-        label,
-        Some(help),
-        egui::Slider::new(&mut number, range)
-            .step_by(step)
-            .suffix(suffix),
-    )
-    .changed();
-    if changed {
+    if camera_slider(ui, label, help, &mut number, range, decimals, text) {
         match value {
             Value::Constant(current) if !animate => *current = number,
             _ => value.set_key(frame, number),
@@ -4847,12 +4850,205 @@ fn keyed_slider(
 
 /// A 0-to-1 amount, as a slider.
 fn amount(ui: &mut egui::Ui, label: &str, help: &str, value: &mut f32) {
-    form::slider_row(
+    camera_slider(ui, label, help, value, 0.0..=1.0, 2, ("", ""));
+}
+
+/// The Camera's lens: one from the kit, its length, and its kind with
+/// that kind's own settings.
+fn lens_settings(ui: &mut egui::Ui, fov: &mut f32, lens: &mut symphony_core::camera::Lens) {
+    use symphony_core::camera::{fov_of_mm, mm_of_fov, Lens, KIT};
+    let mm = mm_of_fov(*fov);
+    let current = KIT
+        .iter()
+        .find(|(_, length, kind)| (mm - length).abs() < 0.5 && kind == lens)
+        .map_or_else(
+            || format!("{mm:.0} mm {}", lens.title().to_lowercase()),
+            |(name, _, _)| (*name).to_owned(),
+        );
+    form::row(
         ui,
-        label,
-        Some(help),
-        egui::Slider::new(value, 0.0..=1.0).step_by(0.01),
+        "Lens",
+        Some("A lens from the camera bag: picks its length and kind."),
+        |ui| {
+            egui::ComboBox::from_id_salt("camera-lens-kit")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for (name, length, kind) in KIT {
+                        if ui.selectable_label(false, name).clicked() {
+                            *fov = fov_of_mm(length);
+                            *lens = kind;
+                        }
+                    }
+                });
+        },
     );
+    let mut length = mm;
+    if form::slider_row(
+        ui,
+        "Focal length",
+        Some("As on a full-frame camera: short is wide, long is close and flat."),
+        // Whole millimetres: a stepped logarithmic slider's number keeps
+        // growing its box, and the window with it.
+        egui::Slider::new(&mut length, 8.0..=300.0)
+            .logarithmic(true)
+            .fixed_decimals(0)
+            .suffix(" mm"),
+    )
+    .changed()
+    {
+        *fov = fov_of_mm(length);
+    }
+    egui::CollapsingHeader::new(format!("Field of view · {:.1}°", *fov))
+        .id_salt("camera-lens")
+        .show(ui, |ui| {
+            form::choice(
+                ui,
+                "Framing",
+                None,
+                fov,
+                &[(35.0, "Tight"), (60.0, "Standard"), (90.0, "Wide")],
+            );
+            form::slider_row(
+                ui,
+                "Horizontal FOV",
+                None,
+                egui::Slider::new(fov, 6.0..=150.0)
+                    .step_by(0.1)
+                    .fixed_decimals(1)
+                    .suffix("°"),
+            );
+        });
+    form::row(
+        ui,
+        "Lens type",
+        Some("Special lenses bend the picture or blur parts of it by where they are."),
+        |ui| {
+            egui::ComboBox::from_id_salt("camera-lens-kind")
+                .selected_text(lens.title())
+                .show_ui(ui, |ui| {
+                    for kind in Lens::KINDS {
+                        if ui
+                            .selectable_label(kind.title() == lens.title(), kind.title())
+                            .clicked()
+                            && kind.title() != lens.title()
+                        {
+                            *lens = kind;
+                        }
+                    }
+                });
+        },
+    );
+    let signed = |ui: &mut egui::Ui, label: &str, help: &str, v: &mut f32| {
+        camera_slider(ui, label, help, v, -1.0..=1.0, 2, ("", ""));
+    };
+    let pixels = |ui: &mut egui::Ui, label: &str, help: &str, v: &mut f32| {
+        camera_slider(ui, label, help, v, 0.0..=60.0, 0, ("", " px"));
+    };
+    match lens {
+        Lens::Standard { distortion } => signed(
+            ui,
+            "Distortion",
+            "Below 0 straight lines bow out (barrel), above 0 in (pincushion).",
+            distortion,
+        ),
+        Lens::Fisheye {
+            amount: bend,
+            circular,
+        } => {
+            amount(
+                ui,
+                "Bend",
+                "How far the picture bends around its middle.",
+                bend,
+            );
+            form::toggle(
+                ui,
+                circular,
+                "Circular",
+                Some("The round picture a full fisheye makes, black around it."),
+            );
+        }
+        Lens::Anamorphic { squeeze, streaks } => {
+            form::choice(
+                ui,
+                "Squeeze",
+                Some("How much taller than wide out-of-focus blur is."),
+                squeeze,
+                &[(1.33, "1.33×"), (1.5, "1.5×"), (2.0, "2×")],
+            );
+            amount(
+                ui,
+                "Streaks",
+                "Long blue streaks from bright lights.",
+                streaks,
+            );
+            hint(
+                ui,
+                "Pair it with Cinematic 2.39 in the Camera toolbar's Bars, and with Depth of \
+                 field for oval bokeh.",
+            );
+        }
+        Lens::TiltShift {
+            angle,
+            position,
+            width,
+            blur,
+        } => {
+            camera_slider(
+                ui,
+                "Angle",
+                "The sharp band's angle.",
+                angle,
+                -90.0..=90.0,
+                0,
+                ("", "°"),
+            );
+            signed(
+                ui,
+                "Position",
+                "Where the sharp band is: top to bottom.",
+                position,
+            );
+            amount(ui, "Sharp band", "How wide the sharp band is.", width);
+            pixels(
+                ui,
+                "Blur",
+                "How soft the picture gets away from the band.",
+                blur,
+            );
+        }
+        Lens::SweetSpot { centre, size, blur } => {
+            signed(
+                ui,
+                "Spot across",
+                "Where the sharp spot is, left to right.",
+                &mut centre[0],
+            );
+            signed(
+                ui,
+                "Spot down",
+                "Where the sharp spot is, top to bottom.",
+                &mut centre[1],
+            );
+            amount(ui, "Spot size", "How big the sharp spot is.", size);
+            pixels(
+                ui,
+                "Blur",
+                "How soft the picture gets around the spot.",
+                blur,
+            );
+        }
+        Lens::Swirl { amount: swirl } => amount(
+            ui,
+            "Swirl",
+            "The picture swirls around the middle, more toward the edges.",
+            swirl,
+        ),
+        Lens::Pinhole { softness, falloff } => {
+            amount(ui, "Softness", "No lens: nothing is quite sharp.", softness);
+            amount(ui, "Falloff", "Light falls off toward the edges.", falloff);
+        }
+    }
 }
 
 /// The Camera node's depth of field, light and look
@@ -4914,7 +5110,8 @@ fn camera_settings(
                 "The depth in focus, as a peg's Z: more is farther. Key it for a focus pull.",
                 &mut dof.depth,
                 -1000.0..=4000.0,
-                "",
+                0,
+                ("", ""),
                 keys,
             );
         }
@@ -4924,7 +5121,8 @@ fn camera_settings(
             "The f-number. Lower blurs more (f/1.4); higher keeps more sharp (f/16).",
             &mut dof.aperture,
             1.0..=22.0,
-            "",
+            1,
+            ("f/", ""),
             keys,
         );
         let mut lens = match dof.bokeh {
@@ -4955,32 +5153,48 @@ fn camera_settings(
 
     let light = &mut camera.light;
     form::section(ui, "camera-light", "Light", false, |ui| {
+        form::toggle(
+            ui,
+            &mut light.on,
+            "Use these",
+            Some("Off leaves the picture's light as it is, keeping the settings."),
+        );
         keyed_slider(
             ui,
             "Exposure",
             "In stops: +1 doubles the light, -1 halves it.",
             &mut light.exposure,
             -4.0..=4.0,
-            " EV",
+            1,
+            ("", ""),
             keys,
         );
-        form::slider_row(
+        camera_slider(
             ui,
             "Temperature",
-            Some("Cooler (blue) to warmer (orange)."),
-            egui::Slider::new(&mut light.temperature, -1.0..=1.0).step_by(0.01),
+            "Cooler (blue) to warmer (orange).",
+            &mut light.temperature,
+            -1.0..=1.0,
+            2,
+            ("", ""),
         );
-        form::slider_row(
+        camera_slider(
             ui,
             "Tint",
-            Some("Greener to more magenta."),
-            egui::Slider::new(&mut light.tint, -1.0..=1.0).step_by(0.01),
+            "Greener to more magenta.",
+            &mut light.tint,
+            -1.0..=1.0,
+            2,
+            ("", ""),
         );
-        form::slider_row(
+        camera_slider(
             ui,
             "Saturation",
-            Some("0 is grey, 1 as it is."),
-            egui::Slider::new(&mut light.saturation, 0.0..=2.0).step_by(0.01),
+            "0 is grey, 1 as it is.",
+            &mut light.saturation,
+            0.0..=2.0,
+            2,
+            ("", ""),
         );
         amount(
             ui,
@@ -4995,13 +5209,14 @@ fn camera_settings(
                 "How bright a part must be to glow.",
                 &mut light.glow_threshold,
             );
-            form::slider_row(
+            camera_slider(
                 ui,
                 "Glow size",
-                Some("How far the glow spreads."),
-                egui::Slider::new(&mut light.glow_size, 1.0..=120.0)
-                    .step_by(0.5)
-                    .suffix(" px"),
+                "How far the glow spreads.",
+                &mut light.glow_size,
+                1.0..=120.0,
+                0,
+                ("", " px"),
             );
         }
         amount(
@@ -5011,6 +5226,12 @@ fn camera_settings(
             &mut light.halation,
         );
         amount(ui, "Vignette", "Darker corners.", &mut light.vignette);
+        amount(
+            ui,
+            "Lens flare",
+            "Coloured ghosts of bright lights, across the middle.",
+            &mut light.flare,
+        );
     });
 
     let matching = Preset::matching(camera);
@@ -5034,6 +5255,12 @@ fn camera_settings(
             }
         }
         let look = &mut camera.look;
+        form::toggle(
+            ui,
+            &mut look.on,
+            "Use these",
+            Some("Off records a clean picture, keeping the settings."),
+        );
         form::choice(
             ui,
             "Records on",
@@ -5047,13 +5274,14 @@ fn camera_settings(
             "A softer lens, or fewer lines of resolution.",
             &mut look.softness,
         );
-        form::slider_row(
+        camera_slider(
             ui,
             "Colour fringes",
-            Some("Red and blue part toward the corners, as in a cheap lens."),
-            egui::Slider::new(&mut look.fringe, 0.0..=8.0)
-                .step_by(0.1)
-                .suffix(" px"),
+            "Red and blue part toward the corners, as in a cheap lens.",
+            &mut look.fringe,
+            0.0..=8.0,
+            1,
+            ("", " px"),
         );
         amount(ui, "Grain", "New on every frame.", &mut look.grain);
         match look.medium {
@@ -8284,6 +8512,99 @@ fn save_code_as_extra(s: &mut Session, name: &str, source: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The window `add` draws in, after a few frames, as egui sizes it.
+    fn settled_width(mut add: impl FnMut(&mut egui::Ui)) -> f32 {
+        let ctx = egui::Context::default();
+        let mut width = 0.0;
+        for _ in 0..40 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1600.0, 1000.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_pass(input, |ctx| {
+                egui::Window::new("Node Properties")
+                    .default_size([328.0, 420.0])
+                    .show(ctx, |ui| {
+                        add(ui);
+                        width = ui.min_rect().width();
+                    });
+            });
+            out.textures_delta.clear();
+        }
+        width
+    }
+
+    #[test]
+    fn a_long_number_doesnt_widen_its_panel() {
+        let mut v = 12345.678f32;
+        let width = settled_width(|ui| {
+            form::slider_row(
+                ui,
+                "Long",
+                None,
+                egui::Slider::new(&mut v, 0.0..=99999.0)
+                    .step_by(0.001)
+                    .suffix(" units"),
+            );
+        });
+        // Its own room, not the longest track (360) the panel would grow to.
+        assert!(width < 400.0, "{width}");
+    }
+
+    #[test]
+    fn camera_numbers_fit_their_rows_at_both_ends() {
+        type Row = (
+            std::ops::RangeInclusive<f32>,
+            usize,
+            (&'static str, &'static str),
+        );
+        let rows: [Row; 9] = [
+            (0.0..=1.0, 2, ("", "")),
+            (-1.0..=1.0, 2, ("", "")),
+            (0.0..=60.0, 0, ("", " px")),
+            (-90.0..=90.0, 0, ("", "°")),
+            (0.0..=2.0, 2, ("", "")),
+            (1.0..=120.0, 0, ("", " px")),
+            (0.0..=8.0, 1, ("", " px")),
+            (-1000.0..=4000.0, 0, ("", "")),
+            (1.0..=22.0, 1, ("f/", "")),
+        ];
+        for (range, decimals, text) in rows {
+            for end in [*range.start(), *range.end()] {
+                let mut v = end;
+                let width = settled_width(|ui| {
+                    camera_slider(
+                        ui,
+                        "Colour fringes",
+                        "",
+                        &mut v,
+                        range.clone(),
+                        decimals,
+                        text,
+                    );
+                });
+                assert!(width < 340.0, "{text:?} at {end}: {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn camera_settings_keep_the_properties_window_narrow() {
+        use symphony_core::camera::{CameraSettings, Lens};
+        for lens in Lens::KINDS {
+            let mut fov = 60.0;
+            let mut camera = CameraSettings {
+                lens,
+                ..Default::default()
+            };
+            let width = settled_width(|ui| {
+                lens_settings(ui, &mut fov, &mut camera.lens);
+                camera_settings(ui, &mut camera, &[], 1, false);
+            });
+            assert!(width < 360.0, "{}: {width}", lens.title());
+        }
+    }
 
     fn overlapping(s: &Session) -> Vec<(NodeId, NodeId)> {
         let defaults = default_positions(s);
