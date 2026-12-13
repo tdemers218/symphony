@@ -1492,10 +1492,9 @@ fn top_toolbar(
                 s.guides.menu(ui);
                 if !drawing_only {
                     bars_menu(ui, s);
-                    ui.toggle_value(render_effects, "Render effects")
-                        .on_hover_text(
-                            "Preview Camera effects. Turn off to position the unprocessed artwork.",
-                        );
+                    widgets::toggle_button(ui, render_effects, "Render effects").on_hover_text(
+                        "Preview Camera effects. Turn off to position the unprocessed artwork.",
+                    );
                 }
                 if drawing_only {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

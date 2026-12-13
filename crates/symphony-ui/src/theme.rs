@@ -28,6 +28,14 @@ pub const TEXT_DISABLED: Color32 = hex(0x747980);
 pub const ON_ACCENT: Color32 = hex(0xFFFFFF);
 pub const ACCENT_SELECT: Color32 = hex(0x81B4F8);
 pub const ACCENT_SELECT_FILL: Color32 = hex(0x3D63B8);
+/// A toggle that's on: cel blue tinted into a raised button, with a cel
+/// blue edge (DESIGN D6.10). Never the solid fill, which means "the main
+/// action" or "the one chosen in a list".
+pub const ACCENT_SELECT_TINT: Color32 = hex(0x3B4D66);
+/// The chosen option of a switch: a lighter raised thumb in its sunken
+/// track (`BG_INPUT`), neutral, so a switch reads as one grouped control
+/// and not as buttons (DESIGN D6.10).
+pub const BG_THUMB: Color32 = hex(0x4A4F55);
 pub const ACCENT_TIME: Color32 = hex(0xF0A63A);
 pub const STATE_DANGER: Color32 = hex(0xE86A62);
 pub const STATE_OK: Color32 = hex(0x62C484);
@@ -366,8 +374,10 @@ pub fn apply(ctx: &egui::Context) {
         v.hyperlink_color = ACCENT_SELECT;
         v.warn_fg_color = ACCENT_TIME;
         v.error_fg_color = STATE_DANGER;
-        v.selection.bg_fill = ACCENT_SELECT_FILL;
-        v.selection.stroke = Stroke::new(1.0, ON_ACCENT);
+        // Toggles and the current item of a menu: a tint, not the solid
+        // fill of the main action (D6.10).
+        v.selection.bg_fill = ACCENT_SELECT_TINT;
+        v.selection.stroke = Stroke::new(1.0, TEXT_PRIMARY);
         v.widgets.noninteractive = widget(BG_PANEL, TEXT_PRIMARY, Stroke::new(1.0, LINE_SUBTLE));
         v.widgets.inactive = widget(BG_RAISED, TEXT_PRIMARY, Stroke::NONE);
         v.widgets.hovered = widget(BG_HOVER, TEXT_PRIMARY, Stroke::new(1.0, LINE_STRONG));

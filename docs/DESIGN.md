@@ -305,9 +305,12 @@ hint styles.
   (Maximum size, then Minimum size, then Smoothing). A setting shown in
   two places is the same setting with one home (D3.19): the pen's state
   is in the status bar, pressure response in Preferences.
-- **D3.31 Edits apply as you make them.** No panel has an Apply button.
-  A drag, a click or a typed value applies when you let go or leave the
-  field, as one undo step (D8.4). Only dialogs that create something
+- **D3.31 Edits apply as you make them.** By default a change applies
+  live, as you drag, and a whole drag is one undo step (D8.4). The artist
+  can choose instead to apply on release, or only on **Apply**
+  (Preferences → Workflow → Changes apply): then the panel shows **Apply**
+  and **Revert**, and nothing reaches the scene until Apply. Every other
+  panel applies as you make the change. Dialogs that create something
   (export, new scene) have a confirming button, named for what it does.
 
 ## 4. Colour
@@ -330,7 +333,9 @@ Tokens live in `crates/symphony-ui/src/theme.rs`.
 | `text.secondary` | `#B5BAC0` | Hints, units, secondary info. Never on `bg.hover`. |
 | `text.disabled` | `#747980` | Disabled controls only, never information |
 | `accent.select` | `#81B4F8` | "Cel blue": selection outlines, active tool, focused tab, focus ring |
-| `accent.select.fill` | `#3D63B8` | Fill behind selected items (white text on it is 5.7:1) |
+| `accent.select.fill` | `#3D63B8` | The main action's button and the current tool (white text on it is 5.7:1) |
+| `accent.select.tint` | `#3B4D66` | A toggle that's on, the selected row of a list or menu, selected text |
+| `bg.thumb` | `#4A4F55` | The chosen option's thumb in a switch |
 | `accent.time` | `#F0A63A` | "Light-table amber": playhead, current frame, keyframes, animate mode |
 | `state.danger` | `#E86A62` | Eraser, destructive actions, errors. Icons and markers only, not body text. |
 | `state.ok` | `#62C484` | Confirmed good states (tablet connected). Rare. |
@@ -485,6 +490,30 @@ and animation state.
   underline, fill, or outline alongside colour so states remain distinct
   without relying on hue alone. Preserve the hit area and layout as visual
   states change.
+
+- **D6.10 Each family of control has its own look, and its colour follows
+  what it means.** Controls that do different things never look alike.
+  From strongest to quietest:
+
+  | Family | What clicking does | Look |
+  |---|---|---|
+  | Main action | Does the thing the panel is for (Export, Apply) | `accent.select.fill`, white text. At most one in view. |
+  | Current tool | Picks the tool you draw with | `accent.select.fill` behind the icon, in the Tools toolbar only. |
+  | Toggle | Turns something on or off and stays (Render effects, onion skin) | Off: a button at rest (`bg.raised`, or no fill for icon buttons). On: `accent.select.tint` with a 1 px `accent.select` edge, text and icon unchanged. |
+  | Switch (one of two to four) | Picks one option (Vector / Textured Vector / Pixel) | One sunken track (`bg.input`) holding every option, so they read as a group; the chosen one on a `bg.thumb` thumb with a 1 px `line.strong` rim, in primary text; the others in secondary text. |
+  | Button | Does something once (Reset zoom, Done) | `bg.raised`, `bg.hover` on hover, primary text. No blue. |
+  | Menu trigger | Opens a menu (Bookmarks, Lens) | A button with a dropdown mark. |
+  | Tab | Changes what a panel shows (Camera, Drawing, Node) | No fill when inactive, secondary text; the active tab on `bg.raised`, joined to its panel. Never blue, apart from the focused view's 1 px outline. |
+  | Row | Picks an item in a list or menu | `bg.hover` on hover; selected: `accent.select.tint`, primary text. |
+  | Check or radio | Sets an option in a form | The box or dot filled with `accent.select.fill` when on. |
+
+  So a solid cel blue means "the thing to do" or "the tool in your hand",
+  a blue tint means "on" or "selected", a track means "one of these", and
+  grey means "do this once". Shared widgets carry these looks
+  (`widgets::primary_button`, `widgets::toggle_button`,
+  `widgets::segmented` and `form::choice`, `icons::button` and
+  `icons::tool_button`); a new control uses one of them, or adds a shared
+  variant here first. The phone page follows the same families.
 
 ---
 

@@ -18,6 +18,63 @@ pub fn precise_slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> Response {
     response
 }
 
+/// A button that stays on or off (a toolbar toggle such as Render
+/// effects). On: a cel blue tint with a cel blue edge, so it never looks
+/// like the main action's solid fill (DESIGN D6.10).
+pub fn toggle_button(ui: &mut egui::Ui, on: &mut bool, label: &str) -> Response {
+    let enabled = ui.is_enabled();
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), theme::body(), theme::TEXT_PRIMARY);
+    let size = Vec2::new(galley.size().x + 16.0, theme::ROW);
+    let (rect, mut response) = ui.allocate_exact_size(
+        size,
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let lit = crate::motion::value(
+        ui.ctx(),
+        response.id.with("on"),
+        f32::from(*on && enabled),
+        crate::motion::Motion::Select,
+    );
+    let rest = if response.hovered() && enabled {
+        theme::BG_HOVER
+    } else {
+        theme::BG_RAISED
+    };
+    let p = ui.painter();
+    p.rect_filled(
+        rect,
+        theme::RADIUS_CONTROL,
+        rest.lerp_to_gamma(theme::ACCENT_SELECT_TINT, lit),
+    );
+    if lit > 0.0 {
+        p.rect_stroke(
+            rect,
+            theme::RADIUS_CONTROL,
+            Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(lit)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let colour = if enabled {
+        theme::TEXT_PRIMARY
+    } else {
+        theme::TEXT_DISABLED
+    };
+    p.galley(rect.center() - galley.size() / 2.0, galley, colour);
+    theme::focus_ring(ui, &response);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *on, label));
+    response
+}
+
 /// The commit action in a dialog or workflow.
 pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> Response {
     let enabled = enabled && ui.is_enabled();
@@ -255,11 +312,17 @@ pub fn segmented<T: PartialEq + Copy>(
     let body = |ui: &mut egui::Ui| {
         if !vertical {
             ui.spacing_mut().item_spacing.x = 2.0;
+        } else {
+            ui.spacing_mut().item_spacing.y = 2.0;
         }
         // Track the highlight in the control's space so parent scrolling
         // moves the entire control and any in-flight transition together.
         let origin = ui.next_widget_position().to_vec2();
+        // The sunken track that groups the options (D6.10), drawn once the
+        // options are laid out.
+        let track = ui.painter().add(egui::Shape::Noop);
         let highlight = ui.painter().add(egui::Shape::Noop);
+        let mut extent: Option<Rect> = None;
         let mut chosen = None;
         for &(value, label) in options {
             let selected = *current == value;
@@ -281,19 +344,18 @@ pub fn segmented<T: PartialEq + Copy>(
                     Sense::hover()
                 },
             );
-            if response.hovered() && !selected && enabled {
-                ui.painter()
-                    .rect_filled(rect, theme::RADIUS_CONTROL, theme::BG_HOVER);
-            }
+            extent = Some(extent.map_or(rect, |e| e.union(rect)));
             if selected {
                 chosen = Some(rect);
             }
+            // The chosen option in primary text; the others secondary,
+            // brightening on hover.
             let colour = if !enabled {
                 theme::TEXT_DISABLED
-            } else if selected {
-                theme::ON_ACCENT
-            } else {
+            } else if selected || response.hovered() {
                 theme::TEXT_PRIMARY
+            } else {
+                theme::TEXT_SECONDARY
             };
             let at = if vertical {
                 Pos2::new(rect.left() + pad.x, rect.center().y - galley.size().y / 2.0)
@@ -320,13 +382,29 @@ pub fn segmented<T: PartialEq + Copy>(
                 rect
             };
             let fill = if ui.is_enabled() {
-                theme::ACCENT_SELECT_FILL
+                theme::BG_THUMB
             } else {
                 theme::BG_RAISED
             };
             ui.painter().set(
                 highlight,
-                egui::Shape::rect_filled(r, theme::RADIUS_CONTROL, fill),
+                egui::Shape::Rect(egui::epaint::RectShape::new(
+                    r.shrink(1.0),
+                    theme::RADIUS_CONTROL,
+                    fill,
+                    Stroke::new(1.0, theme::LINE_STRONG),
+                    egui::StrokeKind::Inside,
+                )),
+            );
+        }
+        if let Some(all) = extent {
+            ui.painter().set(
+                track,
+                egui::Shape::rect_filled(
+                    all.expand(1.0),
+                    theme::RADIUS_CONTROL + 1,
+                    theme::BG_INPUT,
+                ),
             );
         }
     };

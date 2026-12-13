@@ -609,9 +609,18 @@ fn sized_button(
     let selected = transition("selected", enabled && active);
     // Pressed: a quick darken, so a click feels like it lands.
     let pressed = enabled && response.is_pointer_button_down_on();
+    // The current tool is the one chosen of many: the solid selection
+    // fill. A toolbar button that's on is a toggle: a tint with a cel
+    // blue edge (D6.10).
+    let tool = size == theme::TOOL_BUTTON;
+    let on = if tool {
+        theme::ACCENT_SELECT_FILL
+    } else {
+        theme::ACCENT_SELECT_TINT
+    };
     let bg = egui::Color32::TRANSPARENT
         .lerp_to_gamma(theme::BG_HOVER, hover)
-        .lerp_to_gamma(theme::ACCENT_SELECT_FILL, selected);
+        .lerp_to_gamma(on, selected);
     let bg = if pressed {
         bg.lerp_to_gamma(egui::Color32::BLACK, 0.25)
     } else {
@@ -634,10 +643,20 @@ fn sized_button(
         theme::RADIUS_CONTROL
     };
     painter.rect_filled(rect, radius, bg);
-    let fg = if enabled {
+    if !tool && selected > 0.0 {
+        painter.rect_stroke(
+            rect,
+            radius,
+            egui::Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(selected)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let fg = if !enabled {
+        theme::TEXT_DISABLED
+    } else if tool {
         theme::TEXT_PRIMARY.lerp_to_gamma(theme::ON_ACCENT, selected)
     } else {
-        theme::TEXT_DISABLED
+        theme::TEXT_PRIMARY
     };
     // The icon dips slightly while pressed.
     let icon_size = if pressed { icon_size * 0.92 } else { icon_size };
