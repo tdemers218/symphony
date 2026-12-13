@@ -505,7 +505,7 @@ const INDENT: f32 = 12.0;
 /// One Timeline row: a layer, a node track (index into the shown node
 /// tracks) or a sound clip.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Slot {
+pub(super) enum Slot {
     Layer(usize),
     Node(usize),
     Sound(usize),
@@ -571,21 +571,21 @@ fn attached_nodes(s: &Session) -> std::collections::HashSet<NodeId> {
 
 /// One row of the Timeline's hierarchy.
 #[derive(Clone, Copy, Debug)]
-struct Row {
-    slot: Slot,
-    depth: usize,
+pub(super) struct Row {
+    pub(super) slot: Slot,
+    pub(super) depth: usize,
     /// The node the row stands for (a layer's drawing node), for folding.
-    key: Option<NodeId>,
+    pub(super) key: Option<NodeId>,
     /// The row it hangs under, as an index into the rows.
-    parent: Option<usize>,
-    has_children: bool,
+    pub(super) parent: Option<usize>,
+    pub(super) has_children: bool,
 }
 
 /// Timeline rows following the node connections, as Harmony's Timeline
 /// does: each peg holds the pegs and layers connected under it, and a
 /// layer holds the effects after it. Layers sharing a peg sit together
 /// under it. Then sound, then the remaining nodes.
-fn hierarchy_rows(s: &Session, tracks: &[NodeId], sounds: usize) -> Vec<Row> {
+pub(super) fn hierarchy_rows(s: &Session, tracks: &[NodeId], sounds: usize) -> Vec<Row> {
     struct Branch {
         slot: Slot,
         key: NodeId,

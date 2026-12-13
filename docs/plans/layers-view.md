@@ -24,8 +24,10 @@ presentation preserves the scene and the current selection.
 
 ## First implementation
 
-Keep the drawing rows first in scene stack order. Show other graph nodes
-below in collapsible groups, with their type at the trailing edge. Keep
+Use the same connected hierarchy as the Timeline. Shared pegs contain
+their drawing layers, and drawing rows contain their effects. Branches
+can fold without changing the graph. Unattached nodes remain reachable
+as individual rows, with their type at the trailing edge. Keep
 the filter above the scrolling list and let it match names, types and
 group paths. While filtering, disable drag restacking so hidden rows
 cannot make a drop destination ambiguous.

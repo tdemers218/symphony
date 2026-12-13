@@ -44,6 +44,7 @@ pub struct NodeViewState {
     pub layers_view: bool,
     layer_drag: Option<NodeId>,
     layer_filter: String,
+    layer_folds: BTreeMap<NodeId, bool>,
     layer_rename: Option<(NodeId, String)>,
     layer_thumb_scene: String,
     layer_thumbs: BTreeMap<NodeId, LayerThumbnail>,
@@ -2196,6 +2197,7 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
     if state.layer_thumb_scene != s.key {
         state.layer_thumb_scene.clone_from(&s.key);
         state.layer_thumbs.clear();
+        state.layer_folds.clear();
         state.layer_rename = None;
         state.layer_drag = None;
     }
@@ -2207,20 +2209,101 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 3.0;
+            use super::timing::{self, Slot};
+            let drawing_ids: BTreeSet<_> = s.doc.layers.iter().map(|layer| layer.node).collect();
+            let tracks: Vec<_> = s
+                .doc
+                .graph
+                .nodes()
+                .filter(|(id, _)| !drawing_ids.contains(id))
+                .map(|(id, _)| id)
+                .collect();
+            let rows = timing::hierarchy_rows(s, &tracks, 0);
+            let mut visible_path = vec![false; rows.len()];
+            let mut selected_path = vec![false; rows.len()];
+            let selected_id = selected_node(s);
+            for (at, row) in rows.iter().enumerate().rev() {
+                let Some(id) = row.key else { continue };
+                let Some(node) = s.doc.graph.node(id) else {
+                    continue;
+                };
+                let (name, kind) = match row.slot {
+                    Slot::Layer(index) => (s.layer_name(index), "Drawing layer"),
+                    _ => (node_name(node), kind_label(&node.kind)),
+                };
+                visible_path[at] |= layer_matches(&filter, name, kind, &layer_group_path(s, id));
+                selected_path[at] |= selected_id == Some(id);
+                if let Some(parent) = row.parent {
+                    visible_path[parent] |= visible_path[at];
+                    selected_path[parent] |= selected_path[at];
+                }
+            }
+            let mut blocked = vec![false; rows.len()];
             let mut shown = 0;
-            for index in 0..s.layer_count() {
-                let layer = s.doc.layers[index];
-                let node = layer.node;
-                let group = layer_group_path(s, node);
-                if !layer_matches(&filter, s.layer_name(index), "Drawing layer", &group) {
+            for (at, row) in rows.iter().enumerate() {
+                let Some(node) = row.key else { continue };
+                if row.parent.is_some_and(|parent| blocked[parent]) {
+                    blocked[at] = true;
+                    continue;
+                }
+                if !visible_path[at] {
                     continue;
                 }
                 shown += 1;
+                let folded = filter.is_empty()
+                    && row.has_children
+                    && state
+                        .layer_folds
+                        .get(&node)
+                        .copied()
+                        .unwrap_or(!selected_path[at] || selected_id == Some(node));
+                let mut fold = None;
+                let row_indent = row.depth.min(8) as f32 * 12.0;
+                let Slot::Layer(index) = row.slot else {
+                    if let Slot::Node(j) = row.slot {
+                        let id = tracks[j];
+                        if let Some(n) = s.doc.graph.node(id) {
+                            let name = node_name(n).to_owned();
+                            let kind = kind_label(&n.kind);
+                            ui.horizontal(|ui| {
+                                ui.add_space(row_indent);
+                                if layer_fold_button(
+                                    ui,
+                                    id,
+                                    row.has_children,
+                                    folded,
+                                    filter.is_empty(),
+                                ) {
+                                    fold = Some(!folded);
+                                }
+                                ui.vertical(|ui| {
+                                    layer_scene_node_row(ui, s, state, id, &name, kind)
+                                });
+                            });
+                        }
+                    }
+                    if let Some(next) = fold {
+                        state.layer_folds.insert(node, next);
+                    }
+                    blocked[at] = fold.unwrap_or(folded);
+                    continue;
+                };
+                let layer = s.doc.layers[index];
                 let selected = selected_node(s) == Some(node);
                 let visible = s.layer_visible(index);
                 ui.push_id(node.0, |ui| {
                     let row = ui
                         .horizontal(|ui| {
+                            ui.add_space(row_indent);
+                            if layer_fold_button(
+                                ui,
+                                node,
+                                row.has_children,
+                                folded,
+                                filter.is_empty(),
+                            ) {
+                                fold = Some(!folded);
+                            }
                             if icons::button(
                                 ui,
                                 if visible { Icon::Eye } else { Icon::EyeOff },
@@ -2447,47 +2530,10 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                         layer_relationships(ui, s, state, node);
                     }
                 });
-            }
-            let layer_ids: BTreeSet<_> = s.doc.layers.iter().map(|layer| layer.node).collect();
-            let mut sections: BTreeMap<String, Vec<_>> = BTreeMap::new();
-            for (id, node) in s
-                .doc
-                .graph
-                .nodes()
-                .filter(|(id, _)| !layer_ids.contains(id))
-            {
-                let name = node_name(node);
-                let kind = kind_label(&node.kind);
-                let group = layer_group_path(s, id);
-                if layer_matches(&filter, name, kind, &group) {
-                    sections
-                        .entry(group)
-                        .or_default()
-                        .push((id, name.to_owned(), kind));
-                    shown += 1;
+                if let Some(next) = fold {
+                    state.layer_folds.insert(node, next);
                 }
-            }
-            for (group, rows) in sections {
-                let title = if group.is_empty() {
-                    "Scene nodes"
-                } else {
-                    &group
-                };
-                if filter.is_empty() {
-                    egui::CollapsingHeader::new(title)
-                        .id_salt(("layers-group", &group))
-                        .default_open(group.is_empty())
-                        .show(ui, |ui| {
-                            for (id, name, kind) in rows {
-                                layer_scene_node_row(ui, s, state, id, &name, kind);
-                            }
-                        });
-                } else {
-                    ui.label(egui::RichText::new(title).color(theme::TEXT_SECONDARY));
-                    for (id, name, kind) in rows {
-                        layer_scene_node_row(ui, s, state, id, &name, kind);
-                    }
-                }
+                blocked[at] = fold.unwrap_or(folded);
             }
             if shown == 0 {
                 ui.label("No matching layers or nodes");
@@ -2532,6 +2578,59 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
         }
         s.delete_layer(index);
     }
+}
+
+fn layer_fold_button(
+    ui: &mut egui::Ui,
+    id: NodeId,
+    children: bool,
+    folded: bool,
+    enabled: bool,
+) -> bool {
+    if !children {
+        ui.add_space(24.0);
+        return false;
+    }
+    ui.push_id(("layer-fold", id.0), |ui| {
+        let (rect, response) = ui.allocate_exact_size(
+            Vec2::splat(24.0),
+            if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        let label = if folded {
+            "Expand branch"
+        } else {
+            "Collapse branch"
+        };
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+        let points = if folded {
+            [
+                Vec2::new(-3.0, -4.0),
+                Vec2::new(3.0, 0.0),
+                Vec2::new(-3.0, 4.0),
+            ]
+        } else {
+            [
+                Vec2::new(-4.0, -3.0),
+                Vec2::new(4.0, -3.0),
+                Vec2::new(0.0, 3.0),
+            ]
+        };
+        ui.painter().add(egui::Shape::convex_polygon(
+            points.map(|offset| rect.center() + offset).to_vec(),
+            if response.hovered() {
+                theme::TEXT_PRIMARY
+            } else {
+                theme::TEXT_SECONDARY
+            },
+            Stroke::NONE,
+        ));
+        response.on_hover_text(label).clicked()
+    })
+    .inner
 }
 
 fn layer_group_path(s: &Session, id: NodeId) -> String {
@@ -8235,6 +8334,32 @@ mod tests {
         assert!(pix.data().chunks(4).filter(|p| p[3] > 0).count() > 50);
     }
     use egui_kittest::Harness;
+
+    #[test]
+    fn layers_view_folds_effects_under_their_drawing() {
+        use egui_kittest::kittest::Queryable;
+        let mut session = Session::new_scene();
+        let drawing = session.doc.layers[0].node;
+        let blur = session.doc.graph.add(
+            "Layer blur",
+            NodeKind::Effect(Effect::Blur {
+                radius: 8.0,
+                mode: BlurMode::default(),
+            }),
+        );
+        session.doc.graph.connect(drawing, blur, 0);
+        let mut harness = Harness::builder()
+            .with_size(Vec2::new(700.0, 600.0))
+            .build_ui_state(
+                |ui, (session, state)| layer_stack(ui, session, state),
+                (session, NodeViewState::default()),
+            );
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Layer blur").is_none());
+        harness.get_by_label("Expand branch").click();
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Layer blur").is_some());
+    }
 
     #[test]
     fn layers_view_can_select_unconnected_graph_nodes() {
