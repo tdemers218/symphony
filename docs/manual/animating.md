@@ -256,8 +256,9 @@ layer.
 - **Halation**: film's red-orange halo around bright edges.
 - **Vignette**: darker corners.
 - **Lens flare**: coloured ghosts of bright lights across the middle of
-  the picture. Only lights that stand out flare (a lamp, the sun, a
-  glint), not a white page.
+  the picture, and a soft glow around each light. Only small lights that
+  stand out flare (a lamp, the sun, a glint), up to four of them; a white
+  page, a bright sky or a big pale shape doesn't.
 
 ### Look
 

@@ -507,38 +507,170 @@ fn spots(p: &Planes, threshold: f32, scale: f32) -> Vec<f32> {
 fn flare(p: &mut Planes, amount: f32, scale: f32) {
     let (w, h) = (p.w, p.h);
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
-    let bright = spots(p, 0.85, scale);
-    if bright.iter().all(|&b| b == 0.0) {
+    let lights = lights(p);
+    if lights.is_empty() {
         return;
     }
-    // Where each ghost lands, as a multiple of a light's offset from the
-    // middle (below 0: across it), and its colour.
-    const GHOSTS: [(f32, [f32; 3]); 4] = [
-        (-1.0, [0.45, 0.7, 1.0]),
-        (-0.55, [1.0, 0.65, 0.3]),
-        (-1.8, [0.6, 1.0, 0.6]),
-        (0.45, [0.85, 0.5, 1.0]),
+    // Each ghost: where it lands as a multiple of the light's offset from
+    // the middle (below 0: across it), its size (a share of the picture's
+    // diagonal), its colour, and how strong.
+    const GHOSTS: [(f32, f32, [f32; 3], f32); 6] = [
+        (-0.25, 0.020, [0.55, 0.75, 1.0], 0.55),
+        (-0.55, 0.045, [1.0, 0.7, 0.35], 0.35),
+        (-0.9, 0.030, [0.6, 1.0, 0.65], 0.45),
+        (-1.3, 0.075, [0.75, 0.55, 1.0], 0.22),
+        (0.45, 0.015, [1.0, 0.85, 0.6], 0.5),
+        (1.6, 0.050, [0.5, 0.8, 1.0], 0.18),
     ];
-    let mut ghosts = [vec![0.0; w * h], vec![0.0; w * h], vec![0.0; w * h]];
+    let diagonal = (w as f32).hypot(h as f32);
+    let amount = amount.clamp(0.0, 1.0);
+    for light in &lights {
+        // A soft halo around the light itself.
+        disc(
+            p,
+            light.at,
+            diagonal * 0.03,
+            light.colour,
+            light.strength * amount * 0.35,
+            3.0,
+        );
+        for (k, size, tint, strength) in GHOSTS {
+            let at = [cx + (light.at[0] - cx) * k, cy + (light.at[1] - cy) * k];
+            let colour = std::array::from_fn(|c| tint[c] * (0.5 + 0.5 * light.colour[c]));
+            disc(
+                p,
+                at,
+                diagonal * size,
+                colour,
+                light.strength * amount * strength * 0.5,
+                0.6,
+            );
+        }
+    }
+    let _ = scale;
+}
+
+/// A light in the picture: small, much brighter than what's around it.
+struct Lamp {
+    at: [f32; 2],
+    colour: [f32; 3],
+    strength: f32,
+}
+
+/// The few lights that flare: cells of a coarse grid that are bright,
+/// brighter than the cells around them and the brightest nearby. A white
+/// page, a bright sky or a big pale shape is bright all over and lights
+/// nothing; a lamp, the sun or a glint does.
+fn lights(p: &Planes) -> Vec<Lamp> {
+    let (w, h) = (p.w, p.h);
+    let cell = (w.max(h) / 48).max(2);
+    let (gw, gh) = (w.div_ceil(cell), h.div_ceil(cell));
+    let mut grid = vec![0.0f32; gw * gh];
+    let mut colour = vec![[0.0f32; 3]; gw * gh];
+    let mut counts = vec![0.0f32; gw * gh];
+    // Where the light is in each cell (weighted by brightness).
+    let mut centre = vec![[0.0f32; 2]; gw * gh];
     for y in 0..h {
         for x in 0..w {
-            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
             let i = y * w + x;
-            for (k, colour) in GHOSTS {
-                let b = p.sample(&bright, cx + dx / k, cy + dy / k);
-                if b > 0.0 {
-                    for c in 0..3 {
-                        ghosts[c][i] += b * colour[c];
+            let g = (y / cell) * gw + x / cell;
+            let b = ((p.luma(i) - 0.85) / 0.15).clamp(0.0, 1.0) * p.alpha[i];
+            // Each cell keeps its brightest pixel: a small lamp counts
+            // fully however little of the cell it covers.
+            grid[g] = grid[g].max(b);
+            for c in 0..3 {
+                colour[g][c] += p.rgb[c][i].clamp(0.0, 1.0) * b;
+            }
+            counts[g] += b;
+            centre[g][0] += x as f32 * b;
+            centre[g][1] += y as f32 * b;
+        }
+    }
+    for g in 0..gw * gh {
+        if counts[g] > 0.0 {
+            for c in 0..3 {
+                colour[g][c] /= counts[g];
+            }
+            centre[g] = centre[g].map(|v| v / counts[g]);
+        }
+    }
+    let at = |x: isize, y: isize| {
+        if x < 0 || y < 0 || x >= gw as isize || y >= gh as isize {
+            0.0
+        } else {
+            grid[y as usize * gw + x as usize]
+        }
+    };
+    let mut found = Vec::new();
+    for gy in 0..gh as isize {
+        for gx in 0..gw as isize {
+            let here = at(gx, gy);
+            if here < 0.5 {
+                continue;
+            }
+            // The brightest in its 3x3 (the first, on a tie), and standing
+            // out from the ring of cells two away (the light is small).
+            let mut peak = true;
+            let mut ring = 0.0;
+            let mut n = 0.0;
+            for dy in -2..=2isize {
+                for dx in -2..=2isize {
+                    if dx == 0 && dy == 0 {
+                        continue;
+                    }
+                    let v = at(gx + dx, gy + dy);
+                    let earlier = dy < 0 || (dy == 0 && dx < 0);
+                    if dx.abs() <= 1 && dy.abs() <= 1 && (v > here || (v == here && earlier)) {
+                        peak = false;
+                    }
+                    if dx.abs() == 2 || dy.abs() == 2 {
+                        ring += v;
+                        n += 1.0;
                     }
                 }
             }
+            if peak && ring / n < here * 0.3 {
+                let g = gy as usize * gw + gx as usize;
+                found.push(Lamp {
+                    at: centre[g],
+                    colour: colour[g],
+                    strength: (here - ring / n).clamp(0.0, 1.0),
+                });
+            }
         }
     }
-    let amount = amount.clamp(0.0, 1.0) * 0.6;
-    for (c, ghost) in ghosts.iter_mut().enumerate() {
-        blur_floats(ghost, w, h, 14.0 * scale);
-        for i in 0..w * h {
-            p.rgb[c][i] += ghost[i] * amount;
+    found.sort_by(|a, b| b.strength.total_cmp(&a.strength));
+    found.truncate(4);
+    found
+}
+
+/// Add a soft disc of light, brighter toward the middle (`falloff`: how
+/// fast it fades out, higher is softer).
+fn disc(p: &mut Planes, at: [f32; 2], radius: f32, colour: [f32; 3], strength: f32, falloff: f32) {
+    if radius < 0.5 || strength <= 0.0 {
+        return;
+    }
+    let (w, h) = (p.w as isize, p.h as isize);
+    let reach = radius.ceil() as isize + 1;
+    let (x0, y0) = (at[0].round() as isize, at[1].round() as isize);
+    for y in (y0 - reach).max(0)..(y0 + reach + 1).min(h) {
+        for x in (x0 - reach).max(0)..(x0 + reach + 1).min(w) {
+            let d = (x as f32 - at[0]).hypot(y as f32 - at[1]) / radius;
+            if d >= 1.0 {
+                continue;
+            }
+            // A ghost's edge is a little brighter, as a lens's iris shape.
+            let body = (1.0 - d).powf(falloff);
+            let rim = if falloff < 1.0 {
+                0.35 * (d * 8.0 - 7.0).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let v = (body * 0.6 + rim) * strength;
+            let i = y as usize * p.w + x as usize;
+            for c in 0..3 {
+                p.rgb[c][i] += v * colour[c];
+            }
         }
     }
 }
@@ -904,19 +1036,40 @@ mod tests {
         let before = page.clone();
         apply(&mut page, &camera, 1, 1.0);
         assert_eq!(page, before);
-        let mut night = grey(128, 64, 0);
+        let mut night = grey(384, 216, 0);
         let mut paint = tiny_skia::Paint::default();
         paint.set_color_rgba8(255, 255, 255, 255);
         night.fill_rect(
-            tiny_skia::Rect::from_xywh(16.0, 8.0, 6.0, 6.0).unwrap(),
+            tiny_skia::Rect::from_xywh(60.0, 40.0, 8.0, 8.0).unwrap(),
             &paint,
             tiny_skia::Transform::identity(),
             None,
         );
         apply(&mut night, &camera, 1, 1.0);
-        // A ghost across the middle, opposite the light.
-        let ghost = &night.data()[(53 * 128 + 109) * 4..(53 * 128 + 109) * 4 + 3];
-        assert!(ghost.iter().any(|&c| c > 10), "{ghost:?}");
+        // Ghosts across the middle, in the half opposite the light.
+        let lit: u32 = (108..216)
+            .flat_map(|y| (192..384).map(move |x| (x, y)))
+            .map(|(x, y)| u32::from(night.data()[(y * 384 + x) * 4 + 2]))
+            .sum();
+        assert!(lit > 500, "{lit}");
+    }
+
+    #[test]
+    fn a_bright_sky_over_a_dark_ground_doesnt_flare() {
+        let mut camera = CameraSettings::default();
+        camera.light.flare = 1.0;
+        let mut pix = grey(128, 64, 20);
+        let mut paint = tiny_skia::Paint::default();
+        paint.set_color_rgba8(255, 255, 255, 255);
+        pix.fill_rect(
+            tiny_skia::Rect::from_xywh(0.0, 0.0, 128.0, 30.0).unwrap(),
+            &paint,
+            tiny_skia::Transform::identity(),
+            None,
+        );
+        let before = pix.clone();
+        apply(&mut pix, &camera, 1, 1.0);
+        assert_eq!(pix, before);
     }
 
     #[test]
