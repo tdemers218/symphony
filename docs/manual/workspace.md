@@ -209,6 +209,18 @@ lists and Timeline ruler, a little bigger for fingers. Everything stays
 in step both ways: change something in Symphony and the phone follows. Choosing which panels each device shows comes next: see
 [Planned](planned.md#remote-workspace).
 
+**Scan once.** A device stays paired, and reconnects by itself whenever
+Symphony is open: Symphony listens for paired devices from the moment it
+starts, so just open the page (or its Home Screen icon) and wait a
+second. After pairing, the page moves to this computer's name on the
+network (such as `studio-mac.local`) instead of its address, so it keeps
+working when the network gives the computer a new address; bookmark it
+or add it to the Home Screen from there. (If a phone can't find the
+name, as some Android phones can't, the page stays on the address.)
+**Stop** in Preferences → Devices stops listening until you **Start**
+again, also after Symphony restarts. Symphony only answers devices on
+your home or office network.
+
 ### Draw from another device
 
 The **Draw** panel shows the current frame as Symphony renders it, and

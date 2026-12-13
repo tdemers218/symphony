@@ -91,6 +91,10 @@ pub struct Shared {
     /// Trusted devices' keys, by id.
     pub keys: Mutex<HashMap<String, [u8; KEY_LEN]>>,
     pub address: SocketAddr,
+    /// The same server by this computer's local name (`http://name.local:
+    /// port`), once known: it stays the same when the network gives the
+    /// computer a new address, so a page there keeps its pairing.
+    pub home: Mutex<Option<String>>,
     connected: AtomicUsize,
     bad_pairings: Mutex<Vec<Instant>>,
 }
@@ -218,6 +222,36 @@ pub fn local_ip() -> Option<IpAddr> {
     (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
+/// This computer's name on the local network (Bonjour or mDNS), such as
+/// `Studio-Mac.local`. Phones find it by name whatever address the
+/// network gives the computer today. None when there's no usable name.
+pub fn local_name() -> Option<String> {
+    let run = |cmd: &str, args: &[&str]| {
+        std::process::Command::new(cmd)
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    };
+    let name = if cfg!(target_os = "macos") {
+        run("scutil", &["--get", "LocalHostName"])
+    } else if cfg!(windows) {
+        std::env::var("COMPUTERNAME").ok()
+    } else {
+        std::fs::read_to_string("/etc/hostname")
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .or_else(|| run("hostname", &[]))
+    }?;
+    let name = name.trim_end_matches(".local");
+    let ok = !name.is_empty()
+        && name.len() <= 63
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    // Lowercase, as browsers write it: the page compares addresses.
+    ok.then(|| format!("{}.local", name.to_ascii_lowercase()))
+}
+
 /// Start listening on `ip`, from `port` (or the next free one of a few).
 pub fn start(
     ip: IpAddr,
@@ -225,10 +259,26 @@ pub fn start(
     keys: HashMap<String, [u8; KEY_LEN]>,
     events: Events,
 ) -> Result<Arc<Shared>, String> {
+    // On every IPv4 address, not just `ip`: the computer's local name can
+    // lead a phone to any of them (Wi-Fi and Ethernet both). Only home
+    // networks are let in (`private`). Tests keep to loopback.
+    let bind = if ip.is_loopback() {
+        ip
+    } else {
+        IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)
+    };
+    // macOS lets "every address" share a port with another program on one
+    // address, which then takes that address's connections: check the
+    // QR code's own address is free first (another Symphony, say).
     let listener = (port..port.saturating_add(10))
-        .find_map(|p| TcpListener::bind((ip, p)).ok())
+        .find_map(|p| {
+            drop(TcpListener::bind((ip, p)).ok()?);
+            TcpListener::bind((bind, p)).ok()
+        })
         .ok_or_else(|| format!("Couldn't listen on {ip}: every port from {port} is taken."))?;
-    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    // The address the QR code gives.
+    let address = SocketAddr::new(ip, port);
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("Couldn't listen ({e})."))?;
@@ -237,9 +287,20 @@ pub fn start(
         offer: Mutex::new(None),
         keys: Mutex::new(keys),
         address,
+        home: Mutex::new(None),
         connected: AtomicUsize::new(0),
         bad_pairings: Mutex::new(Vec::new()),
     });
+    // Asking the system for its name runs a small program: not on the
+    // interface thread.
+    let s = shared.clone();
+    let _ = std::thread::Builder::new()
+        .name("remote-name".into())
+        .spawn(move || {
+            if let (Some(name), Ok(mut home)) = (local_name(), s.home.lock()) {
+                *home = Some(format!("http://{name}:{}", s.address.port()));
+            }
+        });
     let s = shared.clone();
     std::thread::Builder::new()
         .name("remote-listen".into())
@@ -248,9 +309,34 @@ pub fn start(
     Ok(shared)
 }
 
+/// Addresses on a home or office network (and this computer itself): the
+/// only ones Symphony answers.
+fn private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+        IpAddr::V6(v6) => v6.is_loopback(),
+    }
+}
+
+/// Does a page at `origin` belong to this server: its address, its local
+/// name, or another of this computer's home-network addresses on its port?
+fn our_origin(origin: &str, shared: &Shared) -> bool {
+    if origin == format!("http://{}", shared.address) {
+        return true;
+    }
+    if shared.home.lock().ok().and_then(|h| h.clone()).as_deref() == Some(origin) {
+        return true;
+    }
+    origin
+        .strip_prefix("http://")
+        .and_then(|rest| rest.parse::<SocketAddr>().ok())
+        .is_some_and(|a| a.port() == shared.address.port() && private(a.ip()))
+}
+
 fn listen(listener: TcpListener, shared: Arc<Shared>, events: Events) {
     while !shared.stop.load(Ordering::Relaxed) {
         match listener.accept() {
+            Ok((stream, peer)) if !private(peer.ip()) => drop(stream),
             Ok((stream, _)) => {
                 let (s, e) = (shared.clone(), events.clone());
                 let _ = std::thread::Builder::new()
@@ -300,14 +386,16 @@ fn connection(mut stream: TcpStream, shared: Arc<Shared>, events: Events) {
     let Some((path, headers, length)) = peek_request(&stream) else {
         return;
     };
-    let origin = format!("http://{}", shared.address);
     if path == "/ws"
         && headers
             .get("upgrade")
             .is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
     {
-        // Only the page Symphony served may connect.
-        if headers.get("origin") != Some(&origin) {
+        // Only the page Symphony served may connect, by address or by name.
+        if !headers
+            .get("origin")
+            .is_some_and(|o| our_origin(o, &shared))
+        {
             let _ = events.send(Event::Refused(
                 "A connection from another web page was refused.".into(),
             ));
@@ -370,11 +458,28 @@ fn connection(mut stream: TcpStream, shared: Arc<Shared>, events: Events) {
             false,
         ),
     };
-    // Scripts only from this page; sockets only back to it.
+    // Scripts only from this page; sockets only back to Symphony, by its
+    // address or its local name (and a look at the name before moving
+    // there, app.js moveHome).
+    let named = shared
+        .home
+        .lock()
+        .ok()
+        .and_then(|h| h.clone())
+        .map(|home| format!(" {home} ws://{}", home.trim_start_matches("http://")))
+        .unwrap_or_default();
+    // The socket goes back to where the page came from (its Host).
+    let host = headers
+        .get("host")
+        .filter(|h| {
+            h.chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
+        })
+        .cloned()
+        .unwrap_or_else(|| shared.address.to_string());
     let policy = format!(
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-         connect-src ws://{0}; img-src 'self' data:",
-        shared.address
+         connect-src ws://{host}{named}; img-src 'self' data:"
     );
     let cache = if cache {
         "public, max-age=604800"
@@ -487,7 +592,8 @@ fn device(mut ws: WebSocket<TcpStream>, shared: &Shared, events: &Events) {
         let _ = ws.close(None);
         return;
     };
-    let welcome = serde_json::json!({ "kind": "welcome", "device": id }).to_string();
+    let home = shared.home.lock().ok().and_then(|h| h.clone());
+    let welcome = serde_json::json!({ "kind": "welcome", "device": id, "home": home }).to_string();
     if !send(&mut ws, &key, &welcome) {
         return;
     }
@@ -584,4 +690,40 @@ fn device(mut ws: WebSocket<TcpStream>, shared: &Shared, events: &Events) {
         }
     }
     let _ = events.send(Event::Gone { id });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shared(home: Option<&str>) -> Shared {
+        Shared {
+            stop: AtomicBool::new(false),
+            offer: Mutex::new(None),
+            keys: Mutex::new(HashMap::new()),
+            address: "192.168.0.88:7313".parse().unwrap(),
+            home: Mutex::new(home.map(str::to_owned)),
+            connected: AtomicUsize::new(0),
+            bad_pairings: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The page may come from the QR code's address, the computer's name
+    /// or its other home-network address; never from anywhere else.
+    #[test]
+    fn only_symphonys_own_pages_connect() {
+        let s = shared(Some("http://Studio.local:7313"));
+        assert!(our_origin("http://192.168.0.88:7313", &s));
+        assert!(our_origin("http://Studio.local:7313", &s));
+        assert!(
+            our_origin("http://192.168.0.89:7313", &s),
+            "the Wi-Fi address"
+        );
+        assert!(!our_origin("http://192.168.0.89:8080", &s), "another port");
+        assert!(!our_origin("http://8.8.8.8:7313", &s), "not a home network");
+        assert!(!our_origin("http://evil.example", &s));
+        assert!(!our_origin("http://Other.local:7313", &shared(None)));
+        assert!(private("10.1.2.3".parse().unwrap()));
+        assert!(!private("1.1.1.1".parse().unwrap()));
+    }
 }

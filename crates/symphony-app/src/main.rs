@@ -206,6 +206,9 @@ struct Saved {
     /// Phones and tablets paired for the remote workspace.
     #[serde(default)]
     devices: Vec<remote::TrustedDevice>,
+    /// Stopped in Preferences → Devices: don't listen for them at launch.
+    #[serde(default)]
+    devices_stopped: bool,
     #[serde(default)]
     pressure_gamma: Option<f32>,
     /// Brush size cursor, on by default (Tristan: the size preview is
@@ -351,6 +354,8 @@ struct SymphonyApp {
     extras_browser: extras::Browser,
     /// Phones and tablets as extra panels (Preferences → Devices).
     remote: remote::Remote,
+    /// Devices were stopped in Preferences: don't listen at launch.
+    devices_stopped: bool,
     /// The pairing link the Devices page shows as a QR code.
     pairing: Option<(String, egui::TextureHandle)>,
     pen: Option<PenInput>,
@@ -862,6 +867,19 @@ impl SymphonyApp {
             .as_ref()
             .map(|s| s.devices.clone())
             .unwrap_or_default();
+        let devices_stopped = saved.as_ref().is_some_and(|s| s.devices_stopped);
+        let mut remote = remote::Remote::with_devices(saved_devices);
+        // Paired devices reconnect by themselves: listen from the start,
+        // unless the artist stopped it. Never in screenshot or test runs.
+        if !devices_stopped
+            && !remote.devices.is_empty()
+            && std::env::var_os("SYMPHONY_SCREENSHOT").is_none()
+        {
+            let waker = cc.egui_ctx.clone();
+            if let Err(e) = remote.start(std::sync::Arc::new(move || waker.request_repaint())) {
+                remote.notice = Some((e, std::time::Instant::now()));
+            }
+        }
         if let Some(file) = saved.as_ref().and_then(|s| s.depth_model.clone()) {
             symphony_assist::choose_depth(&file);
         }
@@ -1405,7 +1423,8 @@ impl SymphonyApp {
             models: panels::Models::default(),
             extras: extras::installed(),
             extras_browser: extras::Browser::default(),
-            remote: remote::Remote::with_devices(saved_devices),
+            remote,
+            devices_stopped,
             pairing: None,
             pen,
             pen_backlog: Vec::new(),
@@ -3327,10 +3346,24 @@ impl SymphonyApp {
                 if ui.button("Stop").clicked() {
                     self.remote.stop();
                     self.pairing = None;
+                    self.devices_stopped = true;
                 }
             });
         } else if symphony_ui::widgets::primary_button(ui, "Start", true).clicked() {
+            self.devices_stopped = false;
             self.start_pairing(ui.ctx());
+        }
+        if self.remote.running() && !self.remote.devices.is_empty() {
+            hint(
+                ui,
+                &match self.remote.home() {
+                    Some(home) => format!(
+                        "Paired devices reconnect by themselves while Symphony is open: open                          {home} on them (or their Home Screen icon). No need to scan again."
+                    ),
+                    None => "Paired devices reconnect by themselves while Symphony is open.                              No need to scan again."
+                        .to_owned(),
+                },
+            );
         }
         if self.remote.running() {
             ui.add_space(8.0);
@@ -3394,7 +3427,7 @@ impl SymphonyApp {
             "Messages are encrypted with a key that only travels inside the QR code. The \
              page itself loads over plain HTTP, so someone already attacking your network \
              at that moment could change it: pair on networks you trust. A device stays \
-             paired until you forget it; if this computer's address changes, scan again.",
+             paired until you forget it.",
         );
     }
 
@@ -5648,6 +5681,7 @@ impl eframe::App for SymphonyApp {
             use_no_ai: self.use_no_ai,
             depth_model: Some(symphony_assist::depth_model().file.to_owned()),
             devices: self.remote.devices.clone(),
+            devices_stopped: self.devices_stopped,
             pressure_gamma: Some(self.s.pressure_gamma),
             brush_size_cursor: self.s.brush_size_cursor,
             overlay_underlay: self.s.overlay_underlay,

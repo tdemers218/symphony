@@ -21,6 +21,10 @@ ws.onmessage = (e) => {
   if (m.method === "Runtime.exceptionThrown") { failed++; logs.push("EXCEPTION: " + JSON.stringify(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text)); }
   if (m.method === "Log.entryAdded") logs.push("log: " + m.params.entry.text);
 };
+// A crash still writes what happened so far.
+const bail = (e) => { fs.writeFileSync(`${out}/log.txt`, logs.join("\n") + "\nCRASH: " + (e?.stack ?? e) + "\n"); process.exit(1); };
+process.on("uncaughtException", bail);
+process.on("unhandledRejection", bail);
 const call = (method, params = {}) => new Promise((r) => { const n = ++id; waiting[n] = r; ws.send(JSON.stringify({ id: n, method, params })); });
 const js = async (expr) => (await call("Runtime.evaluate", { expression: expr, returnByValue: true })).result?.result?.value;
 const shot = async (name) => {
@@ -44,6 +48,11 @@ const doc = await call("DOM.getDocument");
 const input = await call("DOM.querySelector", { nodeId: doc.result.root.nodeId, selector: "#scan-input" });
 await call("DOM.setFileInputFiles", { nodeId: input.result.nodeId, files: [fs.realpathSync(`${out}/qr.png`)] });
 check("pairs from a photo of the code", await until(`document.getElementById("status").textContent === "Connected"`, 8000));
+// Once connected, the page moves to the computer's local name (it stays
+// when the address changes) and reconnects there without a code.
+const named = await until(`location.hostname.endsWith(".local") && document.getElementById("status").textContent === "Connected"`, 8000);
+check("moves to the computer's name and reconnects", named, await js("location.href"));
+check("the move leaves no key in the address", !(await js("location.href")).includes("#"));
 await until(`document.querySelectorAll(".preset").length > 0`);
 
 // Tool size.

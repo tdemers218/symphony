@@ -105,6 +105,12 @@ impl Remote {
         self.connected.contains_key(id)
     }
 
+    /// This server by the computer's local name, once known.
+    pub fn home(&self) -> Option<String> {
+        let (shared, _) = self.server.as_ref()?;
+        shared.home.lock().ok()?.clone()
+    }
+
     /// Start listening on the local network. `wake` is called from the
     /// network threads whenever a device sends something (a repaint).
     pub fn start(&mut self, wake: Arc<dyn Fn() + Send + Sync>) -> Result<SocketAddr, String> {
@@ -532,6 +538,40 @@ mod tests {
         pump(&mut r, &mut s, |r, _| r.notice.is_some());
         assert!(r.notice.is_some());
         assert_eq!(r.devices.len(), 1);
+        r.stop();
+    }
+
+    /// The page can also come from the computer's local name, which
+    /// stays when its address changes; the welcome says what it is.
+    #[test]
+    fn a_page_at_the_computers_name_connects_too() {
+        let mut r = local();
+        let mut s = Session::new_scene();
+        let addr = r.address().unwrap();
+        let start = Instant::now();
+        while r.home().is_none() && start.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let Some(home) = r.home() else {
+            // No local name on this machine (some CI runners): nothing to check.
+            r.stop();
+            return;
+        };
+        assert!(home.ends_with(&format!(".local:{}", addr.port())), "{home}");
+        let link = r.new_code().unwrap();
+        let mut phone = Phone::pair(addr, &link).expect("pairs");
+        pump(&mut r, &mut s, |r, _| !r.connected.is_empty());
+        let ws = Phone::connect(addr, &home).expect("the name's origin is let in");
+        let mut again = Phone {
+            ws,
+            key: phone.key,
+            id: phone.id.clone(),
+            seq: 100,
+        };
+        again.send_with_code(None, r#"{"kind":"hello","seq":101,"name":"Test phone"}"#);
+        let welcome = again.read().expect("welcomed");
+        assert_eq!(welcome["home"].as_str(), Some(home.as_str()));
+        phone.send(serde_json::json!({"kind":"ping"}));
         r.stop();
     }
 

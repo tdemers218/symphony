@@ -20,7 +20,13 @@ SYMPHONY_SHOT_SIZE=1280x800 SYMPHONY_SHOT_PREFS=Devices SYMPHONY_SHOT_TOOL=Brush
 APP=$!
 for _ in $(seq 1 80); do grep -q "Pairing link" "$OUT/app.log" 2>/dev/null && break; sleep 0.25; done
 LINK=$(grep -o "http://[^ ]*" "$OUT/app.log" | head -1)
+# A phone finds this computer's name (name.local) at its network address;
+# Chrome on this computer would find loopback, which a page on the network
+# may not reach. Map it the way a phone sees it.
+HOST_IP=$(echo "$LINK" | sed -E 's#http://([^:/]+).*#\1#')
+NAME=$(scutil --get LocalHostName 2>/dev/null | tr '[:upper:]' '[:lower:]').local
 "$CHROME" --headless=new --remote-debugging-port=9333 --user-data-dir="$OUT/chrome" \
+  --host-resolver-rules="MAP $NAME $HOST_IP" \
   --no-first-run about:blank > "$OUT/chrome.log" 2>&1 &
 CH=$!
 node scripts/remote-browser.mjs 9333 "$LINK" "$OUT" || STATUS=$?

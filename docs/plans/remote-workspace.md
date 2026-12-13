@@ -311,6 +311,33 @@ Still to check on real devices: Apple Pencil pressure and tilt in Safari,
 S Pen in Chrome, and that the stage's zoom cancelling lands the pen
 exactly under the tip in Safari.
 
+### Reconnecting without scanning (2026-12-12)
+
+Tristan: having to scan every time is the pain, and the page's scanner
+reads badly. Two causes: Symphony only listened after **Start** (which
+also made a new code), and the page's pairing is kept per address, which
+DHCP can change.
+
+- Symphony listens at launch when it has paired devices, unless the
+  artist pressed **Stop** (`devices_stopped`, saved). No code is made.
+- The welcome carries `home`, `http://name.local:port` (macOS
+  `scutil --get LocalHostName`, lowercased as browsers write it). The
+  page checks the name answers (a no-cors fetch of the icon, 2.5 s) and
+  moves there with its pairing in the fragment, then tidies the address.
+  A Home Screen app doesn't move (iOS would open Safari).
+- A name can lead to any of the computer's addresses (Wi-Fi and
+  Ethernet), so the server listens on every IPv4 address and drops
+  connections from outside private, link-local and loopback ranges;
+  sockets are let in from the QR code's address, the name, or another
+  private address on the port. A port another program holds on the main
+  address is skipped (macOS lets a wildcard bind share it).
+- The page's CSP allows the socket back to the Host it was served from
+  and to the name.
+
+Not yet checked on real devices: iPhone Safari resolving the name and
+following the move; Android Chrome, which may not resolve `.local` and
+then stays on the address.
+
 ### Scanning from the page, and a native feel (2026-12-11)
 
 An unpaired page (a Home Screen icon whose pairing iOS dropped, a

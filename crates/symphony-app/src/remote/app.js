@@ -46,7 +46,8 @@
       saved = { id: fragment.get("d"), key: fromUrl(fragment.get("k")) };
       localStorage.setItem(STORE, JSON.stringify({ id: saved.id, key: toB64(saved.key) }));
     } catch (e) { /* stays paired while the page is open */ }
-    if (standalone) history.replaceState(null, "", location.pathname);
+    // "m": moved here from the computer's address (see moveHome).
+    if (standalone || fragment.get("m")) history.replaceState(null, "", location.pathname);
   }
 
   const key = () => (pairing ? pairing.key : saved && saved.key);
@@ -1327,6 +1328,25 @@
 
   // ---- Connection ------------------------------------------------------
 
+  // The QR code opens the computer's network address, which can change
+  // from one day to the next, and a page's pairing is kept per address.
+  // Symphony also answers at the computer's name (name.local), which
+  // stays: if this phone can reach it, move there with the pairing, so
+  // the page, a bookmark or a Home Screen icon reconnects by itself from
+  // now on. A Home Screen app stays put (iOS would open the move in
+  // Safari).
+  function moveHome(home) {
+    if (!home || !saved || standalone || location.origin.toLowerCase() === home.toLowerCase()) return;
+    const stop = new AbortController();
+    const late = setTimeout(() => stop.abort(), 2500);
+    fetch(home + "/icon.png", { mode: "no-cors", cache: "no-store", signal: stop.signal })
+      .then(() => {
+        clearTimeout(late);
+        location.replace(home + "/#d=" + encodeURIComponent(saved.id) + "&k=" + toUrl(saved.key) + "&m=1");
+      })
+      .catch(() => clearTimeout(late));
+  }
+
   let retry = null;
 
   function connect() {
@@ -1360,6 +1380,7 @@
         }
         status("Connected", "on");
         help("");
+        moveHome(m.home);
         for (const panel of ["tool-size", "brushes", "colours", "playback"]) {
           send({ kind: "subscribe", panel });
         }
@@ -1401,7 +1422,7 @@
         return;
       }
       status("Reconnecting…", "off");
-      help("Symphony isn't answering. Check that it's open with Devices started and that both are on the same Wi-Fi. If its address changed, scan a new code.", true);
+      help("Symphony isn't answering. This page reconnects by itself once Symphony is open, on the same Wi-Fi.", true);
       retry = setTimeout(connect, 2000);
     };
   }
