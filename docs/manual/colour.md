@@ -285,6 +285,10 @@ Options in **Tool Properties**:
 - **Respect protected colours** (`Shift+S`): painting leaves protected
   colours alone.
 
+To paint on top of paint, draw a closed shape inside a painted area (a
+shadow on a face) and paint inside it: it gets its own paint, over the
+paint around it. Painting it again recolours only that shape.
+
 Paint fills on the current art layer. Paint on **Colour Art** to keep
 fills separate from the ink on **Line Art**; see
 [Art layers](drawing.md#art-layers).

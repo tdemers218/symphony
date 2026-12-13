@@ -1958,6 +1958,43 @@ impl Session {
                 return;
             }
         }
+        // A smaller closed area drawn inside existing paint (a shadow in a
+        // face) gets paint of its own on top, instead of recolouring the
+        // whole zone under it.
+        let existing = match (mode, existing) {
+            (PaintMode::Paint | PaintMode::PaintUnpainted, Some((index, fill))) => {
+                let strokes: Vec<&Stroke> = d.strokes.iter().filter(|st| st.art == art).collect();
+                let resolution = (cell * 0.5).clamp(0.5, 2.0);
+                let inner = symphony_vector::fill::find_zone(&strokes, x, y, resolution)
+                    .ok()
+                    .filter(|zone| zone_area(zone) < zone_area(&fill.contours) * 0.9);
+                // Already painted exactly there: that zone is the one under
+                // the point.
+                let painted = inner.as_ref().is_some_and(|zone| {
+                    d.fills.iter().any(|f| {
+                        f.art == art
+                            && f.contains(x, y)
+                            && (zone_area(&f.contours) - zone_area(zone)).abs()
+                                < zone_area(zone) * 0.05
+                    })
+                });
+                if inner.is_some() && !painted {
+                    None
+                } else {
+                    Some((index, fill))
+                }
+            }
+            (_, existing) => existing,
+        };
+        // (the zone under the point, now, if there's one: the smallest)
+        let existing = existing.map(|(index, fill)| {
+            d.fills
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.art == art && f.contains(x, y))
+                .min_by(|a, b| zone_area(&a.1.contours).total_cmp(&zone_area(&b.1.contours)))
+                .map_or((index, fill), |(i, f)| (i, f.clone()))
+        });
         match (mode, existing) {
             (PaintMode::Unpaint, Some((index, fill))) => {
                 self.history.apply(
@@ -2022,7 +2059,27 @@ impl Session {
             }
         }
     }
+}
 
+/// The area a zone covers: its outline's, less its holes'.
+fn zone_area(contours: &[Vec<[f32; 2]>]) -> f32 {
+    let area = |c: &Vec<[f32; 2]>| {
+        let n = c.len();
+        (0..n)
+            .map(|i| {
+                let (a, b) = (c[i], c[(i + 1) % n]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum::<f32>()
+            .abs()
+            / 2.0
+    };
+    let mut parts = contours.iter().map(area);
+    let outside = parts.next().unwrap_or(0.0);
+    (outside - parts.sum::<f32>()).max(0.0)
+}
+
+impl Session {
     /// Paint on a line recolours the line itself, as in Harmony.
     fn paint_line(&mut self, drawing: Id, x: f32, y: f32, cell: f32) {
         let swatch = self.swatch;
@@ -6051,6 +6108,58 @@ mod tests {
         assert_eq!(fills(&s)[0].swatch, original);
         s.redo();
         assert_eq!(fills(&s)[0].swatch, replacement);
+    }
+
+    #[test]
+    fn paint_inside_paint_goes_on_top_of_it() {
+        let mut s = Session::new_scene();
+        square_drawing(&mut s);
+        let (skin, shadow) = (s.doc.palette.swatches[1].id, s.doc.palette.swatches[2].id);
+        s.paint_mode = PaintMode::Paint;
+        s.swatch = skin;
+        s.paint_at(0, 1, 50.0, 50.0, 1.0);
+        // A shadow shape drawn inside the painted square, then painted.
+        let swatch = s.swatch;
+        let shadow_line = Stroke {
+            id: s.doc.ids.fresh(),
+            kind: StrokeKind::Brush,
+            art: Default::default(),
+            swatch,
+            min_width: 2.0,
+            max_width: 2.0,
+            points: [
+                (30.0, 30.0),
+                (60.0, 30.0),
+                (60.0, 60.0),
+                (30.0, 60.0),
+                (30.0, 30.0),
+            ]
+            .iter()
+            .map(|&(x, y)| Point {
+                x,
+                y,
+                pressure: 1.0,
+                width_offset: 0.0,
+                pen: Default::default(),
+            })
+            .collect(),
+            tips: Default::default(),
+            texture: None,
+            shape: Vec::new(),
+        };
+        s.commit_stroke(0, 1, shadow_line);
+        s.swatch = shadow;
+        s.paint_at(0, 1, 45.0, 45.0, 1.0);
+        let painted = fills(&s);
+        assert_eq!(painted.len(), 2, "a new zone, not the square recoloured");
+        assert_eq!(painted[0].swatch, skin);
+        assert_eq!(painted[1].swatch, shadow, "drawn after, so on top");
+        // Painting the shadow again recolours it, and only it.
+        s.swatch = skin;
+        s.paint_at(0, 1, 45.0, 45.0, 1.0);
+        let painted = fills(&s);
+        assert_eq!(painted.len(), 2);
+        assert_eq!(painted[1].swatch, skin);
     }
 
     #[test]
