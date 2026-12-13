@@ -1097,6 +1097,54 @@ impl SymphonyApp {
                     }
                 }
             }
+            // SYMPHONY_SHOT_TWEEN: the first layer's drawing as a key, a
+            // second key at frame 9 (turned, moved, squashed), in-betweens on
+            // twos, onion skin on, at frame 5.
+            if std::env::var_os("SYMPHONY_SHOT_TWEEN").is_some() {
+                if let Some(a) = s.doc.exposed(0, 1) {
+                    let column = s.doc.layers[0].column;
+                    let mut b = s.doc.make_drawing(column);
+                    if let Some(key) = s.doc.drawings.get(&a) {
+                        b.strokes = key.strokes.clone();
+                        b.fills = key.fills.clone();
+                    }
+                    let (sin, cos) = 0.5f32.sin_cos();
+                    let turn = |[x, y]: [f32; 2]| {
+                        [x * cos - y * sin + 260.0, (x * sin + y * cos) * 0.8 + 40.0]
+                    };
+                    for st in &mut b.strokes {
+                        st.id = s.doc.ids.fresh();
+                        for p in &mut st.points {
+                            [p.x, p.y] = turn([p.x, p.y]);
+                        }
+                    }
+                    for f in &mut b.fills {
+                        f.id = s.doc.ids.fresh();
+                        f.linked = None;
+                        for c in &mut f.contours {
+                            for p in c.iter_mut() {
+                                *p = turn(*p);
+                            }
+                        }
+                    }
+                    let id = b.id;
+                    s.doc.drawings.insert(id, b);
+                    if let Some(col) = s.doc.xsheet.column_mut(column) {
+                        for f in 1..=8 {
+                            col.set(f, Some(a));
+                        }
+                        col.set(9, Some(id));
+                        col.set(10, Some(id));
+                    }
+                    s.selected = 0;
+                    s.frame = 1;
+                    if let Err(e) = s.make_inbetweens(2) {
+                        eprintln!("{e}");
+                    }
+                    s.frame = 5;
+                    s.onion.on = true;
+                }
+            }
             // SYMPHONY_SHOT_MOTION: a Bounce and a Pendulum on a peg over
             // the selected layer, selected, on a frame mid-hop.
             if std::env::var_os("SYMPHONY_SHOT_MOTION").is_some() {
@@ -4215,6 +4263,38 @@ impl SymphonyApp {
                  gate weave soft",
             ),
         );
+        for (step, how) in [(1, "on Ones"), (2, "on Twos"), (3, "on Threes")] {
+            out.push(
+                Entry::new(
+                    &format!("Make In-betweens {how}"),
+                    Kind::Action,
+                    Command::MakeInbetweens(step),
+                    &format!("tween.make.{step}"),
+                )
+                .words("inbetween in-between inbetweens tween auto draw between keys interpolate morph")
+                .ctx(&timing_views),
+            );
+        }
+        out.push(
+            Entry::new(
+                "Update In-betweens",
+                Kind::Action,
+                Command::UpdateInbetweens,
+                "tween.update",
+            )
+            .words("inbetween in-between tween redraw refresh keys changed match")
+            .ctx(&timing_views),
+        );
+        out.push(
+            Entry::new(
+                "Remove In-betweens",
+                Kind::Action,
+                Command::RemoveInbetweens,
+                "tween.remove",
+            )
+            .words("inbetween in-between tween delete undo hold key")
+            .ctx(&timing_views),
+        );
         for fps in [12.0, 24.0, 30.0, 48.0] {
             out.push(
                 Entry::new(
@@ -4748,6 +4828,24 @@ impl SymphonyApp {
                 }
             }
             Command::SetArt(a) => self.s.set_art(a),
+            Command::MakeInbetweens(step) => match self.s.make_inbetweens(step) {
+                Ok(()) => self
+                    .s
+                    .note("In-betweens drawn. Change a key, then Update In-betweens."),
+                Err(e) => self.s.note(e),
+            },
+            Command::UpdateInbetweens => match self.s.update_inbetweens() {
+                Ok(0) => self.s.note("In-betweens drawn again."),
+                Ok(kept) => self.s.note(format!(
+                    "In-betweens drawn again, except {kept} you changed by hand."
+                )),
+                Err(e) => self.s.note(e),
+            },
+            Command::RemoveInbetweens => {
+                if let Err(e) = self.s.remove_inbetweens() {
+                    self.s.note(e);
+                }
+            }
             Command::CameraSettings => {
                 views::node::show_camera_properties(&mut self.s, &mut self.node_view)
             }

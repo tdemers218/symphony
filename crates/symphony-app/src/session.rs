@@ -3398,6 +3398,197 @@ impl Session {
         });
     }
 
+    /// The key under the playhead on the selected layer and the next key:
+    /// (column, key A, its first frame, key B, its first frame).
+    fn keys_around(&self) -> Result<(Id, Id, u32, Id, u32), String> {
+        let layer = self.selected;
+        let column = self
+            .doc
+            .layers
+            .get(layer)
+            .map(|l| l.column)
+            .ok_or("Select a drawing layer first.")?;
+        let a = self
+            .doc
+            .exposed(layer, self.frame)
+            .ok_or("Go to a key drawing first: this frame is empty.")?;
+        let mut from = self.frame;
+        while from > 1 && self.doc.exposed(layer, from - 1) == Some(a) {
+            from -= 1;
+        }
+        let mut to = self.frame;
+        while self.doc.exposed(layer, to) == Some(a) {
+            to += 1;
+        }
+        let b = self
+            .doc
+            .exposed(layer, to)
+            .ok_or("Draw the next key later in this layer first: nothing follows this drawing.")?;
+        Ok((column, a, from, b, to))
+    }
+
+    /// The in-betweens around the playhead on the selected layer.
+    fn tween_here(&self) -> Option<usize> {
+        let column = self.doc.layers.get(self.selected)?.column;
+        self.doc
+            .tweens
+            .iter()
+            .position(|t| t.column == column && (t.from_frame..t.to_frame).contains(&self.frame))
+    }
+
+    /// Draw in-betweens between the key under the playhead and the next,
+    /// on ones, twos or threes (docs/plans/inbetweening.md). One undo step.
+    pub fn make_inbetweens(&mut self, step: u32) -> Result<(), String> {
+        use symphony_core::tween::{self, Made, Tween};
+        if self.tween_here().is_some() {
+            return Err("These keys already have in-betweens: update or remove them.".into());
+        }
+        let (column, a, from, b, to) = self.keys_around()?;
+        let step = step.max(1);
+        if to - from <= step {
+            return Err(format!(
+                "No room: the keys are {} frame{} apart.",
+                to - from,
+                if to - from == 1 { "" } else { "s" }
+            ));
+        }
+        let (Some(key_a), Some(key_b)) = (self.doc.drawings.get(&a), self.doc.drawings.get(&b))
+        else {
+            return Err("A key drawing is missing.".into());
+        };
+        let (key_a, key_b) = (key_a.clone(), key_b.clone());
+        let mut tween = Tween {
+            id: self.doc.ids.fresh(),
+            column,
+            from: a,
+            to: b,
+            from_frame: from,
+            to_frame: to,
+            step,
+            ease: [0.0, 0.0],
+            pairs: tween::match_keys(&key_a, &key_b, &[]),
+            made: Vec::new(),
+        };
+        let mut edits = Vec::new();
+        let mut cells: Vec<Option<Id>> = vec![Some(a); (to - from - step) as usize];
+        let frames: Vec<u32> = tween.frames().collect();
+        for frame in frames {
+            let mut drawing = self.doc.make_drawing(column);
+            let (strokes, fills) = tween::blend(
+                &key_a,
+                &key_b,
+                &tween.pairs,
+                tween.progress(frame),
+                &mut self.doc.ids,
+            );
+            drawing.strokes = strokes;
+            drawing.fills = fills;
+            for f in frame..(frame + step).min(to) {
+                cells[(f - from - step) as usize] = Some(drawing.id);
+            }
+            tween.made.push(Made {
+                frame,
+                drawing: drawing.id,
+                print: tween::print(&drawing),
+            });
+            // Names follow the drawings already made, one at a time.
+            edits.push(Edit::AddDrawing {
+                drawing: drawing.clone(),
+            });
+            self.doc.drawings.insert(drawing.id, drawing);
+        }
+        // The drawings went in to name the next one; the edits add them.
+        for made in &tween.made {
+            self.doc.drawings.remove(&made.drawing);
+        }
+        let count = cells.len() as u32;
+        if let Some(e) = Edit::splice(&self.doc, column, from + step, count, cells) {
+            edits.push(e);
+        }
+        let before = self.doc.tweens.clone();
+        let mut after = before.clone();
+        after.push(tween);
+        edits.push(Edit::SetTweens { before, after });
+        self.history.apply(&mut self.doc, "Make in-betweens", edits);
+        Ok(())
+    }
+
+    /// Match the keys again (keeping the pairs set by hand) and redraw the
+    /// in-betweens around the playhead, except any changed by hand.
+    pub fn update_inbetweens(&mut self) -> Result<usize, String> {
+        use symphony_core::tween;
+        let index = self
+            .tween_here()
+            .ok_or("No in-betweens here: go to a frame between two keys that have them.")?;
+        let mut tween = self.doc.tweens[index].clone();
+        let (Some(key_a), Some(key_b)) = (
+            self.doc.drawings.get(&tween.from).cloned(),
+            self.doc.drawings.get(&tween.to).cloned(),
+        ) else {
+            return Err("A key drawing is missing.".into());
+        };
+        tween.pairs = tween::match_keys(&key_a, &key_b, &tween.pairs);
+        let mut edits = Vec::new();
+        let mut kept = 0;
+        let mut made_list = std::mem::take(&mut tween.made);
+        for made in made_list.iter_mut() {
+            let Some(current) = self.doc.drawings.get(&made.drawing) else {
+                continue;
+            };
+            if tween::print(current) != made.print {
+                kept += 1;
+                continue;
+            }
+            let before = Box::new((current.strokes.clone(), current.fills.clone()));
+            let (strokes, fills) = tween::blend(
+                &key_a,
+                &key_b,
+                &tween.pairs,
+                tween.progress(made.frame),
+                &mut self.doc.ids,
+            );
+            let mut redrawn = current.clone();
+            redrawn.strokes.clone_from(&strokes);
+            redrawn.fills.clone_from(&fills);
+            made.print = tween::print(&redrawn);
+            edits.push(Edit::SetArtwork {
+                drawing: made.drawing,
+                before,
+                after: Box::new((strokes, fills)),
+            });
+        }
+        tween.made = made_list;
+        let before = self.doc.tweens.clone();
+        let mut after = before.clone();
+        after[index] = tween;
+        edits.push(Edit::SetTweens { before, after });
+        self.history
+            .apply(&mut self.doc, "Update in-betweens", edits);
+        Ok(kept)
+    }
+
+    /// Hold the first key over the in-betweens again and forget them. The
+    /// drawings stay in the layer's drawings, unexposed.
+    pub fn remove_inbetweens(&mut self) -> Result<(), String> {
+        let index = self
+            .tween_here()
+            .ok_or("No in-betweens here: go to a frame between two keys that have them.")?;
+        let tween = self.doc.tweens[index].clone();
+        let span = tween.to_frame - tween.from_frame;
+        let cells = vec![Some(tween.from); span as usize];
+        let mut edits = Vec::new();
+        if let Some(e) = Edit::splice(&self.doc, tween.column, tween.from_frame, span, cells) {
+            edits.push(e);
+        }
+        let before = self.doc.tweens.clone();
+        let mut after = before.clone();
+        after.remove(index);
+        edits.push(Edit::SetTweens { before, after });
+        self.history
+            .apply(&mut self.doc, "Remove in-betweens", edits);
+        Ok(())
+    }
+
     pub fn insert_inbetweens(&mut self, count: u32) {
         let before = self.length();
         if count == 0 || count > 100_000u32.saturating_sub(before) {
@@ -5368,6 +5559,102 @@ mod tests {
         assert_eq!(s.doc.drawings[&drawing].strokes, strokes);
         assert_eq!(s.selected_node, Some(upstream));
         assert_eq!(s.reveal_node_track, Some(upstream));
+    }
+
+    /// Two keys on the first layer: a line at frame 1, the same line moved
+    /// 40 right at frame 9.
+    fn two_keys() -> Session {
+        let mut s = Session::new_scene();
+        let layer = s.doc.layers[0];
+        let swatch = s.doc.palette.swatches[0].id;
+        let key = |s: &mut Session, dx: f32| {
+            let mut d = s.doc.make_drawing(layer.column);
+            d.strokes.push(Stroke {
+                id: s.doc.ids.fresh(),
+                kind: StrokeKind::Brush,
+                art: ArtLayer::default(),
+                swatch,
+                min_width: 2.0,
+                max_width: 4.0,
+                points: [[-20.0 + dx, 0.0], [20.0 + dx, 0.0]]
+                    .iter()
+                    .map(|&[x, y]| Point {
+                        x,
+                        y,
+                        pressure: 1.0,
+                        width_offset: 0.0,
+                        pen: Default::default(),
+                    })
+                    .collect(),
+                tips: Tips::default(),
+                texture: None,
+                shape: Vec::new(),
+            });
+            let id = d.id;
+            s.doc.drawings.insert(id, d);
+            id
+        };
+        let a = key(&mut s, 0.0);
+        let b = key(&mut s, 40.0);
+        let col = s.doc.xsheet.column_mut(layer.column).unwrap();
+        for f in 1..=8 {
+            col.set(f, Some(a));
+        }
+        col.set(9, Some(b));
+        s.selected = 0;
+        s.frame = 1;
+        s
+    }
+
+    #[test]
+    fn in_betweens_on_twos_fill_the_gap_and_undo_in_one_step() {
+        let mut s = two_keys();
+        let a = s.doc.exposed(0, 1).unwrap();
+        s.make_inbetweens(2).unwrap();
+        let at = |s: &Session, f: u32| s.doc.exposed(0, f);
+        // Frames 1-2 the key, then a new drawing every two frames.
+        assert_eq!(at(&s, 2), Some(a));
+        assert_ne!(at(&s, 3), Some(a));
+        assert_eq!(at(&s, 3), at(&s, 4));
+        assert_ne!(at(&s, 5), at(&s, 3));
+        // Frame 5 is halfway: the line has moved 20.
+        let middle = &s.doc.drawings[&at(&s, 5).unwrap()];
+        assert!((middle.strokes[0].points[0].x - 0.0).abs() < 1e-3);
+        assert_eq!(s.doc.tweens.len(), 1);
+        s.history.undo(&mut s.doc);
+        assert!(s.doc.tweens.is_empty());
+        assert!((2..=8).all(|f| at(&s, f) == Some(a)));
+    }
+
+    #[test]
+    fn update_redraws_in_betweens_but_leaves_ones_changed_by_hand() {
+        let mut s = two_keys();
+        s.make_inbetweens(2).unwrap();
+        let (third, fifth) = (s.doc.exposed(0, 3).unwrap(), s.doc.exposed(0, 5).unwrap());
+        // Hand-change frame 5; then move key B further.
+        s.doc.drawings.get_mut(&fifth).unwrap().strokes[0].points[0].y = 99.0;
+        let b = s.doc.exposed(0, 9).unwrap();
+        for p in &mut s.doc.drawings.get_mut(&b).unwrap().strokes[0].points {
+            p.x += 40.0;
+        }
+        s.frame = 4;
+        assert_eq!(s.update_inbetweens(), Ok(1));
+        // Frame 3 (a quarter of the way) follows the new key: 20 instead of 10.
+        let x = s.doc.drawings[&third].strokes[0].points[0].x;
+        assert!((x - 0.0).abs() < 1e-3, "{x}");
+        assert_eq!(s.doc.drawings[&fifth].strokes[0].points[0].y, 99.0);
+    }
+
+    #[test]
+    fn removing_in_betweens_holds_the_key_again() {
+        let mut s = two_keys();
+        let a = s.doc.exposed(0, 1).unwrap();
+        s.make_inbetweens(1).unwrap();
+        assert!(s.make_inbetweens(1).is_err(), "already made");
+        s.frame = 6;
+        s.remove_inbetweens().unwrap();
+        assert!((1..=8).all(|f| s.doc.exposed(0, f) == Some(a)));
+        assert!(s.doc.tweens.is_empty());
     }
 
     #[test]

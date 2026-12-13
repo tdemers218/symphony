@@ -167,6 +167,17 @@ pub enum Edit {
         before: crate::anim::Value,
         after: crate::anim::Value,
     },
+    /// The in-betweens Symphony keeps track of.
+    SetTweens {
+        before: Vec<crate::tween::Tween>,
+        after: Vec<crate::tween::Tween>,
+    },
+    /// A drawing's lines and paint replaced (an in-between drawn again).
+    SetArtwork {
+        drawing: Id,
+        before: Box<(Vec<Stroke>, Vec<Fill>)>,
+        after: Box<(Vec<Stroke>, Vec<Fill>)>,
+    },
     /// Boxed: the settings are big.
     SetCamera {
         before: Box<crate::camera::CameraSettings>,
@@ -515,6 +526,20 @@ impl Edit {
             }
             Edit::SetCameraFov { before, after } => {
                 s.camera_fov = if forward { after } else { before }.clone();
+            }
+            Edit::SetTweens { before, after } => {
+                s.tweens.clone_from(if forward { after } else { before });
+            }
+            Edit::SetArtwork {
+                drawing,
+                before,
+                after,
+            } => {
+                if let Some(d) = s.drawings.get_mut(drawing) {
+                    let (strokes, fills) = &**if forward { after } else { before };
+                    d.strokes.clone_from(strokes);
+                    d.fills.clone_from(fills);
+                }
             }
             Edit::SetCamera { before, after } => {
                 s.camera = (**if forward { after } else { before }).clone();

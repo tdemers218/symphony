@@ -219,6 +219,9 @@ pub struct Scene {
     pub camera_fov: crate::anim::Value,
     #[serde(default)]
     pub camera_motion: CameraMotion,
+    /// In-betweens Symphony drew between keys (tween.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tweens: Vec<crate::tween::Tween>,
     /// The Camera node's settings: depth of field, light and look.
     #[serde(
         default,
@@ -417,6 +420,7 @@ impl Scene {
             camera_fov: default_camera_fov(),
             camera_motion: CameraMotion::default(),
             camera: Default::default(),
+            tweens: Vec::new(),
             ids,
             version: 0,
         }

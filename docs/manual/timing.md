@@ -102,6 +102,32 @@ every layer at once. Choose how many and click **Insert after playhead**.
 Then put the new in-between drawings in: **Create Empty Drawing** on a
 new frame starts a fresh one.
 
+## Let Symphony draw the in-betweens
+
+Draw two keys in a layer, and Symphony can draw the drawings between
+them.
+
+1. Hold the first key until the frame before the second key (the second
+   key is the next drawing in the layer).
+2. Put the playhead on the first key and search **Make In-betweens on
+   Ones**, **on Twos** or **on Threes** (`Tab`).
+
+Symphony matches each line in the first key with its line in the second,
+whatever order you drew them in and whichever way round, and blends
+them. Paint zones blend their outlines too. A line only in the first key
+draws off over the in-betweens, and a line only in the second draws on.
+The in-betweens are ordinary drawings: redraw over them, swap them or
+delete lines like any other. The whole set undoes in one step.
+
+- **Update In-betweens**: after you change a key, draws them again with
+  the playhead anywhere between the keys. Any in-between you changed by
+  hand stays as it is.
+- **Remove In-betweens**: holds the first key over them again. The
+  drawings stay in the layer's drawings.
+
+Seeing and fixing the matches, and in-betweens that follow your Smart
+Charts, come next: see [Planned](planned.md#smart-charts).
+
 ## Keys
 
 - **Set Keyframe**: `K` over the Timeline, or the diamond button. On a

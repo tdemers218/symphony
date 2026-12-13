@@ -61,6 +61,10 @@ pub enum Command {
     OpenManual(&'static str, Option<String>),
     /// The Camera node's properties: lens, depth of field, light, look.
     CameraSettings,
+    /// Draw in-betweens on ones, twos or threes (tween.rs).
+    MakeInbetweens(u32),
+    UpdateInbetweens,
+    RemoveInbetweens,
 }
 
 impl Command {

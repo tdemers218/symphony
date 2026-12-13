@@ -30,5 +30,6 @@ pub mod reference;
 pub mod rig;
 pub mod shake;
 pub mod stroke;
+pub mod tween;
 pub mod warp;
 pub mod xsheet;
