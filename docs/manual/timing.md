@@ -18,8 +18,9 @@ Words used on this page:
 - **Xsheet**: layers are columns and frames run down, like a paper
   exposure sheet. Each cell shows the drawing's name.
 
-Click a frame to move the playhead. `.` and `,` step one frame; `Shift+.`
-and `Shift+,` jump to the last and first frames.
+Click a frame to move the playhead, or drag along the frame numbers to
+scrub. `.` and `,` step one frame; `Shift+.` and `Shift+,` jump to the
+last and first frames.
 
 Selecting a node in the Node view shows its track in the Timeline. **Show →
 All node tracks** shows the tracks of nodes that aren't animated too.
@@ -38,6 +39,29 @@ the effects after it. Layers that share a peg sit together under it.
   animation never disappears from view.
 - Selecting something inside a folded row (in the Camera or Node view)
   opens the rows above it, so its track shows.
+
+## Edit cells and keys by dragging
+
+In the Timeline, the pointer shows what a drag will do:
+
+- **Move a drawing's exposure**: drag its block (the pointer is a hand)
+  to other frames. It lands over what's there, and its old frames are
+  left empty. `Option`/`Alt`-drag copies it instead.
+- **Make it longer or shorter**: drag the end of a block (the pointer is
+  a double arrow). Later frames on that layer move along.
+- **Move a key**: drag a key diamond on a peg or node row to another
+  frame. `Option`/`Alt`-drag copies it.
+- **Choose cells**: click a cell, or drag across empty cells, over one
+  layer or several. Then:
+  - `Delete` or `Backspace` empties them (the drawings stay in the
+    layer).
+  - `Shift+Delete` removes the frames: what's after them moves in.
+  - `Esc` lets them go.
+  - Right-click them for **Clear**, **Remove**, **Hold First Drawing**
+    (the first drawing over all of them) and **Reverse** (plays them
+    backwards).
+
+Each of these undoes in one step.
 
 ## Change how long a drawing shows
 

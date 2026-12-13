@@ -3174,6 +3174,203 @@ impl Session {
         }
     }
 
+    /// A layer's column, if it's there and not locked (with a note if not).
+    fn open_column(&mut self, layer: usize) -> Option<Id> {
+        let column = self.doc.column(layer)?;
+        if column.locked {
+            self.note("The drawing layer is locked");
+            return None;
+        }
+        Some(column.id)
+    }
+
+    /// Cells `from..` of `column` replaced by `cells`, and the scene made
+    /// long enough for them.
+    fn put_cells(&self, column: Id, from: u32, cells: Vec<Option<Id>>, edits: &mut Vec<Edit>) {
+        let end = from + cells.len() as u32 - 1;
+        let count = cells.len() as u32;
+        if let Some(e) = Edit::splice(&self.doc, column, from, count, cells) {
+            edits.push(e);
+        }
+        self.grow_to(end, edits);
+    }
+
+    /// Make the scene at least `frames` long.
+    fn grow_to(&self, frames: u32, edits: &mut Vec<Edit>) {
+        let length = self.length();
+        let already = edits
+            .iter()
+            .any(|e| matches!(e, Edit::SetLength { after, .. } if *after >= frames));
+        if frames > length && !already {
+            edits.push(Edit::SetLength {
+                before: length,
+                after: frames,
+            });
+        }
+    }
+
+    /// Move (or copy) the cells `start..=end` of a layer so they begin at
+    /// `to`, over whatever is there. Moving leaves the old cells empty.
+    pub fn move_cells(&mut self, layer: usize, start: u32, end: u32, to: u32, copy: bool) {
+        let Some(column) = self.open_column(layer) else {
+            return;
+        };
+        let to = to.max(1);
+        if to == start || end < start {
+            return;
+        }
+        let Some(col) = self.doc.xsheet.column(column) else {
+            return;
+        };
+        let n = end - start + 1;
+        let (lo, hi) = (start.min(to), end.max(to + n - 1));
+        let mut cells: Vec<Option<Id>> = (lo..=hi).map(|f| col.get(f)).collect();
+        let block: Vec<Option<Id>> = (start..=end).map(|f| col.get(f)).collect();
+        if !copy {
+            for f in start..=end {
+                cells[(f - lo) as usize] = None;
+            }
+        }
+        for (k, cell) in block.into_iter().enumerate() {
+            cells[(to - lo) as usize + k] = cell;
+        }
+        let mut edits = Vec::new();
+        self.put_cells(column, lo, cells, &mut edits);
+        let name = if copy { "Copy cells" } else { "Move cells" };
+        self.history.apply(&mut self.doc, name, edits);
+        self.frame = to;
+    }
+
+    /// Make the exposure that runs `start..=end` end at `new_end` instead,
+    /// moving everything after it along (later, or earlier).
+    pub fn set_exposure_end(&mut self, layer: usize, start: u32, end: u32, new_end: u32) {
+        let Some(column) = self.open_column(layer) else {
+            return;
+        };
+        let new_end = new_end.max(start);
+        let Some(drawing) = self.doc.exposed(layer, start) else {
+            return;
+        };
+        let mut edits = Vec::new();
+        if new_end > end {
+            let more = (new_end - end) as usize;
+            if let Some(e) = Edit::splice(&self.doc, column, end + 1, 0, vec![Some(drawing); more])
+            {
+                edits.push(e);
+            }
+            let last = self.doc.xsheet.column(column).map_or(0, |c| c.len());
+            self.grow_to(last + more as u32, &mut edits);
+        } else if new_end < end {
+            if let Some(e) = Edit::splice(&self.doc, column, new_end + 1, end - new_end, vec![]) {
+                edits.push(e);
+            }
+        }
+        self.history.apply(&mut self.doc, "Change exposure", edits);
+    }
+
+    /// Cells of each layer in `layers`, frames `a..=b`, after `change`
+    /// (given them in order): one undo step called `name`.
+    fn change_cells(
+        &mut self,
+        layers: &[usize],
+        (a, b): (u32, u32),
+        name: &str,
+        change: impl Fn(Vec<Option<Id>>) -> Vec<Option<Id>>,
+    ) {
+        let (a, b) = (a.min(b).max(1), a.max(b).max(1));
+        let mut edits = Vec::new();
+        let mut locked = false;
+        for &layer in layers {
+            let Some(column) = self.doc.column(layer) else {
+                continue;
+            };
+            if column.locked {
+                locked = true;
+                continue;
+            }
+            let id = column.id;
+            let before: Vec<Option<Id>> = (a..=b).map(|f| column.get(f)).collect();
+            let after = change(before.clone());
+            if after == before {
+                continue;
+            }
+            let count = before.len() as u32;
+            if let Some(e) = Edit::splice(&self.doc, id, a, count, after) {
+                edits.push(e);
+            }
+        }
+        if locked {
+            self.note("Locked layers were left as they are");
+        }
+        self.history.apply(&mut self.doc, name, edits);
+    }
+
+    /// Empty the cells (the drawings stay in the layer's drawings).
+    pub fn clear_cells(&mut self, layers: &[usize], frames: (u32, u32)) {
+        self.change_cells(layers, frames, "Clear cells", |cells| {
+            vec![None; cells.len()]
+        });
+    }
+
+    /// Hold the first drawing over all the cells.
+    pub fn hold_cells(&mut self, layers: &[usize], frames: (u32, u32)) {
+        self.change_cells(layers, frames, "Hold drawing", |cells| {
+            vec![cells[0]; cells.len()]
+        });
+    }
+
+    /// Play the cells backwards.
+    pub fn reverse_cells(&mut self, layers: &[usize], frames: (u32, u32)) {
+        self.change_cells(layers, frames, "Reverse cells", |mut cells| {
+            cells.reverse();
+            cells
+        });
+    }
+
+    /// Take the frames out of each layer, pulling what's after them in.
+    pub fn remove_cells(&mut self, layers: &[usize], (a, b): (u32, u32)) {
+        let (a, b) = (a.min(b).max(1), a.max(b).max(1));
+        let mut edits = Vec::new();
+        for &layer in layers {
+            let Some(column) = self.doc.column(layer).filter(|c| !c.locked) else {
+                continue;
+            };
+            if let Some(e) = Edit::splice(&self.doc, column.id, a, b - a + 1, vec![]) {
+                edits.push(e);
+            }
+        }
+        self.history.apply(&mut self.doc, "Remove frames", edits);
+    }
+
+    /// Move (or copy) a node's key from one frame to another.
+    pub fn move_node_key(&mut self, node: NodeId, from: u32, to: u32, copy: bool) {
+        let to = to.max(1);
+        if from == to {
+            return;
+        }
+        let Some(before) = self.doc.graph.keys(node).cloned() else {
+            return;
+        };
+        let mut after = before.clone();
+        let Some(key) = (if copy {
+            after.get(&from).cloned()
+        } else {
+            after.remove(&from)
+        }) else {
+            return;
+        };
+        after.insert(to, key);
+        let mut edits = vec![Edit::SetNodeKeys {
+            id: node,
+            before,
+            after,
+        }];
+        self.grow_to(to, &mut edits);
+        let name = if copy { "Copy key" } else { "Move key" };
+        self.history.apply(&mut self.doc, name, edits);
+        self.frame = to;
+    }
+
     /// Remove the current cell of the selected layer, pulling everything
     /// after it one frame earlier.
     pub fn remove_frame(&mut self) {
@@ -6108,6 +6305,86 @@ mod tests {
         assert_eq!(fills(&s)[0].swatch, original);
         s.redo();
         assert_eq!(fills(&s)[0].swatch, replacement);
+    }
+
+    /// The first layer as cells: drawing names, "." for empty, frames 1-12.
+    fn row(s: &Session) -> String {
+        (1..=12)
+            .map(|f| match s.doc.exposed(0, f) {
+                Some(d) => s.doc.drawings[&d].name.chars().next().unwrap_or('?'),
+                None => '.',
+            })
+            .collect()
+    }
+
+    /// Drawings A (frames 1-3), B (4-5) and C (6), then nothing.
+    fn abc() -> Session {
+        let mut s = Session::new_scene();
+        let column = s.doc.layers[0].column;
+        let mut ids = Vec::new();
+        for name in ["A", "B", "C"] {
+            let mut d = s.doc.make_drawing(column);
+            d.name = name.into();
+            ids.push(d.id);
+            s.doc.drawings.insert(d.id, d);
+        }
+        let col = s.doc.xsheet.column_mut(column).unwrap();
+        for f in 1..=col.len() {
+            col.set(f, None);
+        }
+        for (f, k) in [(1, 0), (2, 0), (3, 0), (4, 1), (5, 1), (6, 2)] {
+            col.set(f, Some(ids[k]));
+        }
+        s
+    }
+
+    #[test]
+    fn timeline_cell_edits_move_extend_and_clean_up() {
+        let mut s = abc();
+        assert_eq!(row(&s), "AAABBC......");
+        // Drag B two frames later: it lands over C's cell and past it.
+        s.move_cells(0, 4, 5, 6, false);
+        assert_eq!(row(&s), "AAA..BB.....");
+        s.undo();
+        // Alt-drag copies instead.
+        s.move_cells(0, 1, 3, 8, true);
+        assert_eq!(row(&s), "AAABBC.AAA..");
+        s.undo();
+        // Drag A's end out two frames: everything after moves along.
+        s.set_exposure_end(0, 1, 3, 5);
+        assert_eq!(row(&s), "AAAAABBC....");
+        // And back in, shorter than it was.
+        s.set_exposure_end(0, 1, 5, 1);
+        assert_eq!(row(&s), "ABBC........");
+        s.undo();
+        s.undo();
+        s.clear_cells(&[0], (2, 4));
+        assert_eq!(row(&s), "A...BC......");
+        s.undo();
+        s.hold_cells(&[0], (3, 6));
+        assert_eq!(row(&s), "AAAAAA......");
+        s.undo();
+        s.reverse_cells(&[0], (1, 6));
+        assert_eq!(row(&s), "CBBAAA......");
+        s.undo();
+        s.remove_cells(&[0], (2, 3));
+        assert_eq!(row(&s), "ABBC........");
+    }
+
+    #[test]
+    fn a_key_moves_to_another_frame() {
+        let mut s = Session::new_scene();
+        let peg = s.doc.layers[0].peg;
+        s.select_graph_node(peg, false);
+        s.frame = 5;
+        crate::views::node::set_selected_key(&mut s, false);
+        let first = 5;
+        assert!(s.doc.graph.keys(peg).unwrap().contains_key(&first));
+        s.move_node_key(peg, first, 30, false);
+        let keys = s.doc.graph.keys(peg).unwrap();
+        assert!(!keys.contains_key(&first) && keys.contains_key(&30));
+        s.undo();
+        assert!(s.doc.graph.keys(peg).unwrap().contains_key(&first));
     }
 
     #[test]

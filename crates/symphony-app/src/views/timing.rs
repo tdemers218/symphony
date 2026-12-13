@@ -15,6 +15,31 @@ use symphony_core::{
     id::Id,
 };
 
+/// What a drag on the Timeline's tracks does, decided when it starts.
+#[derive(Clone, Debug)]
+enum CellDrag {
+    /// An exposure block, grabbed at frame `grab`: moved, or copied with
+    /// Alt.
+    Move {
+        layer: usize,
+        start: u32,
+        end: u32,
+        grab: u32,
+        copy: bool,
+    },
+    /// The end of an exposure block, to make it longer or shorter.
+    Extend { layer: usize, start: u32, end: u32 },
+    /// Choosing cells, from a row's slot and a frame.
+    Select { slot: usize, frame: u32 },
+    /// A key, moved (or copied with Alt) to another frame.
+    Key {
+        node: NodeId,
+        slot: usize,
+        from: u32,
+        copy: bool,
+    },
+}
+
 #[derive(Default)]
 pub struct TimingState {
     bookmark: Option<(String, bool, Bookmark)>,
@@ -35,6 +60,10 @@ pub struct TimingState {
     /// A Smart Chart being slid along the Timeline: its node, the frame
     /// the press was on, and how far it has moved so far.
     chart_drag: Option<(NodeId, u32, i64)>,
+    /// A drag on the drawing cells or on a key (see `CellDrag`).
+    cell_drag: Option<CellDrag>,
+    /// Cells chosen in the Timeline: the layers and the frames.
+    cells: Option<(Vec<usize>, (u32, u32))>,
     /// Layer order last frame (columns), and layers that just arrived or
     /// moved with when, so their row glows briefly.
     last_order: Vec<symphony_core::id::Id>,
@@ -314,6 +343,46 @@ impl TimelineAction {
         let button = egui::Button::new(self.label()).shortcut_text(keymap::label(profile, action));
         if ui.add_enabled(self.enabled(s), button).clicked() {
             self.run(s);
+            ui.close();
+        }
+    }
+}
+
+/// What to do with the chosen cells (right-click menu).
+fn cells_menu(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState) {
+    let Some((layers, frames)) = t.cells.clone() else {
+        return;
+    };
+    let count = frames.1 - frames.0 + 1;
+    let what = if count == 1 && layers.len() == 1 {
+        "Cell".to_owned()
+    } else {
+        format!("{count} Frames")
+    };
+    if ui
+        .button(format!("Clear {what}"))
+        .on_hover_text("Delete")
+        .clicked()
+    {
+        s.clear_cells(&layers, frames);
+        ui.close();
+    }
+    if ui
+        .button(format!("Remove {what}"))
+        .on_hover_text("Shift+Delete: what's after them moves in")
+        .clicked()
+    {
+        s.remove_cells(&layers, frames);
+        t.cells = None;
+        ui.close();
+    }
+    if count > 1 {
+        if ui.button("Hold First Drawing").clicked() {
+            s.hold_cells(&layers, frames);
+            ui.close();
+        }
+        if ui.button("Reverse").clicked() {
+            s.reverse_cells(&layers, frames);
             ui.close();
         }
     }
@@ -1692,12 +1761,76 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
             };
             // Determine the gesture from the press, even when its current
             // pointer has crossed into the headers or past the last frame.
+            let frame_of = |x: f32| -> u32 {
+                (((x - o.x - HEAD) / cw).floor() as i64 + 1).clamp(1, i64::from(len) + 999) as u32
+            };
+            let layout_slot = |y: f32| -> Option<(usize, Slot)> {
+                let r = ((y - o.y - header_height) / rh).floor();
+                (r >= 0.0)
+                    .then(|| layout.get(r as usize).map(|row| (r as usize, row.slot)))
+                    .flatten()
+            };
             if resp.drag_started_by(egui::PointerButton::Primary) {
                 let origin = ui.input(|i| i.pointer.press_origin());
                 t.chart_drag = origin
                     .and_then(chart_span_at)
                     .map(|(id, frame)| (id, frame, 0));
+                // On the tracks (not the ruler): blocks move or stretch,
+                // keys move, empty cells start a choice of cells.
+                t.cell_drag = None;
+                if let Some(p) = origin
+                    .filter(|p| p.x >= o.x + HEAD && p.y >= ruler_bottom)
+                    .filter(|_| t.chart_drag.is_none())
+                {
+                    let f = frame_of(p.x);
+                    let copy = ui.input(|i| i.modifiers.alt);
+                    t.cell_drag = match layout_slot(p.y) {
+                        Some((slot, Slot::Layer(i))) => s.doc.column(i).map(|col| {
+                            // The end of a block: on it, or just past it.
+                            let edge_of = |f: u32| frame_x(col.run_end(f)) + cw;
+                            if col.get(f).is_some() && (p.x - edge_of(f)).abs() > 5.0 {
+                                CellDrag::Move {
+                                    layer: i,
+                                    start: col.run_start(f),
+                                    end: col.run_end(f),
+                                    grab: f,
+                                    copy,
+                                }
+                            } else if col.get(f).is_some() {
+                                CellDrag::Extend {
+                                    layer: i,
+                                    start: col.run_start(f),
+                                    end: col.run_end(f),
+                                }
+                            } else if f > 1
+                                && col.get(f - 1).is_some()
+                                && (p.x - frame_x(f)).abs() <= 5.0
+                            {
+                                CellDrag::Extend {
+                                    layer: i,
+                                    start: col.run_start(f - 1),
+                                    end: f - 1,
+                                }
+                            } else {
+                                CellDrag::Select { slot, frame: f }
+                            }
+                        }),
+                        Some((slot, Slot::Node(j))) => node_tracks[j]
+                            .2
+                            .iter()
+                            .copied()
+                            .find(|&k| (p.x - (frame_x(k) + cw / 2.0)).abs() <= 6.0)
+                            .map(|from| CellDrag::Key {
+                                node: node_tracks[j].0,
+                                slot,
+                                from,
+                                copy,
+                            }),
+                        _ => None,
+                    };
+                }
                 t.scrubbing = t.chart_drag.is_none()
+                    && t.cell_drag.is_none()
                     && origin.is_some_and(|p| p.x >= o.x + HEAD && p.y >= ruler_top);
             }
             if let Some((id, from, moved)) = &mut t.chart_drag {
@@ -1723,6 +1856,168 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                 }
             } else if resp.hover_pos().and_then(chart_span_at).is_some() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            // A cell drag under way: show where it lands; apply on release.
+            if let (Some(drag), Some(p)) = (t.cell_drag.clone(), resp.interact_pointer_pos()) {
+                let to = frame_of(p.x);
+                let ghost = |painter: &egui::Painter, slot: usize, a: u32, b: u32| {
+                    let y = o.y + header_height + slot as f32 * rh;
+                    let r = Rect::from_min_max(
+                        Pos2::new(frame_x(a.max(1)) + 1.0, y + 4.0),
+                        Pos2::new(frame_x(b.max(1)) + cw - 1.0, y + rh - 4.0),
+                    );
+                    painter.rect_filled(
+                        r,
+                        theme::RADIUS_CONTROL,
+                        theme::ACCENT_SELECT.gamma_multiply(0.25),
+                    );
+                    painter.rect_stroke(
+                        r,
+                        theme::RADIUS_CONTROL,
+                        Stroke::new(1.5, theme::ACCENT_SELECT),
+                        egui::StrokeKind::Inside,
+                    );
+                };
+                let done = resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down());
+                match drag {
+                    CellDrag::Move {
+                        layer,
+                        start,
+                        end,
+                        grab,
+                        copy,
+                    } => {
+                        let at = (i64::from(start) + i64::from(to) - i64::from(grab)).max(1) as u32;
+                        ghost(&painter, layer_slot[layer], at, at + end - start);
+                        ui.ctx().set_cursor_icon(if copy {
+                            egui::CursorIcon::Copy
+                        } else {
+                            egui::CursorIcon::Grabbing
+                        });
+                        if done && at != start {
+                            s.move_cells(layer, start, end, at, copy);
+                            t.cells = Some((vec![layer], (at, at + end - start)));
+                        }
+                    }
+                    CellDrag::Extend { layer, start, end } => {
+                        let new_end = to.max(start);
+                        ghost(&painter, layer_slot[layer], start, new_end);
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        if done && new_end != end {
+                            s.set_exposure_end(layer, start, end, new_end);
+                        }
+                    }
+                    CellDrag::Select { slot, frame } => {
+                        let here = layout_slot(p.y).map_or(slot, |(r, _)| r);
+                        let (lo, hi) = (slot.min(here), slot.max(here));
+                        let layers: Vec<usize> = (0..rows)
+                            .filter(|&i| !layer_hidden[i] && (lo..=hi).contains(&layer_slot[i]))
+                            .collect();
+                        if !layers.is_empty() {
+                            t.cells = Some((layers, (frame.min(to), frame.max(to))));
+                        }
+                    }
+                    CellDrag::Key {
+                        node,
+                        slot,
+                        from,
+                        copy,
+                    } => {
+                        let y = o.y + header_height + slot as f32 * rh + rh / 2.0;
+                        let c = Pos2::new(frame_x(to) + cw / 2.0, y);
+                        painter.circle_stroke(c, 7.0, Stroke::new(1.5, theme::ACCENT_SELECT));
+                        key_diamond(&painter, c, 4.5);
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        if done && to != from {
+                            s.move_node_key(node, from, to, copy);
+                        }
+                    }
+                }
+                if done {
+                    t.cell_drag = None;
+                }
+            } else if !ui.input(|i| i.pointer.primary_down()) {
+                t.cell_drag = None;
+                // Hovering: the cursor says what a drag would do.
+                if let Some(p) = resp
+                    .hover_pos()
+                    .filter(|p| p.x >= o.x + HEAD && p.y >= ruler_bottom)
+                {
+                    let f = frame_of(p.x);
+                    let cursor = match layout_slot(p.y) {
+                        Some((_, Slot::Layer(i))) => s.doc.column(i).and_then(|col| {
+                            let at_end =
+                                |g: u32| (p.x - (frame_x(col.run_end(g)) + cw)).abs() <= 5.0;
+                            if col.get(f).is_some() && at_end(f)
+                                || f > 1
+                                    && col.get(f).is_none()
+                                    && col.get(f - 1).is_some()
+                                    && at_end(f - 1)
+                            {
+                                Some(egui::CursorIcon::ResizeHorizontal)
+                            } else if col.get(f).is_some() {
+                                Some(egui::CursorIcon::Grab)
+                            } else {
+                                None
+                            }
+                        }),
+                        Some((_, Slot::Node(j))) => node_tracks[j]
+                            .2
+                            .iter()
+                            .any(|&k| (p.x - (frame_x(k) + cw / 2.0)).abs() <= 6.0)
+                            .then_some(egui::CursorIcon::ResizeHorizontal),
+                        _ => None,
+                    };
+                    if let Some(cursor) = cursor {
+                        ui.ctx().set_cursor_icon(cursor);
+                    }
+                }
+            }
+            // The cells chosen: tinted, with a cel blue edge (D6.10).
+            if let Some((layers, (a, b))) = &t.cells {
+                for &i in layers.iter().filter(|&&i| i < rows && !layer_hidden[i]) {
+                    let y = o.y + header_height + layer_slot[i] as f32 * rh;
+                    let r = Rect::from_min_max(
+                        Pos2::new(frame_x(*a) + 1.0, y + 3.0),
+                        Pos2::new(frame_x(*b) + cw - 1.0, y + rh - 3.0),
+                    );
+                    painter.rect_filled(
+                        r,
+                        theme::RADIUS_CONTROL,
+                        theme::ACCENT_SELECT.gamma_multiply(0.16),
+                    );
+                    painter.rect_stroke(
+                        r,
+                        theme::RADIUS_CONTROL,
+                        Stroke::new(1.0, theme::ACCENT_SELECT),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
+            // Delete or Backspace empties the chosen cells, Shift with it
+            // takes the frames out; Escape lets them go.
+            if t.cells.is_some() && resp.contains_pointer() {
+                let (clear, remove, cancel) = ui.input_mut(|i| {
+                    let remove = i.consume_key(egui::Modifiers::SHIFT, egui::Key::Backspace)
+                        || i.consume_key(egui::Modifiers::SHIFT, egui::Key::Delete);
+                    let clear = i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
+                        || i.consume_key(egui::Modifiers::NONE, egui::Key::Delete);
+                    (
+                        clear,
+                        remove,
+                        i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
+                    )
+                });
+                if let Some((layers, frames)) = t.cells.clone() {
+                    if remove {
+                        s.remove_cells(&layers, frames);
+                        t.cells = None;
+                    } else if clear {
+                        s.clear_cells(&layers, frames);
+                    } else if cancel {
+                        t.cells = None;
+                    }
+                }
             }
             let scrub = t.scrubbing && (resp.dragged() || resp.drag_stopped());
             if let Some(p) = resp.interact_pointer_pos().filter(|p| {
@@ -1855,6 +2150,11 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                 if fold_hit {
                     // The triangle only folds; it doesn't select.
                 } else if let Some(row) = row_at(p) {
+                    if resp.clicked() {
+                        // A click on a cell chooses it; in the names, none.
+                        t.cells =
+                            (rel.x >= HEAD).then(|| (vec![row], (frame_of(p.x), frame_of(p.x))));
+                    }
                     if resp.clicked() || resp.drag_started() {
                         let eye_x = 22.0 + layer_depth[row] as f32 * INDENT;
                         if (rel.x - eye_x).abs() <= 9.0 && resp.clicked() {
@@ -1882,6 +2182,12 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                         t.menu_row = Some(r);
                         if let Some(p) = resp.interact_pointer_pos().filter(|p| p.x >= o.x + HEAD) {
                             s.frame = (((p.x - o.x - HEAD) / cw) as u32 + 1).clamp(1, len);
+                            let inside = t.cells.as_ref().is_some_and(|(layers, (a, b))| {
+                                layers.contains(&r) && (*a..=*b).contains(&s.frame)
+                            });
+                            if !inside {
+                                t.cells = Some((vec![r], (s.frame, s.frame)));
+                            }
                         }
                         t.menu_node = Some(s.doc.layers[r].node);
                     }
@@ -1909,6 +2215,8 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                         add_node_menu(ui, s, node);
                     }
                     if let Some(row) = t.menu_row {
+                        ui.separator();
+                        cells_menu(ui, s, t);
                         ui.separator();
                         drawing_clipboard_menu(ui, s, profile);
                         ui.separator();
@@ -2164,6 +2472,87 @@ mod hierarchy_tests {
 
     /// A chart's Timeline track is a handle: dragging inside its span
     /// moves the whole chart in time, as one undo step, without scrubbing.
+    #[test]
+    fn dragging_a_block_moves_its_cells_and_its_end_stretches_it() {
+        let mut session = Session::new_scene();
+        let column = session.doc.layers[0].column;
+        let mut d = session.doc.make_drawing(column);
+        d.name = "A".into();
+        let a = d.id;
+        session.doc.drawings.insert(a, d);
+        let col = session.doc.xsheet.column_mut(column).unwrap();
+        for f in 1..=col.len() {
+            col.set(f, None);
+        }
+        for f in 1..=3 {
+            col.set(f, Some(a));
+        }
+        session.frame = 1;
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(Vec2::new(800.0, 380.0))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (session, timing)| timeline(ui, session, timing, Profile::Symphony),
+                (session, TimingState::default()),
+            );
+        harness.run_steps(3);
+        let x = |frame: f32| 8.0 + 176.0 + (frame - 1.0) * theme::FRAME_CELL + 8.0;
+        // The layer's row: the cursor offers to grab its block.
+        let y = (0..95)
+            .map(|i| i as f32 * 4.0)
+            .find(|&y| {
+                harness
+                    .input_mut()
+                    .events
+                    .push(egui::Event::PointerMoved(Pos2::new(x(2.0), y)));
+                harness.run_steps(1);
+                harness.output().platform_output.cursor_icon == egui::CursorIcon::Grab
+            })
+            .expect("the block is grabbable");
+        let drag = |harness: &mut egui_kittest::Harness<'_, (Session, TimingState)>,
+                    from: Pos2,
+                    to: Pos2| {
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            };
+            harness
+                .input_mut()
+                .events
+                .push(egui::Event::PointerMoved(from));
+            harness.input_mut().events.push(button(from, true));
+            harness.run_steps(1);
+            for step in 1..=6 {
+                let p = from.lerp(to, step as f32 / 6.0);
+                harness
+                    .input_mut()
+                    .events
+                    .push(egui::Event::PointerMoved(p));
+                harness.run_steps(1);
+            }
+            harness.input_mut().events.push(button(to, false));
+            harness.run_steps(2);
+        };
+        let cells = |s: &Session| {
+            (1..=8)
+                .map(|f| s.doc.exposed(0, f).is_some())
+                .collect::<Vec<_>>()
+        };
+        // Grab frame 2 and drop it on frame 5: frames 4-6 now.
+        drag(&mut harness, Pos2::new(x(2.0), y), Pos2::new(x(5.0), y));
+        let on = |frames: &[u32]| (1..=8).map(|f| frames.contains(&f)).collect::<Vec<_>>();
+        assert_eq!(cells(&harness.state().0), on(&[4, 5, 6]));
+        // Its end (after frame 6) dragged out to frame 8.
+        let end = x(7.0) - theme::FRAME_CELL / 2.0;
+        drag(&mut harness, Pos2::new(end, y), Pos2::new(x(8.0), y));
+        assert_eq!(cells(&harness.state().0), on(&[4, 5, 6, 7, 8]));
+        harness.state_mut().0.undo();
+        harness.state_mut().0.undo();
+        assert_eq!(cells(&harness.state().0), on(&[1, 2, 3]));
+    }
+
     #[test]
     fn dragging_a_chart_track_moves_the_chart_in_time() {
         use symphony_core::chart::{Chart, Role};
