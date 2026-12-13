@@ -373,6 +373,30 @@ pub struct PegValues {
     pub scale_y: f32,
 }
 
+/// When a change in Node Properties reaches the scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ApplyMode {
+    /// As you drag or type, every moment: one undo step a drag.
+    #[default]
+    Live,
+    /// When you let go of a slider or finish typing.
+    Release,
+    /// Only when you press Apply.
+    Button,
+}
+
+impl ApplyMode {
+    pub const ALL: [ApplyMode; 3] = [ApplyMode::Live, ApplyMode::Release, ApplyMode::Button];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            ApplyMode::Live => "Live",
+            ApplyMode::Release => "On release",
+            ApplyMode::Button => "On Apply",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OnionAlignment {
     pub offset: [f32; 2],
@@ -526,6 +550,9 @@ pub struct Session {
     pub guides: crate::views::guides::Guides,
     /// Harmony's Brush Size Cursor preference (DESIGN D8.11).
     pub brush_size_cursor: bool,
+    /// When Node Properties changes reach the scene (Preferences →
+    /// Workflow).
+    pub apply_mode: ApplyMode,
     /// Symphony profile: Brush and Pencil are two modes of one Pen tool
     /// (one toolbar button, a mode switch in Tool Properties). Each mode
     /// keeps its own settings and presets. Set from the profile each frame.
@@ -685,6 +712,7 @@ impl Session {
             },
             guides: Default::default(),
             brush_size_cursor: true,
+            apply_mode: ApplyMode::default(),
             pen_modes: false,
             light_table: false,
             play_range: None,

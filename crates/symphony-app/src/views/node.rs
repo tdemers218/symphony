@@ -11,7 +11,7 @@ use symphony_core::{
 };
 
 use super::rope::Cable;
-use crate::session::Session;
+use crate::session::{ApplyMode, Session};
 
 const CABLE_WIDTH: f32 = 2.0;
 const ACTIVE_CABLE_WIDTH: f32 = 2.4;
@@ -4486,19 +4486,49 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
     // Every node applies its edits as you make them (D3.15): once the
     // pointer is up and no field is being typed in, so a drag or a typed
     // name is one undo step.
-    let busy = ui.input(|i| i.pointer.any_down()) || ui.memory(|m| m.focused().is_some());
+    let pointer_down = ui.input(|i| i.pointer.any_down());
+    let busy = pointer_down || ui.memory(|m| m.focused().is_some());
+    let animatable_changed = draft.node.enabled != draft.initial.enabled
+        || draft.node.kind != draft.initial.kind
+        || camera_changed;
+    let use_key = animatable_changed && (s.animate || s.doc.graph.keys(draft.id).is_some());
+    // A live drag keeps one undo step open until the pointer lets go.
+    let live_id = egui::Id::unique(("node-properties-live", draft.id.0));
+    let mut live_open = ui.data(|d| d.get_temp::<bool>(live_id)).unwrap_or(false);
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
-        if changed && !busy {
-            let animatable_changed = draft.node.enabled != draft.initial.enabled
-                || draft.node.kind != draft.initial.kind
-                || camera_changed;
-            let use_key = animatable_changed && (s.animate || s.doc.graph.keys(draft.id).is_some());
-            if !animatable_changed {
-                apply_name(s, draft);
-            } else {
-                apply_properties(s, draft, use_key, false);
+        match s.apply_mode {
+            // Every moment: the scene (and the Camera view) follow the drag.
+            ApplyMode::Live if changed && animatable_changed => {
+                apply_properties_as(s, draft, use_key, false, Some("node-properties-live"));
+                live_open = true;
             }
+            ApplyMode::Live | ApplyMode::Release if changed && !busy => {
+                if !animatable_changed {
+                    apply_name(s, draft);
+                } else {
+                    apply_properties(s, draft, use_key, false);
+                }
+            }
+            ApplyMode::Button if changed => {
+                if symphony_ui::widgets::primary_button(ui, "Apply", true).clicked() {
+                    if animatable_changed {
+                        apply_properties(s, draft, use_key, false);
+                    } else {
+                        apply_name(s, draft);
+                    }
+                }
+                if ui.button("Revert").clicked() {
+                    if let Some(current) = PropertyDraft::new(s, draft.id) {
+                        *draft = current;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if live_open && !pointer_down {
+            s.end_gesture();
+            live_open = false;
         }
         if !keyable {
             return;
@@ -4520,6 +4550,10 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
             apply_properties(s, draft, false, true);
         }
     });
+    ui.data_mut(|d| d.insert_temp(live_id, live_open));
+    if s.apply_mode == ApplyMode::Button && changed {
+        hint(ui, "Not applied yet: press Apply to change the scene.");
+    }
 }
 
 /// A Smart Chart's own properties: how it shows, and what's on it. The
@@ -4598,6 +4632,18 @@ fn apply_name(s: &mut Session, draft: &mut PropertyDraft) {
 }
 
 fn apply_properties(s: &mut Session, draft: &mut PropertyDraft, key: bool, delete: bool) {
+    apply_properties_as(s, draft, key, delete, None);
+}
+
+/// [`apply_properties`], into the open undo step `merge` when given (a
+/// live drag: one undo step however many moments it changed).
+fn apply_properties_as(
+    s: &mut Session,
+    draft: &mut PropertyDraft,
+    key: bool,
+    delete: bool,
+    merge: Option<&str>,
+) {
     let id = draft.id;
     let Some(before) = s.doc.graph.node(id).cloned() else {
         return;
@@ -4768,7 +4814,14 @@ fn apply_properties(s: &mut Session, draft: &mut PropertyDraft, key: bool, delet
     } else {
         "Change node properties"
     };
-    s.history.apply(&mut s.doc, action, edits);
+    match merge {
+        Some(gesture) => {
+            for edit in edits {
+                s.history.apply_merged(&mut s.doc, action, gesture, edit);
+            }
+        }
+        None => s.history.apply(&mut s.doc, action, edits),
+    }
     if let Some(current) = PropertyDraft::new(s, id) {
         *draft = current;
     }
@@ -8533,6 +8586,28 @@ mod tests {
             out.textures_delta.clear();
         }
         width
+    }
+
+    #[test]
+    fn a_live_drag_is_one_undo_step() {
+        let mut s = Session::new_scene();
+        s.animate = false;
+        let camera = s.doc.display;
+        let mut draft = PropertyDraft::new(&s, camera).unwrap();
+        for glow in [0.2, 0.4, 0.6] {
+            draft.camera.as_mut().unwrap().light.glow = glow;
+            apply_properties_as(
+                &mut s,
+                &mut draft,
+                false,
+                false,
+                Some("node-properties-live"),
+            );
+        }
+        assert_eq!(s.doc.camera.light.glow, 0.6);
+        s.end_gesture();
+        s.history.undo(&mut s.doc);
+        assert_eq!(s.doc.camera.light.glow, 0.0);
     }
 
     #[test]

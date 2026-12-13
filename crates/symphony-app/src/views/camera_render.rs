@@ -19,7 +19,17 @@ struct RenderKey {
     sketch: u8,
     /// Height Map estimates landed so far: a new one renders again.
     assist: u64,
+    /// The width rendered at: about what the view shows, in steps.
+    width: u32,
+    /// A quick half-size render while things are changing.
+    draft: bool,
 }
+
+/// Render widths: about the stage's size on screen, rounded up to one of
+/// these so zooming doesn't render again at every step.
+const WIDTHS: [u32; 7] = [256, 384, 512, 768, 1024, 1536, 1920];
+/// How long after the last change a full render replaces the draft.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(220);
 
 type Rendered = (RenderKey, Option<(u32, u32, Vec<u8>)>);
 
@@ -35,6 +45,9 @@ pub(super) struct Cache {
     /// the new one lands, and only the newest change is rendered next.
     job: Option<(RenderKey, std::sync::mpsc::Receiver<Rendered>)>,
     failed: bool,
+    /// What last changed the picture (the key without its draft flag), and
+    /// when: while changes keep coming, drafts render.
+    last_change: Option<(RenderKey, std::time::Instant)>,
 }
 
 impl Cache {
@@ -69,7 +82,18 @@ impl Cache {
             None
         };
         let stage = [s.doc.settings.width.max(1), s.doc.settings.height.max(1)];
-        let key = RenderKey {
+        // The stage's width on screen, in pixels.
+        let on_screen = corners[0]
+            .distance(corners[1])
+            .max(corners[1].distance(corners[2]))
+            * painter.ctx().pixels_per_point();
+        let full = (stage[0].max(stage[1]) as f32).min(1920.0) as u32;
+        let width = WIDTHS
+            .into_iter()
+            .find(|&w| w as f32 >= on_screen)
+            .unwrap_or(1920)
+            .min(full.max(1));
+        let mut key = RenderKey {
             session: s.key.clone(),
             version: s.doc.version,
             frame: s.frame,
@@ -78,7 +102,28 @@ impl Cache {
             hidden_text,
             sketch: (s.sketch_opacity() * 100.0).round() as u8,
             assist: symphony_render::assist_generation(),
+            width,
+            draft: false,
         };
+        // Changing fast (a live drag, scrubbing): draft renders, then a full
+        // one once it settles.
+        let now = std::time::Instant::now();
+        let changing = match &self.last_change {
+            Some((last, _)) if *last == key => false,
+            _ => {
+                let first = self.last_change.is_none();
+                self.last_change = Some((key.clone(), now));
+                !first
+            }
+        };
+        let settling = self
+            .last_change
+            .as_ref()
+            .is_some_and(|(_, at)| now.duration_since(*at) < SETTLE);
+        if changing || settling {
+            key.draft = true;
+            painter.ctx().request_repaint_after(SETTLE);
+        }
         // Collect a finished render.
         if let Some((_, rx)) = &self.job {
             if let Ok((done, image)) = rx.try_recv() {
@@ -119,7 +164,10 @@ impl Cache {
         let wanted =
             self.key.as_ref() != Some(&key) && self.job.as_ref().is_none_or(|(k, _)| *k != key);
         if wanted && self.job.is_none() {
-            let scale = (1920.0 / stage[0].max(stage[1]) as f32).min(1.0);
+            let mut scale = (key.width as f32 / stage[0].max(stage[1]) as f32).min(1.0);
+            if key.draft {
+                scale *= 0.5;
+            }
             let [width, height] = stage.map(|size| (size as f32 * scale).round().max(1.0) as u32);
             let mut scene = s.doc.clone();
             let frame = s.frame;

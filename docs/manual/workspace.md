@@ -54,6 +54,18 @@ it; the settings you change most; then sections you can fold. Rest the
 pointer on a setting's name to see what it does. Changes apply as you
 make them, and each one undoes in one step.
 
+In Node Properties you choose when changes reach the scene, in
+**Preferences → Workflow and shortcuts → Changes apply**:
+
+- **Live** (the default): the scene and the Camera view follow as you
+  drag. A whole drag is one undo step. While things change, the Camera
+  view shows a quick, softer picture, then the full one a moment after you
+  stop.
+- **On release**: when you let go of a slider or finish typing.
+- **On Apply**: only when you press **Apply**. **Revert** drops what you
+  haven't applied. Use it for slow scenes, or to try several settings
+  before the scene changes.
+
 ## Reference board
 
 **Windows → Reference Board** opens a board for the pictures you work
@@ -304,7 +316,7 @@ pair on networks you trust.
 | Interface | Wallpaper, **Interface effects** (blur, glass and shadows; turn off on slow computers), interface animations, search history |
 | Drawing | Stroke detail, pen pressure response, brush size cursor, whether brush size follows zoom, protected colours, Overlay and Underlay art layers, **Use no AI** |
 | Canvas | Stage, surround and onion-skin colours |
-| Workflow and shortcuts | The shortcut profile, and every shortcut, with a filter |
+| Workflow and shortcuts | The shortcut profile, and every shortcut, with a filter; when Node Properties changes apply (**Live**, **On release** or **On Apply**) |
 | Video | Whether movie export uses the OpenH264 codec, and downloading or removing it; **Record time-lapses** (see [Time-lapse](projects.md#time-lapse)) |
 | Devices | Phones and tablets as extra panels: start, pair, forget (see [Phones and tablets](#phones-and-tablets)) |
 | Extra tools | Browse, download and remove plugins and tools made for Symphony (see [Extra tools](#extra-tools)) |

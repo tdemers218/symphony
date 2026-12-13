@@ -614,6 +614,28 @@ impl Edit {
                 *after = a2.clone();
                 true
             }
+            (
+                Edit::SetNodeKeys { id, after, .. },
+                Edit::SetNodeKeys {
+                    id: i2, after: a2, ..
+                },
+            ) if id == i2 => {
+                after.clone_from(a2);
+                true
+            }
+            // The Camera's settings, live: first before, latest after.
+            (Edit::SetCamera { after, .. }, Edit::SetCamera { after: a2, .. }) => {
+                after.clone_from(a2);
+                true
+            }
+            (Edit::SetCameraFov { after, .. }, Edit::SetCameraFov { after: a2, .. }) => {
+                after.clone_from(a2);
+                true
+            }
+            (Edit::SetCameraMotion { after, .. }, Edit::SetCameraMotion { after: a2, .. }) => {
+                after.clone_from(a2);
+                true
+            }
             // A gesture that edits strokes again and again (the Line
             // Editor, a drag) keeps one entry: each stroke's first "before"
             // and latest "after", instead of a copy per frame.

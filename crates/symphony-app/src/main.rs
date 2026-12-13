@@ -215,6 +215,8 @@ struct Saved {
     /// the cursor). A new key, so earlier "off" defaults don't carry over.
     #[serde(default = "yes", rename = "brush_size_cursor_on")]
     brush_size_cursor: bool,
+    #[serde(default)]
+    apply_mode: session::ApplyMode,
     /// Harmony's Support Overlay and Underlay Arts preference.
     #[serde(default)]
     overlay_underlay: bool,
@@ -840,6 +842,7 @@ impl SymphonyApp {
         theme::set_effects(&cc.egui_ctx, interface_effects);
         theme::set_motion(&cc.egui_ctx, interface_animations && interface_effects);
         let brush_size_cursor = saved.as_ref().is_none_or(|s| s.brush_size_cursor);
+        let apply_mode = saved.as_ref().map(|s| s.apply_mode).unwrap_or_default();
         let overlay_underlay = saved.as_ref().is_some_and(|s| s.overlay_underlay);
         let size_follows_zoom = saved.as_ref().is_some_and(|s| s.size_follows_zoom);
         let stroke_detail = saved.as_ref().and_then(|s| s.stroke_detail);
@@ -940,6 +943,7 @@ impl SymphonyApp {
             s.pressure_gamma = g;
         }
         s.brush_size_cursor = brush_size_cursor;
+        s.apply_mode = apply_mode;
         s.overlay_underlay = overlay_underlay;
         s.size_follows_zoom = size_follows_zoom;
         if let Some(d) = stroke_detail {
@@ -1671,6 +1675,7 @@ impl SymphonyApp {
             r.clear(&self.s.key);
         }
         let (gamma, cursor) = (self.s.pressure_gamma, self.s.brush_size_cursor);
+        let apply_mode = self.s.apply_mode;
         let layers = self.s.overlay_underlay;
         let follows = self.s.size_follows_zoom;
         let detail = self.s.stroke_detail;
@@ -1683,6 +1688,7 @@ impl SymphonyApp {
         }
         self.s.pressure_gamma = gamma;
         self.s.brush_size_cursor = cursor;
+        self.s.apply_mode = apply_mode;
         self.s.overlay_underlay = layers;
         self.s.size_follows_zoom = follows;
         self.s.stroke_detail = detail;
@@ -5870,6 +5876,7 @@ impl eframe::App for SymphonyApp {
             devices_stopped: self.devices_stopped,
             pressure_gamma: Some(self.s.pressure_gamma),
             brush_size_cursor: self.s.brush_size_cursor,
+            apply_mode: self.s.apply_mode,
             overlay_underlay: self.s.overlay_underlay,
             size_follows_zoom: self.s.size_follows_zoom,
             stroke_detail: Some(self.s.stroke_detail),
@@ -6410,7 +6417,17 @@ impl SymphonyApp {
                                     }
                                     PrefsPage::Canvas => panels::prefs_canvas(ui, &mut self.s),
                                     PrefsPage::Workflow => {
-                                        panels::prefs_workflow(ui, &mut self.profile)
+                                        panels::prefs_workflow(ui, &mut self.profile);
+                                        symphony_ui::form::heading(ui, "Node Properties");
+                                        let mut mode = self.s.apply_mode;
+                                        symphony_ui::form::choice(
+                                            ui,
+                                            "Changes apply",
+                                            Some("Live: the scene follows as you drag. On release: when you let go or finish typing. On Apply: only when you press Apply, with Revert to undo what you haven't applied."),
+                                            &mut mode,
+                                            &session::ApplyMode::ALL.map(|m| (m, m.title())),
+                                        );
+                                        self.s.apply_mode = mode;
                                     }
                                     PrefsPage::Video => self.video_preferences(ui),
                                     PrefsPage::Devices => self.prefs_devices(ui),
