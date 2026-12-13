@@ -28,6 +28,7 @@ struct Running {
 
 pub struct ExportDialog {
     format: Option<Format>,
+    write_source: Option<(String, symphony_core::graph::NodeId)>,
     path: Option<PathBuf>,
     all_frames: bool,
     first: u32,
@@ -47,6 +48,7 @@ impl Default for ExportDialog {
     fn default() -> Self {
         ExportDialog {
             format: None,
+            write_source: None,
             path: None,
             all_frames: true,
             first: 1,
@@ -82,11 +84,38 @@ impl ExportDialog {
             return;
         }
         self.format = Some(format);
+        self.write_source = None;
         self.movie_fps = None;
         self.last = s.length();
         self.first = self.first.clamp(1, self.last);
         self.result = None;
         self.path = None;
+    }
+
+    pub fn open_write(&mut self, format: Format, s: &Session, node: symphony_core::graph::NodeId) {
+        if !self.busy() {
+            self.open(format, s);
+            self.write_source = Some((s.key.clone(), node));
+        }
+    }
+
+    fn snapshot(&self, s: &Session) -> Result<symphony_core::doc::Scene, String> {
+        let mut scene = s.doc.clone();
+        if let Some((key, id)) = &self.write_source {
+            if *key != s.key
+                || !scene
+                    .graph
+                    .node(*id)
+                    .is_some_and(|node| matches!(node.kind, symphony_core::graph::NodeKind::Write))
+            {
+                return Err("The Write node is no longer in the open scene.".into());
+            }
+            if scene.graph.input(*id, 0).is_none() {
+                return Err("Connect an image to the Write node before exporting.".into());
+            }
+            scene.display = *id;
+        }
+        Ok(scene)
     }
 
     pub fn busy(&self) -> bool {
@@ -137,7 +166,13 @@ impl ExportDialog {
             movie_fps: self.movie_fps,
             include_sketch: self.include_sketch,
         };
-        let scene = s.doc.clone();
+        let scene = match self.snapshot(s) {
+            Ok(scene) => scene,
+            Err(error) => {
+                self.result = Some(Err(error));
+                return;
+            }
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         let (tx, rx) = channel();
         let (flag, ctx) = (cancel.clone(), ctx.clone());
@@ -201,6 +236,10 @@ impl ExportDialog {
                 ui.set_width(380.0);
                 let busy = self.running.is_some();
                 ui.add_enabled_ui(!busy, |ui| {
+                    if let Some((_, id)) = &self.write_source {
+                        let name = s.doc.graph.node(*id).map_or("Write", |node| node.name.as_str());
+                        ui.label(format!("Source: {name}"));
+                    }
                     ui.label("Output");
                     ui.horizontal(|ui| {
                         let shown = self
@@ -369,5 +408,35 @@ fn scale_label(k: f32, w: u32, h: u32) -> String {
         format!("Same as scene ({ow} x {oh})")
     } else {
         format!("{:.0}% ({ow} x {oh})", k * 100.0)
+    }
+}
+
+#[cfg(test)]
+mod write_tests {
+    use super::*;
+    use symphony_core::graph::NodeKind;
+
+    #[test]
+    fn write_export_uses_its_branch_and_leaves_camera_untouched() {
+        let mut session = Session::new_scene();
+        let camera = session.doc.display;
+        let write = session.doc.graph.add("Write", NodeKind::Write);
+        let mut dialog = ExportDialog::default();
+        dialog.open_write(Format::PngSequence, &session, write);
+        assert!(dialog.snapshot(&session).is_err());
+        let gradient = session
+            .doc
+            .graph
+            .add("Gradient", NodeKind::Gradient(Default::default()));
+        session.doc.graph.connect(gradient, write, 0);
+        let snapshot = dialog.snapshot(&session).unwrap();
+        assert_eq!(snapshot.display, write);
+        assert_eq!(session.doc.display, camera);
+        assert_ne!(
+            symphony_render::render_frame(&snapshot, 1, 64, 36).unwrap(),
+            symphony_render::render_frame(&session.doc, 1, 64, 36).unwrap(),
+        );
+        dialog.open(Format::PngSequence, &session);
+        assert_eq!(dialog.snapshot(&session).unwrap().display, camera);
     }
 }

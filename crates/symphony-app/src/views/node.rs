@@ -417,6 +417,7 @@ pub fn addable_nodes() -> impl Iterator<Item = NodeKind> {
             NodeKind::Skeleton(Default::default()),
             mesh_warp(1920, 1080),
             NodeKind::Composite,
+            NodeKind::Write,
             code_node(symphony_code::TEMPLATE),
         ])
         .chain(effect_nodes())
@@ -3693,7 +3694,8 @@ fn manual_page(kind: &NodeKind) -> (&'static str, &'static str) {
         NodeKind::Skeleton(_) => ("rigging", "Build a skeleton"),
         NodeKind::Bone(_) => ("rigging", "Pose the rig"),
         NodeKind::MeshWarp(_) => ("rigging", "Mesh Warp"),
-        NodeKind::Composite => ("nodes", "Composite order"),
+        NodeKind::Composite => ("nodes", "Combine order"),
+        NodeKind::Write => ("nodes", "Write output"),
         NodeKind::Display => ("animating", "The camera"),
         NodeKind::Chart(_) => ("smart-charts", "Smart Charts"),
         NodeKind::Effect(Effect::Mask { .. }) => ("nodes", "Masks and mattes"),
@@ -3706,6 +3708,68 @@ fn manual_page(kind: &NodeKind) -> (&'static str, &'static str) {
         },
         _ => ("nodes", "Node settings"),
     }
+}
+
+fn combine_properties(ui: &mut egui::Ui, s: &mut Session, id: NodeId) {
+    property_heading(ui, "Stack order");
+    let mut inputs: Vec<_> = s
+        .doc
+        .graph
+        .links()
+        .iter()
+        .copied()
+        .filter(|link| link.to == id)
+        .collect();
+    inputs.sort_by_key(|link| link.port);
+    if inputs.is_empty() {
+        hint(ui, "Connect images using Inputs.");
+    } else {
+        hint(ui, "The top input draws in front.");
+    }
+    let mut swap = None;
+    for (index, link) in inputs.iter().enumerate() {
+        ui.push_id(link.port, |ui| {
+            ui.horizontal(|ui| {
+                if ui.add_enabled(index > 0, egui::Button::new("Up")).clicked() {
+                    swap = Some((link.port, inputs[index - 1].port));
+                }
+                if ui
+                    .add_enabled(index + 1 < inputs.len(), egui::Button::new("Down"))
+                    .clicked()
+                {
+                    swap = Some((link.port, inputs[index + 1].port));
+                }
+                ui.label(
+                    s.doc
+                        .graph
+                        .node(link.from)
+                        .map_or("Missing node", node_name),
+                );
+            });
+        });
+    }
+    if let Some((a, b)) = swap {
+        let before = s.doc.graph.links().to_vec();
+        let mut after = before.clone();
+        for link in after.iter_mut().filter(|link| link.to == id) {
+            if link.port == a {
+                link.port = b;
+            } else if link.port == b {
+                link.port = a;
+            }
+        }
+        let was_custom = s.doc.custom_wiring;
+        s.history.apply(
+            &mut s.doc,
+            "Reorder Combine inputs",
+            vec![Edit::RewireNodes {
+                before,
+                after,
+                was_custom,
+            }],
+        );
+    }
+    layer_connections_menu(ui, s, id);
 }
 
 fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) {
@@ -4121,16 +4185,41 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
                 );
             }
         }
-        NodeKind::Composite => {
-            let count = s
+        NodeKind::Composite => combine_properties(ui, s, draft.id),
+        NodeKind::Write => {
+            property_heading(ui, "Write output");
+            let input = s
                 .doc
                 .graph
-                .links()
-                .iter()
-                .filter(|link| link.to == draft.id)
-                .count();
-            form::value(ui, "Inputs", &count.to_string());
-            hint(ui, "Lower port numbers are in front.");
+                .input(draft.id, 0)
+                .and_then(|id| s.doc.graph.node(id))
+                .map(node_name);
+            form::value(ui, "Source", input.unwrap_or("Disconnected"));
+            let connected = input.is_some();
+            layer_connections_menu(ui, s, draft.id);
+            ui.add_enabled_ui(connected, |ui| {
+                ui.menu_button("Export…", |ui| {
+                    use symphony_render::Format;
+                    for (label, format) in [
+                        ("PNG sequence", Format::PngSequence),
+                        ("Animated GIF", Format::AnimatedGif),
+                        ("Movie (H.264 MP4)", Format::Mp4Movie),
+                    ] {
+                        if ui.button(label).clicked() {
+                            ui.data_mut(|data| {
+                                data.insert_temp(
+                                    egui::Id::unique("write-export"),
+                                    (draft.id, format),
+                                )
+                            });
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            if !connected {
+                hint(ui, "Connect an image to export this branch.");
+            }
         }
         NodeKind::Display => {
             let input = s
@@ -4309,7 +4398,6 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
         }
         NodeKind::Chart(chart) => chart_form(ui, s, chart, draft.id),
         NodeKind::Code(code) => code_form(ui, s, code, draft.id, &draft.node.name),
-        _ => {}
     }
     // Pegs apply live, so the drawing moves as you drag a value: their
     // values carry their own keys (Auto-key writes them as you edit), so
@@ -7304,7 +7392,7 @@ fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
         ),
         NodeKind::Composite => (
             "Compositing",
-            "Stacks image inputs in port order. The leftmost input renders in front.",
+            "Stacks image inputs in port order, with the leftmost in front. Also called Composite.",
         ),
         NodeKind::Effect(Effect::Mask { .. }) => (
             "Compositing",
@@ -7340,7 +7428,7 @@ fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
         ),
         NodeKind::Write => (
             "Output",
-            "Marks an output in the node graph. Export is available from the File menu.",
+            "Exports the connected branch as an image sequence, GIF or movie.",
         ),
         NodeKind::Chart(_) => (
             "Motion",
@@ -7365,7 +7453,7 @@ pub fn library(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                     let items: Vec<_> = std::iter::once(drawing.clone())
                         .chain(addable_nodes())
                         .chain([smart_chart()])
-                        .chain([NodeKind::Display, NodeKind::Write])
+                        .chain([NodeKind::Display])
                         .filter(|kind| {
                             let (category, description) = library_details(kind);
                             category == group
@@ -7383,7 +7471,7 @@ pub fn library(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                         let (_, description) = library_details(&kind);
                         let item = match kind {
                             NodeKind::Drawing { .. } => Some(LibraryItem::Drawing),
-                            NodeKind::Display | NodeKind::Write => None,
+                            NodeKind::Display => None,
                             _ => Some(LibraryItem::Node(Box::new(kind))),
                         };
                         ui.horizontal(|ui| {
@@ -8243,7 +8331,6 @@ mod tests {
         let all: Vec<NodeKind> = addable_nodes()
             .chain([
                 NodeKind::Display,
-                NodeKind::Write,
                 NodeKind::Drawing {
                     column: symphony_core::id::Id(1),
                 },

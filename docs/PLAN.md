@@ -378,7 +378,7 @@ Every effect is a node in the graph.
 - 🟡 Composite node render order (core ✅)
 - ⬜ Composite modes: bitmap, pass-through, vector
 - ⬜ GPU preview render (OpenGL-style) and full-quality Render view
-- ⬜ Write node with output settings
+- 🟡 Write node exports its connected branch through the shared export dialog. Saved per-node output presets remain planned.
 - 🟡 Image sequences: PNG, TGA, TIFF, PSD, OpenEXR, JPEG (PNG done)
 - 🟡 Movies: MP4/H.264, MOV (ProRes), GIF (GIF and H.264 MP4 done, through Cisco's OpenH264; ProRes later)
 - ⬜ Command-line and batch rendering

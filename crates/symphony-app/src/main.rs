@@ -6686,6 +6686,15 @@ impl SymphonyApp {
                 .update_camera(&ctx, &self.s, wallpaper_pixels);
         }
         views::node::windows(&ctx, &mut self.s, &mut self.node_view);
+        if let Some((id, format)) = ctx.data_mut(|data| {
+            type WriteExport = (symphony_core::graph::NodeId, symphony_render::Format);
+            let key = egui::Id::unique("write-export");
+            let request = data.get_temp::<WriteExport>(key);
+            data.remove::<WriteExport>(key);
+            request
+        }) {
+            self.export.open_write(format, &self.s, id);
+        }
         if !editing_text
             && self.pending.is_none()
             && self.save_dialog.is_none()

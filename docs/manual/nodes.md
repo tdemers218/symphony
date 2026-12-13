@@ -31,7 +31,7 @@ same groups.
 | Gradient | Makes a gradient image on its own, for backgrounds. |
 | Filters | Colour and image filters, named as in Harmony, and **Distort**. See [Filters](#filters). |
 | Camera | What the Camera view and exports show. Double-click it for the field of view. |
-| Write | Marks an output, as in Harmony. It doesn't render anything on its own yet: export from **File → Export**. |
+| Write | Exports the image connected to its input. |
 
 **Windows → Node Library** lists every node type, and a searchable
 reference of Harmony 27's nodes, so you can see what a Harmony node does
@@ -85,6 +85,14 @@ that can be keyed. Effect settings that are numbers can be keyed too.
 A Combine node stacks its inputs with the leftmost port in front. Depth on
 pegs moves layers for parallax but doesn't change which one is in front;
 the port order does.
+
+## Write output
+
+Connect the branch you want to render to **Write**. Open its Node
+Properties, then choose **Export…** and PNG sequence, GIF, or MP4. The
+usual output location, frame range and resolution controls apply.
+Several Write nodes can point to different branches. Each export uses
+the Write node you opened it from. **File → Export** uses Camera.
 
 ## Masks and mattes
 
