@@ -1162,12 +1162,8 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
         }
     }
     let width = HEAD + len as f32 * cw + 16.0;
-    let lane_height = if s.doc.bookmarks.iter().any(|bookmark| bookmark.start <= len) {
-        24.0
-    } else {
-        0.0
-    };
-    let header_height = RULER + lane_height;
+    // Bookmarks live in the ruler itself: no row of their own.
+    let header_height = RULER;
 
     let out = egui::ScrollArea::both()
         .auto_shrink([false, false])
@@ -1182,70 +1178,59 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
             let rows_bottom = o.y + header_height + track_count as f32 * rh;
             // The ruler shares the tracks' horizontal scroll origin.
             let viewport = ui.clip_rect();
-            let lane_top = o.y + scroll_viewport.top().max(0.0);
-            let ruler_top = lane_top + lane_height;
+            let ruler_top = o.y + scroll_viewport.top().max(0.0);
             let ruler_bottom = ruler_top + RULER;
             let ruler = viewport_painter.with_clip_rect(Rect::from_min_max(
                 Pos2::new(viewport.left(), ruler_top),
                 Pos2::new(viewport.right(), ruler_bottom),
             ));
-            if lane_height > 0.0 {
-                let lane = viewport_painter.with_clip_rect(Rect::from_min_max(
-                    Pos2::new(viewport.left(), lane_top),
-                    Pos2::new(viewport.right(), ruler_top),
-                ));
-                let mut jump = None;
-                for bookmark in s.doc.bookmarks.iter().filter(|entry| entry.start <= len) {
-                    let x = frame_x(bookmark.start.max(1));
-                    let available = viewport.right() - x;
-                    let span =
-                        (bookmark.end.min(len).saturating_sub(bookmark.start) + 1) as f32 * cw;
-                    let marker = Rect::from_min_size(
-                        Pos2::new(x, lane_top + 2.0),
-                        Vec2::new(span.max(68.0).min(available.max(0.0)), lane_height - 4.0),
+            // Each bookmark tints its frames in the ruler, with a bar at its
+            // start and its name in a tag over the frame numbers there.
+            let mut marks: Vec<(&Bookmark, Rect, egui::Color32)> = Vec::new();
+            let mut shown: Vec<&Bookmark> =
+                s.doc.bookmarks.iter().filter(|b| b.start <= len).collect();
+            shown.sort_by_key(|b| b.start);
+            for (k, bookmark) in shown.iter().enumerate() {
+                let colour = bookmark.colour.map_or(theme::ACCENT_SELECT, |[r, g, b]| {
+                    egui::Color32::from_rgb(r, g, b)
+                });
+                let x = frame_x(bookmark.start.max(1));
+                let end = frame_x(bookmark.end.min(len).max(bookmark.start)) + cw;
+                ruler.rect_filled(
+                    Rect::from_min_max(Pos2::new(x, ruler_top), Pos2::new(end, ruler_bottom)),
+                    0.0,
+                    colour.gamma_multiply(0.14),
+                );
+                ruler.rect_filled(
+                    Rect::from_min_max(Pos2::new(x, ruler_top), Pos2::new(x + 2.0, ruler_bottom)),
+                    0.0,
+                    colour,
+                );
+                // The tag runs to the next bookmark at most.
+                let room = shown
+                    .get(k + 1)
+                    .map_or(viewport.right(), |next| frame_x(next.start.max(1)))
+                    - x
+                    - 4.0;
+                let text = ui.painter().layout_no_wrap(
+                    bookmark.name.clone(),
+                    theme::dense(),
+                    theme::TEXT_PRIMARY,
+                );
+                let width = (text.size().x + 10.0).min(room);
+                if width >= 14.0 {
+                    let tag = Rect::from_min_size(
+                        Pos2::new(x + 2.0, ruler_top + 2.0),
+                        Vec2::new(width, 15.0),
                     );
-                    let clipped = marker.intersect(lane.clip_rect());
-                    if !clipped.is_positive() {
-                        continue;
-                    }
-                    let colour = bookmark.colour.map_or(theme::ACCENT_SELECT, |[r, g, b]| {
-                        egui::Color32::from_rgb(r, g, b)
-                    });
-                    lane.rect_filled(marker, theme::RADIUS_CONTROL, theme::BG_RAISED);
-                    lane.rect_filled(
-                        Rect::from_min_size(marker.min, Vec2::new(3.0, marker.height())),
-                        1.0,
-                        colour,
-                    );
-                    widgets::fitted_text(
-                        ui,
-                        &lane,
-                        marker.left_center() + Vec2::new(7.0, 0.0),
-                        Align2::LEFT_CENTER,
-                        &bookmark.name,
-                        theme::dense(),
-                        theme::TEXT_PRIMARY,
-                        marker.width() - 10.0,
-                    );
-                    let response = ui.interact(
-                        clipped,
-                        resp.id.with(("bookmark", bookmark.id)),
-                        Sense::click(),
-                    );
-                    if response.clicked() {
-                        jump = Some(bookmark.start.max(1));
-                    }
-                    if response.double_clicked() {
-                        t.bookmark = Some((s.key.clone(), true, bookmark.clone()));
-                    }
-                    if !bookmark.notes.is_empty() {
-                        response.on_hover_text(&bookmark.notes);
-                    }
-                }
-                if let Some(frame) = jump {
-                    s.frame = frame;
+                    marks.push((bookmark, tag, colour));
                 }
             }
+            let under_tag = |x: f32| {
+                marks
+                    .iter()
+                    .any(|(_, tag, _)| x > tag.left() - 10.0 && x < tag.right() + 10.0)
+            };
             let track_clip = Rect::from_min_max(
                 Pos2::new(viewport.left(), ruler_bottom.min(viewport.bottom())),
                 viewport.max,
@@ -1293,7 +1278,7 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                     ],
                     Stroke::new(1.0, theme::LINE_STRONG),
                 );
-                if f == 1 || f % label_step == 0 {
+                if (f == 1 || f % label_step == 0) && !under_tag(x) {
                     ruler.text(
                         Pos2::new(x, ruler_top + 4.0),
                         Align2::CENTER_TOP,
@@ -1306,6 +1291,46 @@ pub fn timeline(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile
                         },
                     );
                 }
+            }
+
+            let mut jump = None;
+            for (bookmark, tag, colour) in &marks {
+                let clipped = tag.intersect(ruler.clip_rect());
+                if !clipped.is_positive() {
+                    continue;
+                }
+                ruler.rect_filled(*tag, theme::RADIUS_CONTROL, theme::BG_RAISED);
+                ruler.rect_filled(*tag, theme::RADIUS_CONTROL, colour.gamma_multiply(0.3));
+                widgets::fitted_text(
+                    ui,
+                    &ruler,
+                    tag.left_center() + Vec2::new(5.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    &bookmark.name,
+                    theme::dense(),
+                    theme::TEXT_PRIMARY,
+                    tag.width() - 8.0,
+                );
+                let response = ui.interact(
+                    clipped,
+                    resp.id.with(("bookmark", bookmark.id)),
+                    Sense::click(),
+                );
+                if response.clicked() {
+                    jump = Some(bookmark.start.max(1));
+                }
+                if response.double_clicked() {
+                    t.bookmark = Some((s.key.clone(), true, (*bookmark).clone()));
+                }
+                let response = response.on_hover_text(if bookmark.notes.is_empty() {
+                    "Click to go there, double-click to edit."
+                } else {
+                    bookmark.notes.as_str()
+                });
+                let _ = response;
+            }
+            if let Some(frame) = jump {
+                s.frame = frame;
             }
 
             // A folded row's triangle points right, an open one down.

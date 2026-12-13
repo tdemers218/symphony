@@ -146,7 +146,9 @@ Bookmarks name a frame or a range, such as "contact" or "anticipation".
 - **Bookmarks → Add bookmark here** adds one at the playhead. Give it a
   **Name**, a **Start** and **End**, a **Custom colour** and **Notes**,
   then **Save bookmark**.
-- Bookmarks sit in a lane pinned to the top of the Timeline. Search finds
+- Bookmarks sit in the Timeline's frame numbers, taking no room of their
+  own: a tint over their frames, a bar where they start and their name in
+  a tag. Click the tag to go there, double-click it to edit. Search finds
   them by name and jumps there.
 - Playback and exports ignore bookmarks.
 

@@ -1097,6 +1097,25 @@ impl SymphonyApp {
                     }
                 }
             }
+            // SYMPHONY_SHOT_BOOKMARKS: three bookmarks, one a range, in the
+            // Timeline's ruler.
+            if std::env::var_os("SYMPHONY_SHOT_BOOKMARKS").is_some() {
+                for (name, start, end, colour) in [
+                    ("Anticipation", 4, 9, None),
+                    ("Hit", 14, 14, Some([232, 106, 98])),
+                    ("Settle", 22, 34, Some([98, 196, 132])),
+                ] {
+                    let id = s.doc.ids.fresh();
+                    s.doc.bookmarks.push(symphony_core::doc::Bookmark {
+                        id,
+                        name: name.into(),
+                        start,
+                        end,
+                        colour,
+                        notes: String::new(),
+                    });
+                }
+            }
             // SYMPHONY_SHOT_TWEEN: the first layer's drawing as a key, a
             // second key at frame 9 (turned, moved, squashed), in-betweens on
             // twos, onion skin on, at frame 5.
