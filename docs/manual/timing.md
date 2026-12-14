@@ -138,10 +138,16 @@ new frame starts a fresh one.
 Draw two keys in a layer, and Symphony can draw the drawings between
 them.
 
-1. Hold the first key until the frame before the second key (the second
-   key is the next drawing in the layer).
-2. Put the playhead on the first key and search **Make In-betweens on
-   Ones**, **on Twos** or **on Threes** (`Tab`).
+1. Put the second key later in the layer. The frames between can be
+   empty, or hold the first key.
+2. Put the playhead on the first key, or anywhere before the second, and
+   search **Make In-betweens on Ones**, **on Twos** or **on Threes**
+   (`Tab`).
+
+To do several at once, choose cells across the keys in the Timeline (one
+layer or several) and right-click them for **Make In-betweens**, or
+search with them chosen. Every gap between two keys in the chosen frames
+gets in-betweens, all in one undo step.
 
 Symphony matches each line in the first key with its line in the second,
 whatever order you drew them in and whichever way round, and blends

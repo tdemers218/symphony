@@ -79,6 +79,12 @@ pub struct TimingState {
 }
 
 impl TimingState {
+    /// The cells chosen in the Timeline, when more than one frame is
+    /// chosen: (layers, first and last frame).
+    pub fn chosen_frames(&self) -> Option<(Vec<usize>, (u32, u32))> {
+        self.cells.clone().filter(|(_, (a, b))| a != b)
+    }
+
     /// Fold the Timeline row of `node` shut.
     pub fn fold(&mut self, node: NodeId) {
         self.collapsed.insert(node);
@@ -357,6 +363,17 @@ impl TimelineAction {
     }
 }
 
+/// Say how making in-betweens went.
+pub fn tween_note(s: &mut Session, made: Result<usize, String>) {
+    match made {
+        Ok(1) => s.note("In-betweens drawn. A line went the wrong way? Fix In-between Matches."),
+        Ok(n) => s.note(format!(
+            "In-betweens drawn between {n} pairs of keys. A line went the wrong way? Fix In-between Matches."
+        )),
+        Err(e) => s.note(e),
+    }
+}
+
 /// What to do with the chosen cells (right-click menu).
 fn cells_menu(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState) {
     let Some((layers, frames)) = t.cells.clone() else {
@@ -385,6 +402,15 @@ fn cells_menu(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState) {
         t.cells = None;
         ui.close();
     }
+    ui.menu_button("Make In-betweens", |ui| {
+        for (step, how) in [(1, "on Ones"), (2, "on Twos"), (3, "on Threes")] {
+            if ui.button(how).clicked() {
+                let made = s.make_inbetweens_in(&layers, frames, step);
+                tween_note(s, made);
+                ui.close();
+            }
+        }
+    });
     if count > 1 {
         if ui.button("Hold First Drawing").clicked() {
             s.hold_cells(&layers, frames);

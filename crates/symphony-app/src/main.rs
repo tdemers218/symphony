@@ -4892,12 +4892,15 @@ impl SymphonyApp {
                 }
             }
             Command::SetArt(a) => self.s.set_art(a),
-            Command::MakeInbetweens(step) => match self.s.make_inbetweens(step) {
-                Ok(()) => self
-                    .s
-                    .note("In-betweens drawn. A line went the wrong way? Fix In-between Matches."),
-                Err(e) => self.s.note(e),
-            },
+            // With several frames chosen in the Timeline, every gap between
+            // keys in them; otherwise from the key at the playhead.
+            Command::MakeInbetweens(step) => {
+                let made = match self.timing.chosen_frames() {
+                    Some((layers, frames)) => self.s.make_inbetweens_in(&layers, frames, step),
+                    None => self.s.make_inbetweens(step).map(|()| 1),
+                };
+                timing::tween_note(&mut self.s, made);
+            }
             Command::UpdateInbetweens => match self.s.update_inbetweens() {
                 Ok(0) => self.s.note("In-betweens drawn again."),
                 Ok(kept) => self.s.note(format!(

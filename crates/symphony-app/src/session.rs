@@ -3683,119 +3683,225 @@ impl Session {
         });
     }
 
-    /// The key under the playhead on the selected layer and the next key:
-    /// (column, key A, its first frame, key B, its first frame).
-    fn keys_around(&self) -> Result<(Id, Id, u32, Id, u32), String> {
+    /// Where each drawing starts in `layer`: a cell whose drawing differs
+    /// from the cell before it. Empty cells between keys don't matter.
+    fn key_starts(&self, layer: usize) -> Vec<(u32, Id)> {
+        let Some(column) = self.doc.column(layer) else {
+            return Vec::new();
+        };
+        let mut keys = Vec::new();
+        let mut previous = None;
+        for frame in 1..=column.len() {
+            let cell = column.get(frame);
+            if let Some(d) = cell.filter(|_| cell != previous) {
+                keys.push((frame, d));
+            }
+            previous = cell;
+        }
+        keys
+    }
+
+    /// The key on or before the playhead on the selected layer and the
+    /// next key, however many empty frames lie between:
+    /// (layer, key A, its first frame, key B, its first frame).
+    fn keys_around(&self) -> Result<(usize, Id, u32, Id, u32), String> {
         let layer = self.selected;
-        let column = self
-            .doc
-            .layers
-            .get(layer)
-            .map(|l| l.column)
-            .ok_or("Select a drawing layer first.")?;
-        let a = self
-            .doc
-            .exposed(layer, self.frame)
-            .ok_or("Go to a key drawing first: this frame is empty.")?;
-        let mut from = self.frame;
-        while from > 1 && self.doc.exposed(layer, from - 1) == Some(a) {
-            from -= 1;
+        if self.doc.layers.get(layer).is_none() {
+            return Err("Select a drawing layer first.".into());
         }
-        let mut to = self.frame;
-        while self.doc.exposed(layer, to) == Some(a) {
-            to += 1;
-        }
-        let b = self
-            .doc
-            .exposed(layer, to)
+        let keys = self.key_starts(layer);
+        let i = keys
+            .iter()
+            .rposition(|&(f, _)| f <= self.frame)
+            .ok_or("Go to a key drawing first: nothing is drawn on or before this frame.")?;
+        let (from, a) = keys[i];
+        let (to, b) = keys
+            .get(i + 1)
+            .copied()
             .ok_or("Draw the next key later in this layer first: nothing follows this drawing.")?;
-        Ok((column, a, from, b, to))
+        Ok((layer, a, from, b, to))
+    }
+
+    /// The gaps between keys inside the chosen cells: each pair of keys
+    /// with a chosen frame between them, on each chosen layer. One chosen
+    /// frame on a key counts as the gap after it.
+    fn keys_in(&self, layers: &[usize], (a, b): (u32, u32)) -> Vec<(usize, Id, u32, Id, u32)> {
+        let (a, b) = (a.min(b), a.max(b));
+        let mut gaps = Vec::new();
+        for &layer in layers {
+            let keys = self.key_starts(layer);
+            for w in keys.windows(2) {
+                let ((from, ka), (to, kb)) = (w[0], w[1]);
+                // A frame strictly between the keys is chosen, or (one
+                // frame chosen) the key itself.
+                let between = from < b && to > a;
+                if from + 1 < to && (between || (a == b && from == a)) {
+                    gaps.push((layer, ka, from, kb, to));
+                }
+            }
+        }
+        gaps
+    }
+
+    /// The in-betweens around frame `frame` of `column`, if any.
+    fn tween_at(&self, column: Id, frame: u32) -> Option<usize> {
+        self.doc
+            .tweens
+            .iter()
+            .position(|t| t.column == column && (t.from_frame..t.to_frame).contains(&frame))
     }
 
     /// The in-betweens around the playhead on the selected layer.
     fn tween_here(&self) -> Option<usize> {
         let column = self.doc.layers.get(self.selected)?.column;
-        self.doc
-            .tweens
-            .iter()
-            .position(|t| t.column == column && (t.from_frame..t.to_frame).contains(&self.frame))
+        self.tween_at(column, self.frame)
     }
 
-    /// Draw in-betweens between the key under the playhead and the next,
-    /// on ones, twos or threes (docs/plans/inbetweening.md). One undo step.
+    /// Draw in-betweens between the key on or before the playhead and the
+    /// next, on ones, twos or threes (docs/plans/inbetweening.md). The
+    /// frames between may be empty or hold the first key. One undo step.
     pub fn make_inbetweens(&mut self, step: u32) -> Result<(), String> {
-        use symphony_core::tween::{self, Made, Tween};
-        if self.tween_here().is_some() {
-            return Err("These keys already have in-betweens: update or remove them.".into());
-        }
-        let (column, a, from, b, to) = self.keys_around()?;
-        let step = step.max(1);
-        if to - from <= step {
-            return Err(format!(
-                "No room: the keys are {} frame{} apart.",
-                to - from,
-                if to - from == 1 { "" } else { "s" }
-            ));
-        }
-        let (Some(key_a), Some(key_b)) = (self.doc.drawings.get(&a), self.doc.drawings.get(&b))
-        else {
-            return Err("A key drawing is missing.".into());
-        };
-        let (key_a, key_b) = (key_a.clone(), key_b.clone());
-        let mut tween = Tween {
-            id: self.doc.ids.fresh(),
-            column,
-            from: a,
-            to: b,
-            from_frame: from,
-            to_frame: to,
-            step,
-            ease: [0.0, 0.0],
-            pairs: tween::match_keys(&key_a, &key_b, &[]),
-            made: Vec::new(),
-        };
-        let mut edits = Vec::new();
-        let mut cells: Vec<Option<Id>> = vec![Some(a); (to - from - step) as usize];
-        let frames: Vec<u32> = tween.frames().collect();
-        for frame in frames {
-            let mut drawing = self.doc.make_drawing(column);
-            let (strokes, fills) = tween::blend(
-                &key_a,
-                &key_b,
-                &tween.pairs,
-                tween.progress(frame),
-                &mut self.doc.ids,
+        let gap = self.keys_around()?;
+        self.make_tweens(&[gap], step).map(|_| ())
+    }
+
+    /// Draw in-betweens in every gap between keys inside the chosen cells
+    /// (Timeline): all of them in one undo step. How many sets were made.
+    pub fn make_inbetweens_in(
+        &mut self,
+        layers: &[usize],
+        frames: (u32, u32),
+        step: u32,
+    ) -> Result<usize, String> {
+        let gaps = self.keys_in(layers, frames);
+        if gaps.is_empty() {
+            return Err(
+                "Choose cells from one key to the next: there are no two keys in them.".into(),
             );
-            drawing.strokes = strokes;
-            drawing.fills = fills;
-            for f in frame..(frame + step).min(to) {
-                cells[(f - from - step) as usize] = Some(drawing.id);
+        }
+        self.make_tweens(&gaps, step)
+    }
+
+    /// Draw in-betweens in each gap (layer, key A, from, key B, to); gaps
+    /// that already have them or have no room are passed over. One undo
+    /// step. How many were made, or why none could be.
+    fn make_tweens(
+        &mut self,
+        gaps: &[(usize, Id, u32, Id, u32)],
+        step: u32,
+    ) -> Result<usize, String> {
+        use symphony_core::tween::{self, Made, Tween};
+        let step = step.max(1);
+        let mut edits = Vec::new();
+        let mut tweens = Vec::new();
+        let mut added: Vec<Id> = Vec::new();
+        let mut why = None;
+        for &(layer, a, from, b, to) in gaps {
+            let Some(column) = self.doc.layers.get(layer).map(|l| l.column) else {
+                continue;
+            };
+            if self.doc.column(layer).is_some_and(|c| c.locked) {
+                why.get_or_insert_with(|| "The drawing layer is locked.".to_owned());
+                continue;
             }
-            tween.made.push(Made {
-                frame,
-                drawing: drawing.id,
-                print: tween::print(&drawing),
+            if a == b {
+                why.get_or_insert_with(|| {
+                    "The next key is the same drawing: nothing to draw between.".to_owned()
+                });
+                continue;
+            }
+            if (from..to).any(|f| self.tween_at(column, f).is_some()) {
+                why.get_or_insert_with(|| {
+                    "These keys already have in-betweens: update or remove them.".to_owned()
+                });
+                continue;
+            }
+            if to - from <= step {
+                why.get_or_insert_with(|| {
+                    format!(
+                        "No room: the keys are {} frame{} apart.",
+                        to - from,
+                        if to - from == 1 { "" } else { "s" }
+                    )
+                });
+                continue;
+            }
+            let (Some(key_a), Some(key_b)) = (
+                self.doc.drawings.get(&a).cloned(),
+                self.doc.drawings.get(&b).cloned(),
+            ) else {
+                why.get_or_insert_with(|| "A key drawing is missing.".to_owned());
+                continue;
+            };
+            let mut tween = Tween {
+                id: self.doc.ids.fresh(),
+                column,
+                from: a,
+                to: b,
+                from_frame: from,
+                to_frame: to,
+                step,
+                ease: [0.0, 0.0],
+                pairs: tween::match_keys(&key_a, &key_b, &[]),
+                made: Vec::new(),
+            };
+            // Every frame after the key up to the next: the key itself
+            // until the first in-between (so an empty frame there shows
+            // it), then each in-between for `step` frames.
+            let mut cells: Vec<Option<Id>> = vec![Some(a); (to - from - 1) as usize];
+            let frames: Vec<u32> = tween.frames().collect();
+            for frame in frames {
+                let mut drawing = self.doc.make_drawing(column);
+                let (strokes, fills) = tween::blend(
+                    &key_a,
+                    &key_b,
+                    &tween.pairs,
+                    tween.progress(frame),
+                    &mut self.doc.ids,
+                );
+                drawing.strokes = strokes;
+                drawing.fills = fills;
+                for f in frame..(frame + step).min(to) {
+                    cells[(f - from - 1) as usize] = Some(drawing.id);
+                }
+                tween.made.push(Made {
+                    frame,
+                    drawing: drawing.id,
+                    print: tween::print(&drawing),
+                });
+                // Names follow the drawings already made, one at a time.
+                edits.push(Edit::AddDrawing {
+                    drawing: drawing.clone(),
+                });
+                added.push(drawing.id);
+                self.doc.drawings.insert(drawing.id, drawing);
+            }
+            let Some(col) = self.doc.xsheet.column(column) else {
+                continue;
+            };
+            let before: Vec<Option<Id>> = (from + 1..to).map(|f| col.get(f)).collect();
+            edits.push(Edit::SetCells {
+                column,
+                from: from + 1,
+                before,
+                after: cells,
             });
-            // Names follow the drawings already made, one at a time.
-            edits.push(Edit::AddDrawing {
-                drawing: drawing.clone(),
-            });
-            self.doc.drawings.insert(drawing.id, drawing);
+            tweens.push(tween);
         }
         // The drawings went in to name the next one; the edits add them.
-        for made in &tween.made {
-            self.doc.drawings.remove(&made.drawing);
+        for id in &added {
+            self.doc.drawings.remove(id);
         }
-        let count = cells.len() as u32;
-        if let Some(e) = Edit::splice(&self.doc, column, from + step, count, cells) {
-            edits.push(e);
+        if tweens.is_empty() {
+            return Err(why.unwrap_or_else(|| "No keys to draw between.".to_owned()));
         }
+        let count = tweens.len();
         let before = self.doc.tweens.clone();
         let mut after = before.clone();
-        after.push(tween);
+        after.extend(tweens);
         edits.push(Edit::SetTweens { before, after });
         self.history.apply(&mut self.doc, "Make in-betweens", edits);
-        Ok(())
+        Ok(count)
     }
 
     /// Match the keys again (keeping the pairs set by hand) and redraw the
@@ -6006,6 +6112,63 @@ mod tests {
         s.history.undo(&mut s.doc);
         assert!(s.doc.tweens.is_empty());
         assert!((2..=8).all(|f| at(&s, f) == Some(a)));
+    }
+
+    /// Keys with empty frames between them: frame 1 and frame 9, then a
+    /// third key on frame 17 (B moved on another 40).
+    fn sparse_keys() -> (Session, [Id; 3]) {
+        let mut s = two_keys();
+        let (a, b) = (s.doc.exposed(0, 1).unwrap(), s.doc.exposed(0, 9).unwrap());
+        let mut c = s.doc.drawings[&b].clone();
+        c.id = s.doc.ids.fresh();
+        for p in &mut c.strokes[0].points {
+            p.x += 40.0;
+        }
+        let c_id = c.id;
+        s.doc.drawings.insert(c_id, c);
+        let column = s.doc.layers[0].column;
+        let col = s.doc.xsheet.column_mut(column).unwrap();
+        for f in 2..=8 {
+            col.set(f, None);
+        }
+        col.set(17, Some(c_id));
+        (s, [a, b, c_id])
+    }
+
+    /// The first key needn't be held up to the next: from an empty frame
+    /// between them, the in-betweens fill the gap, and undo empties it.
+    #[test]
+    fn in_betweens_fill_empty_frames_between_keys() {
+        let (mut s, [a, b, _]) = sparse_keys();
+        s.frame = 5;
+        s.make_inbetweens(2).unwrap();
+        let at = |s: &Session, f: u32| s.doc.exposed(0, f);
+        assert_eq!(at(&s, 2), Some(a));
+        assert!((3..=8).all(|f| at(&s, f).is_some_and(|d| d != a && d != b)));
+        assert_eq!(at(&s, 3), at(&s, 4));
+        assert_eq!(at(&s, 9), Some(b));
+        s.undo();
+        assert!((2..=8).all(|f| at(&s, f).is_none()));
+    }
+
+    /// Chosen cells over three keys: both gaps get in-betweens, in one
+    /// undo step; a single chosen frame in a gap does just that gap.
+    #[test]
+    fn chosen_cells_get_in_betweens_in_every_gap() {
+        let (mut s, [_, b, c]) = sparse_keys();
+        assert_eq!(s.make_inbetweens_in(&[0], (1, 17), 2), Ok(2));
+        assert_eq!(s.doc.tweens.len(), 2);
+        // On twos the key holds its second frame, then the in-betweens.
+        assert_eq!(s.doc.exposed(0, 10), Some(b));
+        assert!((11..=16).all(|f| s.doc.exposed(0, f).is_some_and(|d| d != b && d != c)));
+        assert!(
+            s.make_inbetweens_in(&[0], (1, 17), 2).is_err(),
+            "already made"
+        );
+        s.undo();
+        assert!(s.doc.tweens.is_empty());
+        assert_eq!(s.make_inbetweens_in(&[0], (12, 12), 1), Ok(1));
+        assert_eq!(s.doc.tweens[0].from_frame, 9);
     }
 
     #[test]
