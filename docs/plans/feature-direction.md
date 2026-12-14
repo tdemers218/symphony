@@ -35,6 +35,8 @@ See the [Layers view plan](layers-view.md) for the alternate scene graph present
 
 ## C. Artist-directed motion
 
+See [chart-guided in-betweening](chart-guided-inbetweening.md) for motion pins, chart sampling and artist review.
+
 | Proposal | Status and existing foundation | Next milestone and acceptance check |
 |---|---|---|
 | Smart animation charts | New. Timeline already owns frame and key timing. | Start with an editable trajectory and frame range, markers distributed by arc length, and a current-frame reference point. Add easing, custom curves, manually placed markers and holds. Make multiple named charts reusable and optionally visible on playback. Progress from reference to peg/rig driver and in-between constraint. Test straight, curved and held trajectories. |
@@ -52,6 +54,8 @@ See the [Layers view plan](layers-view.md) for the alternate scene graph present
 | Retargeting | Depends on independent rest poses and semantic bindings. | Transfer rest-relative motion across proportions, handling optional bones, root motion and IK contact correction. Preview mapping and motion before committing. Test changing limb length and preserving planted hands and feet. |
 
 ## E. Lighting and materials
+
+**Current priority.** [Light hand-drawn animation](lighting.md) by carrying artist-defined volume and lighting instructions across frames. Chart-guided in-betweening remains optional and is not a dependency.
 
 | Proposal | Status | Next milestone and acceptance check |
 |---|---|---|

@@ -6,6 +6,33 @@ soft, painterly light and shadow, never the plastic look of 3D shading
 laid over a drawing. Today's Height Map node is the start; it isn't shown
 on the presentation page until it gets there.
 
+## Production priority
+
+Prioritise lighting hand-drawn animation. The animator draws the acting,
+timing and in-betweens. Symphony should take on the repeated work of
+lighting those drawings consistently, using the same light rig and
+artist-defined volumes wherever they apply. A drawing alone leaves
+choices such as cheek volume and overlap ambiguous. Let the artist
+make those calls once and carry them forward where correspondence is
+clear.
+
+Start with a short hand-animated shot. Mark a few paint zones with
+height and crease or overlap hints, light the first drawing, and apply
+the setup to the next drawings. Reuse an exposure's cached volume on
+held frames. When the drawing changes, transfer the **lighting
+instructions** (zone height, boundary type, material and painted
+overrides with a known correspondence), then solve shadows and light
+for the new drawing and the current scene lights. Keep the ink and
+colour art editable.
+
+Use linked fills and neighbouring boundaries to suggest which zones
+correspond. Stable identifiers can help when drawings share artwork.
+A Smart Chart or motion pin is optional when a highlight, painted
+shadow or texture needs explicit tracking. A zone that splits,
+disappears or has an uncertain match stays available for manual
+assignment. Keep the artist's frame-specific lighting corrections
+when refreshing other frames.
+
 ## Where Height Map is today
 
 One node: a height from a **Source** (Custom, Inflate, Bevel, or the
@@ -68,7 +95,10 @@ Shaded under one light (angle, elevation, strength). Its limits:
    ambient occlusion.
 3. Terminator, core shadow, soft tone bands, texture.
 4. Painted light and shadow shapes.
-5. Scene lights on pegs, shared by layers; then cast shadows and
+5. Carry zone settings and overrides across a short hand-drawn shot.
+   Verify held exposures, ambiguous matches, and edits on individual
+   frames before expanding to longer sequences.
+6. Scene lights on pegs, shared by layers; then cast shadows and
    falloff.
 
 Each step keeps the result an ordinary node output, so it composites,
@@ -84,3 +114,6 @@ optional extra source behind the Use no AI switch.
   sphere-like zone.
 - A painted shadow shape overrides the computed light under it.
 - A scene light moved on its peg changes every lit layer.
+- The same lighting setup applies across independently drawn poses
+  without visible flicker. A deliberate shadow correction survives a
+  refresh, and a moving light changes shading without changing the art.

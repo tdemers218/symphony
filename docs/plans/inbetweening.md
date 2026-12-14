@@ -74,10 +74,17 @@ their outlines.
    Flip a pair's direction.
 3. **Follow the Smart Chart.** With a chart on the layer, the in-betweens
    take its spacing, and lines travel along its arc and turn with its
-   rotation instead of moving in straight lines.
+   rotation instead of moving in straight lines. Detailed in
+   [chart-guided in-betweening](chart-guided-inbetweening.md): motion
+   pins, whole-drawing timing or path, and the Skeleton and Box guides.
 4. **Finer control.** Split and merged lines (one line in A, two in B), a
    per-pair path, breakdown drawings as extra keys, and onion skins of the
    in-betweens while editing the keys.
+
+**Order (Tristan, 2026-12-13):** milestone 2 first, because lighting
+needs the same matches and the same way to fix them (carrying a cheek's
+shading from drawing to drawing). Then lighting
+([lighting.md](lighting.md), step 5), then milestones 3 and 4.
 
 ## Tests
 
