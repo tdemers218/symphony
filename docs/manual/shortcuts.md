@@ -164,6 +164,7 @@ The Smart Chart keys work only while a chart is being edited; see [Smart Charts]
 | Paste Drawing | `Ctrl+V` | `Ctrl+V` |
 | Clone Drawing | `C` | – |
 | Insert In-between Frame | `I` | – |
+| Remove Frame From Scene | `Shift+I` | – |
 | Delete Layer | – | – |
 
 ## Node view

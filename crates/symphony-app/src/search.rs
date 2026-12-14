@@ -34,6 +34,7 @@ pub enum Command {
     ToolSizeBy(f32),
     SetLength(u32),
     InsertInbetweens(u32),
+    RemoveFrames(u32),
     ReuseDrawing(symphony_core::id::Id),
     SetFrameRate(f32),
     AddSwatch,
@@ -76,6 +77,7 @@ impl Command {
             | Self::AddBookmark
             | Self::SetLength(_)
             | Self::InsertInbetweens(_)
+            | Self::RemoveFrames(_)
             | Self::ReuseDrawing(_)
             | Self::SetFrameRate(_)
             | Self::FollowChart
@@ -510,6 +512,15 @@ pub fn phrase(query: &str) -> Vec<Entry> {
             "phrase.insert_frames",
         )];
     }
+    if has(&["remove", "delete"]) && has(&["frame", "frames"]) {
+        let count = (n as u32).clamp(1, 100_000);
+        return vec![Entry::new(
+            &format!("Remove {count} frames from the scene"),
+            Kind::Go,
+            Command::RemoveFrames(count),
+            "phrase.remove_frames",
+        )];
+    }
     if has(&["fps"]) || (has(&["frame"]) && has(&["rate"])) {
         if [12.0, 24.0, 30.0, 48.0].contains(&n) {
             return vec![Entry::new(
@@ -607,6 +618,10 @@ mod tests {
         assert!(matches!(
             phrase("insert 3 frames")[0].command,
             Command::InsertInbetweens(3)
+        ));
+        assert!(matches!(
+            phrase("remove 2 frames")[0].command,
+            Command::RemoveFrames(2)
         ));
         assert!(matches!(
             phrase("set scene to 24 fps")[0].command,

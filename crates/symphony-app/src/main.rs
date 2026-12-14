@@ -2664,6 +2664,28 @@ impl SymphonyApp {
                     }
                 });
             }
+            M::RemoveFrames => {
+                ui.menu_button("Remove frames", |ui| {
+                    let removable = self.s.length().saturating_sub(self.s.frame.max(1)) + 1;
+                    let removable = removable.min(self.s.length().saturating_sub(1));
+                    ui.add_enabled(
+                        removable > 0,
+                        egui::DragValue::new(&mut self.inbetween_count)
+                            .range(1..=removable.max(1))
+                            .suffix(" frames"),
+                    );
+                    if symphony_ui::widgets::primary_button(
+                        ui,
+                        "Remove from playhead",
+                        removable > 0,
+                    )
+                    .clicked()
+                    {
+                        self.s.remove_frames(self.inbetween_count.min(removable));
+                        ui.close();
+                    }
+                });
+            }
             M::SceneLength => {
                 let mut length = self.s.length();
                 ui.menu_button(format!("Scene length ({length} frames)"), |ui| {
@@ -4817,6 +4839,7 @@ impl SymphonyApp {
             Command::InsertInbetweens(count) => self
                 .s
                 .insert_inbetweens(count.min(100_000u32.saturating_sub(self.s.length()))),
+            Command::RemoveFrames(count) => self.s.remove_frames(count),
             Command::ReuseDrawing(id) => self
                 .s
                 .insert_exposure(crate::session::InsertExposure::Reuse(id)),

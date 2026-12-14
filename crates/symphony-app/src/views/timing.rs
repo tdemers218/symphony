@@ -242,11 +242,12 @@ pub enum TimelineAction {
     CloneDrawing,
     Extend,
     InsertInbetween,
+    RemoveFrame,
     DeleteLayer,
 }
 
 impl TimelineAction {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::SetKey,
         Self::DeleteKey,
         Self::InsertNew,
@@ -256,6 +257,7 @@ impl TimelineAction {
         Self::CloneDrawing,
         Self::Extend,
         Self::InsertInbetween,
+        Self::RemoveFrame,
         Self::DeleteLayer,
     ];
 
@@ -270,6 +272,7 @@ impl TimelineAction {
             Self::CloneDrawing => "timeline.CloneDrawing",
             Self::Extend => "timeline.Extend",
             Self::InsertInbetween => "timeline.InsertInbetween",
+            Self::RemoveFrame => "timeline.RemoveFrame",
             Self::DeleteLayer => "timeline.DeleteLayer",
         }
     }
@@ -285,6 +288,7 @@ impl TimelineAction {
             Self::CloneDrawing => "Clone Drawing",
             Self::Extend => "Extend Exposure",
             Self::InsertInbetween => "Insert In-between Frame",
+            Self::RemoveFrame => "Remove Frame From Scene",
             Self::DeleteLayer => "Delete Layer",
         }
     }
@@ -300,6 +304,9 @@ impl TimelineAction {
             Self::CloneDrawing => "clone linked shared drawing exposure frame",
             Self::Extend => "hold extend increase exposure length one frame",
             Self::InsertInbetween => "insert new frame all layers hold timing scene",
+            Self::RemoveFrame => {
+                "delete remove frame all layers gap empty space close timing scene"
+            }
             Self::DeleteLayer => "remove layer timeline",
         }
     }
@@ -315,6 +322,7 @@ impl TimelineAction {
                 s.can_insert_exposure() && s.doc.exposed(s.selected, s.frame).is_some()
             }
             Self::InsertInbetween => s.length() < 100_000,
+            Self::RemoveFrame => s.length() > 1,
             Self::DeleteLayer => s.layer_count() > 1,
         }
     }
@@ -330,6 +338,7 @@ impl TimelineAction {
             Self::CloneDrawing => s.insert_exposure(InsertExposure::Clone),
             Self::Extend => s.change_exposure(1),
             Self::InsertInbetween => s.insert_inbetweens(1),
+            Self::RemoveFrame => s.remove_frames(1),
             Self::DeleteLayer => s.delete_layer(s.selected),
         }
     }
@@ -431,6 +440,7 @@ fn frame_menu(ui: &mut egui::Ui, s: &mut Session, profile: Profile) {
     });
     ui.separator();
     TimelineAction::InsertInbetween.menu(ui, s, profile);
+    TimelineAction::RemoveFrame.menu(ui, s, profile);
     TimelineAction::DeleteKey.menu(ui, s, profile);
     ui.separator();
     if ui

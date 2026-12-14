@@ -147,7 +147,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 111] = [
+    pub const ALL: [Action; 112] = [
         Action::NewScene,
         Action::Open,
         Action::Save,
@@ -258,6 +258,7 @@ impl Action {
         Action::Timeline(TimelineAction::PasteDrawing),
         Action::Timeline(TimelineAction::CloneDrawing),
         Action::Timeline(TimelineAction::InsertInbetween),
+        Action::Timeline(TimelineAction::RemoveFrame),
         Action::Timeline(TimelineAction::DeleteLayer),
     ];
 
@@ -681,6 +682,7 @@ fn symphony(action: Action) -> Option<Binding> {
         Action::Timeline(TimelineAction::Duplicate) => b(Key::D, NONE),
         Action::Timeline(TimelineAction::CloneDrawing) => b(Key::C, NONE),
         Action::Timeline(TimelineAction::InsertInbetween) => b(Key::I, NONE),
+        Action::Timeline(TimelineAction::RemoveFrame) => b(Key::I, SHIFT),
         Action::SwitchLineColourArt => b(Key::L, SHIFT),
         Action::PreviewArtLayers => b(Key::V, NONE),
         // Smart Charts (DESIGN §11.1): only while a chart is edited.

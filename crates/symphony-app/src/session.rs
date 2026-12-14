@@ -3893,63 +3893,92 @@ impl Session {
                 ));
             }
         }
-        if self
-            .doc
-            .bookmarks
-            .iter()
-            .any(|bookmark| bookmark.end >= from)
-        {
+        self.retime_scene(Retime::Insert { from, count }, &mut edits);
+        self.history
+            .apply(&mut self.doc, "Insert in-betweens", edits);
+        self.frame = from;
+    }
+
+    /// The opposite of [`Self::insert_inbetweens`]: take `count` frames
+    /// out of the whole scene from the playhead on. Every layer loses
+    /// them, and keys, bookmarks and charts after them move earlier, so
+    /// a gap closes up everywhere at once. Keys on the removed frames go.
+    pub fn remove_frames(&mut self, count: u32) {
+        let before = self.length();
+        let from = self.frame.max(1);
+        let count = count.min((before + 1).saturating_sub(from));
+        if count == 0 || count >= before {
+            self.note("A scene keeps at least one frame");
+            return;
+        }
+        let mut edits = vec![Edit::SetLength {
+            before,
+            after: before - count,
+        }];
+        for column in &self.doc.xsheet.columns {
+            if column.len() >= from {
+                edits.extend(Edit::splice(&self.doc, column.id, from, count, vec![]));
+            }
+        }
+        self.retime_scene(Retime::Remove { from, count }, &mut edits);
+        let name = if count == 1 {
+            "Remove frame"
+        } else {
+            "Remove frames"
+        };
+        self.history.apply(&mut self.doc, name, edits);
+        self.frame = from.min(before - count);
+    }
+
+    /// Move everything timed on the scene's frames (bookmarks, camera
+    /// keys, node keys, pegs, bones, charts) to follow frames inserted or
+    /// removed on every layer.
+    fn retime_scene(&self, retime: Retime, edits: &mut Vec<Edit>) {
+        let keys = |value: &mut Value| {
+            if let Value::Keys(keys) = value {
+                keys.retain(|key| retime.frame(key.frame).is_some());
+                for key in keys.iter_mut() {
+                    key.frame = retime.frame(key.frame).unwrap_or(key.frame);
+                }
+            }
+        };
+        if !self.doc.bookmarks.is_empty() {
             let before = self.doc.bookmarks.clone();
             let mut after = before.clone();
             for bookmark in &mut after {
-                if bookmark.start >= from {
-                    bookmark.start = bookmark.start.saturating_add(count);
-                }
-                if bookmark.end >= from {
-                    bookmark.end = bookmark.end.saturating_add(count);
-                }
+                bookmark.start = retime.squeeze(bookmark.start);
+                bookmark.end = retime.squeeze(bookmark.end);
             }
-            edits.push(Edit::SetBookmarks { before, after });
+            if after != before {
+                edits.push(Edit::SetBookmarks { before, after });
+            }
         }
-        let before_camera = &self.doc.camera_motion;
-        let mut after_camera = before_camera.clone();
+        let mut camera_motion = self.doc.camera_motion.clone();
         for value in [
-            &mut after_camera.x,
-            &mut after_camera.y,
-            &mut after_camera.dolly,
+            &mut camera_motion.x,
+            &mut camera_motion.y,
+            &mut camera_motion.dolly,
         ] {
-            if let Value::Keys(keys) = value {
-                for key in keys.iter_mut().filter(|key| key.frame >= from) {
-                    key.frame = key.frame.saturating_add(count);
-                }
-            }
+            keys(value);
         }
-        if &after_camera != before_camera {
+        if camera_motion != self.doc.camera_motion {
             edits.push(Edit::SetCameraMotion {
-                before: before_camera.clone(),
-                after: after_camera,
+                before: self.doc.camera_motion.clone(),
+                after: camera_motion,
             });
         }
-        if let Value::Keys(keys) = &self.doc.camera_fov {
-            let mut after = keys.clone();
-            for key in after.iter_mut().filter(|key| key.frame >= from) {
-                key.frame = key.frame.saturating_add(count);
-            }
-            if &after != keys {
-                edits.push(Edit::SetCameraFov {
-                    before: self.doc.camera_fov.clone(),
-                    after: Value::Keys(after),
-                });
-            }
+        let mut fov = self.doc.camera_fov.clone();
+        keys(&mut fov);
+        if fov != self.doc.camera_fov {
+            edits.push(Edit::SetCameraFov {
+                before: self.doc.camera_fov.clone(),
+                after: fov,
+            });
         }
         // The Camera's keyed settings (a focus pull, an exposure change).
         let mut camera = self.doc.camera.clone();
         for (_, value) in camera.values_mut() {
-            if let Value::Keys(keys) = value {
-                for key in keys.iter_mut().filter(|key| key.frame >= from) {
-                    key.frame = key.frame.saturating_add(count);
-                }
-            }
+            keys(value);
         }
         if camera != self.doc.camera {
             edits.push(Edit::SetCamera {
@@ -3961,16 +3990,7 @@ impl Session {
             if let Some(before) = self.doc.graph.keys(id) {
                 let after = before
                     .iter()
-                    .map(|(&frame, &key)| {
-                        (
-                            if frame >= from {
-                                frame.saturating_add(count)
-                            } else {
-                                frame
-                            },
-                            key,
-                        )
-                    })
+                    .filter_map(|(&frame, &key)| Some((retime.frame(frame)?, key)))
                     .collect();
                 if *before != after {
                     edits.push(Edit::SetNodeKeys {
@@ -3981,13 +4001,6 @@ impl Session {
                 }
             }
             let mut after = node.clone();
-            let shift = |value: &mut Value| {
-                if let Value::Keys(keys) = value {
-                    for key in keys.iter_mut().filter(|key| key.frame >= from) {
-                        key.frame = key.frame.saturating_add(count);
-                    }
-                }
-            };
             match &mut after.kind {
                 NodeKind::Peg(peg) | NodeKind::Skeleton(peg) => {
                     for value in [&mut peg.x, &mut peg.y, &mut peg.z, &mut peg.rotation]
@@ -3996,12 +4009,15 @@ impl Session {
                         .chain(peg.scale_y.iter_mut())
                         .chain(peg.tilt.iter_mut().flat_map(|angles| angles.iter_mut()))
                     {
-                        shift(value);
+                        keys(value);
                     }
                 }
-                NodeKind::Bone(bone) => bone.values_mut().for_each(shift),
+                NodeKind::Bone(bone) => bone.values_mut().for_each(keys),
                 // A chart keeps up with the drawings it was placed on.
-                NodeKind::Chart(chart) => chart.insert_frames(from, count),
+                NodeKind::Chart(chart) => match retime {
+                    Retime::Insert { from, count } => chart.insert_frames(from, count),
+                    Retime::Remove { from, count } => chart.remove_frames(from, count),
+                },
                 _ => continue,
             }
             if &after != node {
@@ -4012,9 +4028,6 @@ impl Session {
                 });
             }
         }
-        self.history
-            .apply(&mut self.doc, "Insert in-betweens", edits);
-        self.frame = from;
     }
 
     pub fn set_length(&mut self, length: u32) {
@@ -5399,6 +5412,34 @@ fn demo_line(pts: &[(f32, f32)]) -> Vec<Point> {
         .collect()
 }
 
+/// Frames put into or taken out of every layer at once.
+#[derive(Clone, Copy, Debug)]
+enum Retime {
+    Insert { from: u32, count: u32 },
+    Remove { from: u32, count: u32 },
+}
+
+impl Retime {
+    /// Where something on frame `f` goes; `None` when its frame is removed.
+    fn frame(self, f: u32) -> Option<u32> {
+        match self {
+            Self::Insert { from, count } if f >= from => Some(f.saturating_add(count)),
+            Self::Remove { from, count } if f >= from + count => Some(f - count),
+            Self::Remove { from, .. } if f >= from => None,
+            _ => Some(f),
+        }
+    }
+
+    /// Like [`Self::frame`], but a removed frame becomes the first frame
+    /// after the gap, for ranges (bookmarks) that should shrink, not vanish.
+    fn squeeze(self, f: u32) -> u32 {
+        match self {
+            Self::Remove { from, .. } => self.frame(f).unwrap_or(from),
+            Self::Insert { .. } => self.frame(f).unwrap_or(f),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5966,6 +6007,46 @@ mod tests {
         assert_eq!(s.doc.peg(0).unwrap().x.at(2), 20.0);
         s.undo();
         assert_eq!(s.doc.settings.fps, 24.0);
+    }
+
+    /// Remove Frame From Scene is Insert In-between Frame backwards: an
+    /// empty gap closes on every layer, and keys, bookmarks and the scene
+    /// length follow, in one undo step.
+    #[test]
+    fn removed_frames_close_a_gap_on_every_layer() {
+        let mut s = Session::new_scene();
+        let first = line(&mut s, 0.0, 10.0);
+        let second = line(&mut s, 10.0, 20.0);
+        s.commit_stroke(0, 1, first);
+        s.commit_stroke(0, 2, second);
+        let (a, b) = (s.doc.exposed(0, 1).unwrap(), s.doc.exposed(0, 2).unwrap());
+        let mut peg = s.doc.peg(0).unwrap().clone();
+        peg.x.set_key(1, 0.0);
+        peg.x.set_key(2, 20.0);
+        s.set_peg(0, peg);
+        s.save_bookmark(symphony_core::doc::Bookmark {
+            id: Id(0),
+            name: "Hit".into(),
+            start: 2,
+            end: 2,
+            colour: None,
+            notes: String::new(),
+        });
+        s.frame = 1;
+        s.insert_inbetweens(3);
+        s.clear_cells(&[0], (2, 4));
+        assert_eq!(s.doc.exposed(0, 5), Some(b));
+        s.frame = 2;
+        s.remove_frames(3);
+        assert_eq!(s.length(), 48);
+        assert_eq!(s.doc.exposed(0, 1), Some(a));
+        assert_eq!(s.doc.exposed(0, 2), Some(b));
+        assert_eq!(s.doc.peg(0).unwrap().x.at(2), 20.0);
+        assert_eq!(s.doc.bookmarks[0].start, 2);
+        s.undo();
+        assert_eq!(s.length(), 51);
+        assert_eq!(s.doc.exposed(0, 5), Some(b));
+        assert_eq!(s.doc.peg(0).unwrap().x.at(5), 20.0);
     }
 
     /// A Smart Chart retimes with the drawings: in-betweens inserted

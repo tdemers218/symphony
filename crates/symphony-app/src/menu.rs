@@ -33,6 +33,8 @@ pub enum Special {
     ExtraGroups,
     /// Scene: how many frames to insert, then insert them.
     InsertFrames,
+    /// Scene: how many frames to remove from the playhead, then remove them.
+    RemoveFrames,
     /// Scene: the frame rate, as a submenu of rates.
     FrameRate,
     /// Scene: how many frames the scene has.
@@ -188,6 +190,8 @@ pub const BAR: &[(&str, &[Item])] = &[
         &[
             Do(Action::Timeline(T::InsertInbetween)),
             Sp(Special::InsertFrames),
+            Do(Action::Timeline(T::RemoveFrame)),
+            Sp(Special::RemoveFrames),
             Sep,
             Sp(Special::SceneLength),
             Sp(Special::FrameRate),

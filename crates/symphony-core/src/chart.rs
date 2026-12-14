@@ -489,10 +489,6 @@ impl Chart {
             .map_or([0.0; 2], |t| [t[0].at(frame), t[1].at(frame)])
     }
 
-    /// Make room for `count` new frames starting at `from`: points and
-    /// keys on or after it move later. A segment that spans the gap gets
-    /// longer and keeps its shape and spacing (timing is a fraction of
-    /// the segment, so it stretches with it).
     /// Move the whole chart `delta` frames later (negative: earlier),
     /// points and channel keys together, never before frame 1. Returns
     /// how far it actually moved.
@@ -518,6 +514,33 @@ impl Chart {
         delta
     }
 
+    /// Take out `count` frames starting at `from`: points and keys on
+    /// them go, and those after them move `count` frames earlier.
+    pub fn remove_frames(&mut self, from: u32, count: u32) {
+        let gone = |f: u32| f >= from && f < from.saturating_add(count);
+        let earlier = |f: &mut u32| {
+            if *f >= from.saturating_add(count) {
+                *f -= count;
+            }
+        };
+        self.points.retain(|p| !gone(p.frame));
+        for p in &mut self.points {
+            earlier(&mut p.frame);
+        }
+        for v in self.channels_mut() {
+            if let Value::Keys(keys) = v {
+                keys.retain(|k| !gone(k.frame));
+                for k in keys.iter_mut() {
+                    earlier(&mut k.frame);
+                }
+            }
+        }
+    }
+
+    /// Make room for `count` new frames starting at `from`: points and
+    /// keys on or after it move later. A segment that spans the gap gets
+    /// longer and keeps its shape and spacing (timing is a fraction of
+    /// the segment, so it stretches with it).
     pub fn insert_frames(&mut self, from: u32, count: u32) {
         let later = |f: &mut u32| {
             if *f >= from {
@@ -1884,6 +1907,19 @@ mod tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen, vec![1, 13, 21]);
+    }
+
+    #[test]
+    fn removed_frames_pull_the_chart_earlier() {
+        let mut c = Chart::default();
+        c.set_point(1, [0.0, 0.0], Role::Key);
+        c.set_point(6, [40.0, 0.0], Role::Key);
+        c.set_point(13, [80.0, 40.0], Role::Key);
+        c.set_rotation(13, 90.0);
+        c.remove_frames(5, 4);
+        let frames: Vec<u32> = c.points.iter().map(|p| p.frame).collect();
+        assert_eq!(frames, vec![1, 9]);
+        assert_eq!(c.rotation.keys()[0].frame, 9);
     }
 
     /// A tick slid along the path sets that frame's spacing: the chart is

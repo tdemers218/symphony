@@ -123,6 +123,13 @@ every layer at once. Choose how many and click **Insert after playhead**.
 - In search, type "insert 3 frames".
 - **Insert In-between Frame** (`I` over the Timeline) inserts one frame.
 
+To close up frames, **Remove Frame From Scene** (`Shift+I` over the
+Timeline) takes the frame under the playhead out of every layer. Later
+exposures, keys, bookmarks and Smart Charts move earlier with it; keys
+on the removed frame go. **Scene → Remove frames** removes several from
+the playhead, and search takes "remove 3 frames". To take frames out of
+only some layers, choose their cells and press `Shift+Delete`.
+
 Then put the new in-between drawings in: **Create Empty Drawing** on a
 new frame starts a fresh one.
 
