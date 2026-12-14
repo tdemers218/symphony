@@ -65,6 +65,7 @@ pub enum Command {
     /// Draw in-betweens on ones, twos or threes (tween.rs).
     MakeInbetweens(u32),
     UpdateInbetweens,
+    MatchInbetweens,
     RemoveInbetweens,
 }
 

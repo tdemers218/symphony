@@ -1109,17 +1109,7 @@ fn bar(
     // Concentric: the bar is a capsule whose controls are capsules set
     // INSET in from every edge, so each inner curve shares its centre
     // with the outer one (inner radius = outer radius - inset).
-    let frame = egui::Frame::new()
-        .fill(HUD)
-        .stroke(EStroke::new(1.0, HUD_RIM))
-        .corner_radius(BAR_RADIUS)
-        .inner_margin(egui::Margin::same(INSET as i8))
-        .shadow(egui::epaint::Shadow {
-            offset: [0, 4],
-            blur: 14,
-            spread: 0,
-            color: Color32::from_black_alpha(70),
-        });
+    let frame = bar_frame();
     let shown = egui::Area::new(egui::Id::unique("smart-chart-bar"))
         .order(egui::Order::Foreground)
         .pivot(pivot)
@@ -1127,28 +1117,7 @@ fn bar(
         .constrain_to(response.rect.shrink(8.0))
         .show(ui.ctx(), |ui| {
             frame.show(ui, |ui| {
-                // Glass-lite controls: a faint light fill, so each one
-                // reads as something to press, on or off; capsules of
-                // CONTROL height.
-                let control = Color32::from_white_alpha(20);
-                let v = ui.visuals_mut();
-                v.selection.bg_fill = theme::ACCENT_SELECT_FILL;
-                v.selection.stroke.color = theme::ON_ACCENT;
-                for w in [
-                    &mut v.widgets.inactive,
-                    &mut v.widgets.hovered,
-                    &mut v.widgets.active,
-                    &mut v.widgets.open,
-                ] {
-                    w.corner_radius = CONTROL_RADIUS.into();
-                    w.expansion = 0.0;
-                }
-                v.widgets.inactive.weak_bg_fill = control;
-                v.widgets.inactive.bg_fill = control;
-                let sp = ui.spacing_mut();
-                sp.button_padding = Vec2::new(10.0, 0.0);
-                sp.interact_size.y = CONTROL;
-                sp.item_spacing = Vec2::splat(INSET);
+                bar_style(ui);
                 ui.horizontal(|ui| {
                     ui.set_min_height(CONTROL);
                     let mut draft = chart.clone();
@@ -1215,6 +1184,46 @@ fn bar(
         *pending = false;
     }
     shown.response.rect.size()
+}
+
+/// The glass capsule a canvas bar sits in (also the in-between match
+/// editor's).
+pub(crate) fn bar_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(HUD)
+        .stroke(EStroke::new(1.0, HUD_RIM))
+        .corner_radius(BAR_RADIUS)
+        .inner_margin(egui::Margin::same(INSET as i8))
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 4],
+            blur: 14,
+            spread: 0,
+            color: Color32::from_black_alpha(70),
+        })
+}
+
+/// Glass-lite controls inside a bar: a faint light fill, so each one reads
+/// as something to press, on or off; capsules of CONTROL height.
+pub(crate) fn bar_style(ui: &mut egui::Ui) {
+    let control = Color32::from_white_alpha(20);
+    let v = ui.visuals_mut();
+    v.selection.bg_fill = theme::ACCENT_SELECT_FILL;
+    v.selection.stroke.color = theme::ON_ACCENT;
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
+        w.corner_radius = CONTROL_RADIUS.into();
+        w.expansion = 0.0;
+    }
+    v.widgets.inactive.weak_bg_fill = control;
+    v.widgets.inactive.bg_fill = control;
+    let sp = ui.spacing_mut();
+    sp.button_padding = Vec2::new(10.0, 0.0);
+    sp.interact_size.y = CONTROL;
+    sp.item_spacing = Vec2::splat(INSET);
 }
 
 /// Bar geometry (concentric capsules): controls CONTROL tall with radius
@@ -1329,7 +1338,7 @@ fn pill_icon(
     response.on_hover_text(tip)
 }
 
-fn hint(ui: &mut egui::Ui, text: &str) {
+pub(crate) fn hint(ui: &mut egui::Ui, text: &str) {
     // Text sits a capsule's padding in from the bar's round end.
     ui.add_space(6.0);
     ui.label(

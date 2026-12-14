@@ -67,7 +67,8 @@ their outlines.
    twos or threes between the key under the playhead and the next one, to
    update them after the keys change, and to remove them. Tests on
    drawings with known answers.
-2. **See and fix the matches.** An overlay on the Camera and Drawing views:
+2. **See and fix the matches.** *Done 2026-12-13* (`views/tween_edit.rs`,
+   `tween::{pin_pair, unpair, flip, release}`, `Session::retween`). An overlay on the Camera and Drawing views:
    A and B as onion skins, each pair in its own colour with a thread
    between them, unmatched lines dashed. Click a line in A, then its
    partner in B, to pair them (pinned). Click a pair's thread to unpair it.

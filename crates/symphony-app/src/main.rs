@@ -1122,7 +1122,7 @@ impl SymphonyApp {
             }
             // SYMPHONY_SHOT_TWEEN: the first layer's drawing as a key, a
             // second key at frame 9 (turned, moved, squashed), in-betweens on
-            // twos, onion skin on, at frame 5.
+            // twos, onion skin on, at frame 5. =match opens the match editor.
             if std::env::var_os("SYMPHONY_SHOT_TWEEN").is_some() {
                 if let Some(a) = s.doc.exposed(0, 1) {
                     let column = s.doc.layers[0].column;
@@ -1166,6 +1166,12 @@ impl SymphonyApp {
                     }
                     s.frame = 5;
                     s.onion.on = true;
+                    // =match: with the match editor open.
+                    if std::env::var("SYMPHONY_SHOT_TWEEN").is_ok_and(|v| v == "match") {
+                        if let Err(e) = s.open_matches() {
+                            eprintln!("{e}");
+                        }
+                    }
                 }
             }
             // SYMPHONY_SHOT_MOTION: a Bounce and a Pendulum on a peg over
@@ -4334,6 +4340,16 @@ impl SymphonyApp {
         );
         out.push(
             Entry::new(
+                "Fix In-between Matches",
+                Kind::Action,
+                Command::MatchInbetweens,
+                "tween.match",
+            )
+            .words("inbetween in-between tween match pair partner line wrong swap flip direction")
+            .ctx(&timing_views),
+        );
+        out.push(
+            Entry::new(
                 "Remove In-betweens",
                 Kind::Action,
                 Command::RemoveInbetweens,
@@ -4879,7 +4895,7 @@ impl SymphonyApp {
             Command::MakeInbetweens(step) => match self.s.make_inbetweens(step) {
                 Ok(()) => self
                     .s
-                    .note("In-betweens drawn. Change a key, then Update In-betweens."),
+                    .note("In-betweens drawn. A line went the wrong way? Fix In-between Matches."),
                 Err(e) => self.s.note(e),
             },
             Command::UpdateInbetweens => match self.s.update_inbetweens() {
@@ -4889,6 +4905,11 @@ impl SymphonyApp {
                 )),
                 Err(e) => self.s.note(e),
             },
+            Command::MatchInbetweens => {
+                if let Err(e) = self.s.open_matches() {
+                    self.s.note(e);
+                }
+            }
             Command::RemoveInbetweens => {
                 if let Err(e) = self.s.remove_inbetweens() {
                     self.s.note(e);

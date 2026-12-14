@@ -20,5 +20,6 @@ pub mod select;
 pub mod skeleton_setup;
 pub mod textured;
 pub mod timing;
+pub mod tween_edit;
 pub mod vector_cache;
 pub mod warp_edit;

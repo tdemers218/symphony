@@ -553,6 +553,8 @@ pub struct Session {
     /// When Node Properties changes reach the scene (Preferences →
     /// Workflow).
     pub apply_mode: ApplyMode,
+    /// The in-between matches being looked at and fixed (views/tween_edit.rs).
+    pub match_edit: Option<crate::views::tween_edit::MatchEdit>,
     /// Symphony profile: Brush and Pencil are two modes of one Pen tool
     /// (one toolbar button, a mode switch in Tool Properties). Each mode
     /// keeps its own settings and presets. Set from the profile each frame.
@@ -713,6 +715,7 @@ impl Session {
             guides: Default::default(),
             brush_size_cursor: true,
             apply_mode: ApplyMode::default(),
+            match_edit: None,
             pen_modes: false,
             light_table: false,
             play_range: None,
@@ -3798,55 +3801,93 @@ impl Session {
     /// Match the keys again (keeping the pairs set by hand) and redraw the
     /// in-betweens around the playhead, except any changed by hand.
     pub fn update_inbetweens(&mut self) -> Result<usize, String> {
-        use symphony_core::tween;
         let index = self
             .tween_here()
             .ok_or("No in-betweens here: go to a frame between two keys that have them.")?;
-        let mut tween = self.doc.tweens[index].clone();
+        self.retween(index, "Update in-betweens", true, |a, b, pairs| {
+            symphony_core::tween::match_keys(a, b, pairs)
+        })
+    }
+
+    /// Change in-betweens `index`'s pairs with `change` (given both keys
+    /// and the pairs as matched now), then, with `redraw`, draw them again
+    /// except any changed by hand (how many were kept is returned). One
+    /// undo step.
+    pub fn retween(
+        &mut self,
+        index: usize,
+        name: &str,
+        redraw: bool,
+        change: impl FnOnce(
+            &symphony_core::stroke::Drawing,
+            &symphony_core::stroke::Drawing,
+            &[symphony_core::tween::Pair],
+        ) -> Vec<symphony_core::tween::Pair>,
+    ) -> Result<usize, String> {
+        use symphony_core::tween;
+        let mut tween = self
+            .doc
+            .tweens
+            .get(index)
+            .cloned()
+            .ok_or("Those in-betweens are gone.")?;
         let (Some(key_a), Some(key_b)) = (
             self.doc.drawings.get(&tween.from).cloned(),
             self.doc.drawings.get(&tween.to).cloned(),
         ) else {
             return Err("A key drawing is missing.".into());
         };
-        tween.pairs = tween::match_keys(&key_a, &key_b, &tween.pairs);
+        let now = tween::match_keys(&key_a, &key_b, &tween.pairs);
+        tween.pairs = change(&key_a, &key_b, &now);
         let mut edits = Vec::new();
         let mut kept = 0;
-        let mut made_list = std::mem::take(&mut tween.made);
-        for made in made_list.iter_mut() {
-            let Some(current) = self.doc.drawings.get(&made.drawing) else {
-                continue;
-            };
-            if tween::print(current) != made.print {
-                kept += 1;
-                continue;
+        if redraw {
+            let mut made_list = std::mem::take(&mut tween.made);
+            for made in made_list.iter_mut() {
+                let Some(current) = self.doc.drawings.get(&made.drawing) else {
+                    continue;
+                };
+                if tween::print(current) != made.print {
+                    kept += 1;
+                    continue;
+                }
+                let before = Box::new((current.strokes.clone(), current.fills.clone()));
+                let t = tween.progress(made.frame);
+                let (strokes, fills) =
+                    tween::blend(&key_a, &key_b, &tween.pairs, t, &mut self.doc.ids);
+                let mut redrawn = current.clone();
+                redrawn.strokes.clone_from(&strokes);
+                redrawn.fills.clone_from(&fills);
+                made.print = tween::print(&redrawn);
+                edits.push(Edit::SetArtwork {
+                    drawing: made.drawing,
+                    before,
+                    after: Box::new((strokes, fills)),
+                });
             }
-            let before = Box::new((current.strokes.clone(), current.fills.clone()));
-            let (strokes, fills) = tween::blend(
-                &key_a,
-                &key_b,
-                &tween.pairs,
-                tween.progress(made.frame),
-                &mut self.doc.ids,
-            );
-            let mut redrawn = current.clone();
-            redrawn.strokes.clone_from(&strokes);
-            redrawn.fills.clone_from(&fills);
-            made.print = tween::print(&redrawn);
-            edits.push(Edit::SetArtwork {
-                drawing: made.drawing,
-                before,
-                after: Box::new((strokes, fills)),
-            });
+            tween.made = made_list;
         }
-        tween.made = made_list;
         let before = self.doc.tweens.clone();
         let mut after = before.clone();
         after[index] = tween;
+        if edits.is_empty() && after == before {
+            return Ok(kept);
+        }
         edits.push(Edit::SetTweens { before, after });
-        self.history
-            .apply(&mut self.doc, "Update in-betweens", edits);
+        self.history.apply(&mut self.doc, name, edits);
         Ok(kept)
+    }
+
+    /// Look at and fix which line matches which for the in-betweens
+    /// around the playhead (docs/plans/inbetweening.md, milestone 2).
+    pub fn open_matches(&mut self) -> Result<(), String> {
+        let index = self.tween_here().ok_or(
+            "No in-betweens here: make them first, then fix their matches from a frame between the keys.",
+        )?;
+        self.match_edit = Some(crate::views::tween_edit::MatchEdit::new(
+            self.doc.tweens[index].id,
+        ));
+        Ok(())
     }
 
     /// Hold the first key over the in-betweens again and forget them. The
@@ -3942,6 +3983,24 @@ impl Session {
                 }
             }
         };
+        if !self.doc.tweens.is_empty() {
+            let before = self.doc.tweens.clone();
+            let mut after = before.clone();
+            for tween in &mut after {
+                tween.from_frame = retime.squeeze(tween.from_frame);
+                tween.to_frame = retime.squeeze(tween.to_frame);
+                tween.made.retain(|made| retime.frame(made.frame).is_some());
+                for made in &mut tween.made {
+                    made.frame = retime.squeeze(made.frame);
+                }
+            }
+            // Keys that met (the gap between them removed) have nothing
+            // between them any more.
+            after.retain(|tween| tween.to_frame > tween.from_frame);
+            if after != before {
+                edits.push(Edit::SetTweens { before, after });
+            }
+        }
         if !self.doc.bookmarks.is_empty() {
             let before = self.doc.bookmarks.clone();
             let mut after = before.clone();
@@ -5966,6 +6025,44 @@ mod tests {
         let x = s.doc.drawings[&third].strokes[0].points[0].x;
         assert!((x - 0.0).abs() < 1e-3, "{x}");
         assert_eq!(s.doc.drawings[&fifth].strokes[0].points[0].y, 99.0);
+    }
+
+    /// Flipping a pair in the match editor redraws the in-betweens in
+    /// the same undo step; with changes waiting for Apply, only the pair
+    /// changes until Update.
+    #[test]
+    fn a_fixed_match_redraws_the_in_betweens_in_one_undo_step() {
+        let mut s = two_keys();
+        s.make_inbetweens(2).unwrap();
+        s.frame = 4;
+        s.open_matches().unwrap();
+        let fifth = s.doc.exposed(0, 5).unwrap();
+        let start = |s: &Session| s.doc.drawings[&fifth].strokes[0].points[0].x;
+        assert!(start(&s).abs() < 1e-3);
+        let flip = |a: &_, b: &_, p: &[_]| symphony_core::tween::flip(a, b, p, 0);
+        s.retween(0, "Flip line direction", true, flip).unwrap();
+        // Halfway from A's start (-20) to B's far end (60).
+        assert!((start(&s) - 20.0).abs() < 1e-3, "{}", start(&s));
+        s.undo();
+        assert!(start(&s).abs() < 1e-3);
+        assert!(!s.doc.tweens[0].pairs[0].reversed);
+        // Waiting for Apply: the pair turns, the drawing waits for Update.
+        s.retween(0, "Flip line direction", false, flip).unwrap();
+        assert!(s.doc.tweens[0].pairs[0].reversed && start(&s).abs() < 1e-3);
+        s.update_inbetweens().unwrap();
+        assert!((start(&s) - 20.0).abs() < 1e-3, "pinned flip kept");
+    }
+
+    #[test]
+    fn removing_frames_inside_in_betweens_keeps_them_in_step() {
+        let mut s = two_keys();
+        s.make_inbetweens(2).unwrap();
+        s.frame = 3;
+        s.remove_frames(2);
+        let tween = &s.doc.tweens[0];
+        assert_eq!((tween.from_frame, tween.to_frame), (1, 7));
+        let frames: Vec<u32> = tween.made.iter().map(|m| m.frame).collect();
+        assert_eq!(frames, [3, 5]);
     }
 
     #[test]

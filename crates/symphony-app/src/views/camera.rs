@@ -1799,7 +1799,10 @@ pub fn ui(
     let px = 1.0 / scale_of(view).max(1e-6);
 
     let aligning = !state.still_workspace && s.onion.alignment_edit.is_some();
+    // The in-between match editor takes the canvas's clicks while open.
+    let matching = !state.still_workspace && s.match_edit.is_some();
     let navigating_now = aligning
+        || matching
         || navigating
         || adjusting.is_some()
         || response.drag_stopped_by(egui::PointerButton::Middle);
@@ -2261,6 +2264,9 @@ pub fn ui(
                 .map(|plane| view.compose(plane))
         }
     };
+    if matching {
+        super::tween_edit::ui(ui, &response, &painter, s, view.compose(layer_world));
+    }
     let chart_busy = !tilt_busy
         && !navigating_now
         && super::chart_edit::ui(
@@ -2755,7 +2761,7 @@ pub fn ui(
     } else {
         None
     };
-    if let Some(hint) = hint.filter(|_| drawing_only && !aligning) {
+    if let Some(hint) = hint.filter(|_| drawing_only && !aligning && !matching) {
         painter.text(
             rect.left_top() + Vec2::new(10.0, 8.0),
             Align2::LEFT_TOP,

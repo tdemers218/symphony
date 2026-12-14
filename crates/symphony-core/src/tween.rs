@@ -406,6 +406,95 @@ pub fn match_keys(a: &Drawing, b: &Drawing, keep: &[Pair]) -> Vec<Pair> {
     pairs
 }
 
+// ---- Fixing matches by hand ------------------------------------------------
+//
+// Each returns the whole set matched again: the animator's pins stay, and
+// every line they freed finds its best partner among what's left.
+
+/// The pins in `pairs`, without the one at `skip` and without any pin on
+/// line `a` of the first key or `b` of the second (of kind `fill`).
+fn pins_without(
+    pairs: &[Pair],
+    skip: Option<usize>,
+    fill: bool,
+    a: Option<Id>,
+    b: Option<Id>,
+) -> Vec<Pair> {
+    pairs
+        .iter()
+        .enumerate()
+        .filter(|&(i, p)| {
+            p.pinned
+                && Some(i) != skip
+                && !(p.fill == fill && ((a.is_some() && p.a == a) || (b.is_some() && p.b == b)))
+        })
+        .map(|(_, p)| *p)
+        .collect()
+}
+
+/// Pair line (or paint zone) `ia` of key `a` with `ib` of key `b`, pinned
+/// so matching again keeps it. Their old partners are matched afresh.
+pub fn pin_pair(a: &Drawing, b: &Drawing, pairs: &[Pair], fill: bool, ia: Id, ib: Id) -> Vec<Pair> {
+    let find = |d: &Drawing, id: Id| shapes(d, fill).into_iter().find(|s| s.id == id);
+    let reversed = match (find(a, ia), find(b, ib)) {
+        (Some(l), Some(r)) => cost(&l, &r, fill).1,
+        _ => false,
+    };
+    let mut keep = pins_without(pairs, None, fill, Some(ia), Some(ib));
+    keep.push(Pair {
+        a: Some(ia),
+        b: Some(ib),
+        fill,
+        reversed,
+        pinned: true,
+    });
+    match_keys(a, b, &keep)
+}
+
+/// Part pair `i`: each of its lines draws off or on by itself, pinned so
+/// matching again doesn't put them back together.
+pub fn unpair(a: &Drawing, b: &Drawing, pairs: &[Pair], i: usize) -> Vec<Pair> {
+    let Some(&p) = pairs.get(i) else {
+        return pairs.to_vec();
+    };
+    let mut keep = pins_without(pairs, Some(i), p.fill, p.a, p.b);
+    for (side_a, side_b) in [(p.a, None), (None, p.b)] {
+        if side_a.is_some() || side_b.is_some() {
+            keep.push(Pair {
+                a: side_a,
+                b: side_b,
+                fill: p.fill,
+                reversed: false,
+                pinned: true,
+            });
+        }
+    }
+    match_keys(a, b, &keep)
+}
+
+/// Run pair `i`'s second line the other way round (pinned).
+pub fn flip(a: &Drawing, b: &Drawing, pairs: &[Pair], i: usize) -> Vec<Pair> {
+    let Some(&p) = pairs.get(i) else {
+        return pairs.to_vec();
+    };
+    let mut keep = pins_without(pairs, Some(i), p.fill, p.a, p.b);
+    keep.push(Pair {
+        reversed: !p.reversed,
+        pinned: true,
+        ..p
+    });
+    match_keys(a, b, &keep)
+}
+
+/// Forget the animator's choice for pair `i`: Symphony matches its lines
+/// again like any other.
+pub fn release(a: &Drawing, b: &Drawing, pairs: &[Pair], i: usize) -> Vec<Pair> {
+    let Some(&p) = pairs.get(i) else {
+        return pairs.to_vec();
+    };
+    match_keys(a, b, &pins_without(pairs, Some(i), p.fill, p.a, p.b))
+}
+
 // ---- Blending --------------------------------------------------------------
 
 /// A line's points resampled to `n` by length, every field blended.
@@ -737,6 +826,55 @@ mod tests {
         assert_eq!(partner(&pairs, 11), Some(Id(22)));
         // Nothing else takes the pinned line.
         assert_eq!(pairs.iter().filter(|p| p.b == Some(Id(22))).count(), 1);
+    }
+
+    #[test]
+    fn fixing_a_match_by_hand_pins_it_and_rematches_the_rest() {
+        let a = face(1, 0.0, [10, 11, 12]);
+        let b = face(2, 0.0, [20, 21, 22]);
+        let pairs = match_keys(&a, &b, &[]);
+        // Pair the left eye with the right one by hand. The right eye in
+        // A is too far from the left one in B to pair by itself, so it
+        // draws off, and the left eye in B draws on.
+        let fixed = pin_pair(&a, &b, &pairs, false, Id(11), Id(22));
+        assert_eq!(partner(&fixed, 11), Some(Id(22)));
+        assert!(fixed.iter().any(|p| p.a == Some(Id(11)) && p.pinned));
+        assert_eq!(partner(&fixed, 12), None);
+        assert!(fixed.iter().any(|p| p.a.is_none() && p.b == Some(Id(21))));
+        assert_eq!(fixed.iter().filter(|p| p.b == Some(Id(22))).count(), 1);
+        // Parting them keeps them apart when matching again.
+        let i = fixed.iter().position(|p| p.a == Some(Id(11))).unwrap();
+        let parted = unpair(&a, &b, &fixed, i);
+        assert_eq!(partner(&parted, 11), None);
+        assert!(parted
+            .iter()
+            .any(|p| p.a.is_none() && p.b == Some(Id(22)) && p.pinned));
+        let again = match_keys(&a, &b, &parted);
+        assert_eq!(partner(&again, 11), None);
+        // Letting Symphony choose puts the natural pair back.
+        let i = again.iter().position(|p| p.a == Some(Id(11))).unwrap();
+        let chosen = release(&a, &b, &again, i);
+        let j = chosen
+            .iter()
+            .position(|p| p.b == Some(Id(22)) && p.a.is_none());
+        let chosen = match j {
+            Some(j) => release(&a, &b, &chosen, j),
+            None => chosen,
+        };
+        assert_eq!(partner(&chosen, 11), Some(Id(21)));
+    }
+
+    #[test]
+    fn flipping_a_pair_turns_its_second_line_round() {
+        let a = drawing(1, vec![line(10, &[[0.0, 0.0], [100.0, 0.0]])]);
+        let b = drawing(2, vec![line(20, &[[0.0, 20.0], [100.0, 20.0]])]);
+        let pairs = match_keys(&a, &b, &[]);
+        assert!(!pairs[0].reversed);
+        let flipped = flip(&a, &b, &pairs, 0);
+        assert!(flipped[0].reversed && flipped[0].pinned);
+        let (strokes, _) = blend(&a, &b, &flipped, 0.5, &mut IdGen::default());
+        // Halfway, the line's start has come halfway to B's far end.
+        assert!((strokes[0].points[0].x - 50.0).abs() < 1e-3);
     }
 
     #[test]

@@ -156,8 +156,37 @@ delete lines like any other. The whole set undoes in one step.
 - **Remove In-betweens**: holds the first key over them again. The
   drawings stay in the layer's drawings.
 
-Seeing and fixing the matches, and in-betweens that follow your Smart
-Charts, come next: see [Planned](planned.md#smart-charts).
+### Fix which line matches which
+
+When an in-between looks wrong, a line has usually found the wrong
+partner. With the playhead between the keys, search **Fix In-between
+Matches**. Both keys show over the canvas:
+
+- Each pair has its own colour: bright in the first key, faint in the
+  second, with a thread between them.
+- A dashed line has no partner: it draws off (first key) or on (second
+  key).
+- A dot marks where each line starts. If the dots sit at opposite ends
+  of a pair, the line turns over as it moves.
+
+To fix them:
+
+- **Pair two lines**: click a line in one key, then its partner in the
+  other. Paint zones pair the same way.
+- **Part a pair**: click the dot in the middle of its thread.
+- **Right-click** a pair for **Flip Direction** and **Let Symphony
+  Match** (forgets your choice for it).
+- `Esc` lets go of a clicked line; `Esc` again, `Enter` or **Done**
+  closes.
+
+Symphony keeps your choices when it matches again, and matches every
+other line around them. In-betweens are drawn again as you fix each pair,
+one undo step each. With **Changes apply** set to **On Apply**
+(Preferences → Workflow and shortcuts), they wait until you click
+**Update In-betweens**. In-betweens you changed by hand are never redrawn.
+
+In-betweens that follow your Smart Charts come next: see
+[Planned](planned.md#smart-charts).
 
 ## Keys
 
