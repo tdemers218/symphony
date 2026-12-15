@@ -67,7 +67,12 @@ impl Shot {
             .and_then(|v| v.parse::<f64>().ok())
             .unwrap_or(0.5);
         let settled = ctx.input(|i| i.time) >= wait;
-        if self.frames >= 20 && settled && !self.requested {
+        let min_frames = if std::env::var("SYMPHONY_SHOT_DETACHED").as_deref() == Ok("check") {
+            28
+        } else {
+            20
+        };
+        if self.frames >= min_frames && settled && !self.requested {
             self.requested = true;
             let (path, done, ctx2) = (self.path.clone(), self.done.clone(), ctx.clone());
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
@@ -85,6 +90,76 @@ impl Shot {
                     ctx2.request_repaint();
                 }),
             ));
+        }
+    }
+}
+
+pub(super) fn preferences_pointer(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    // Synthetic mouse events belong only to the isolated 960 x 600 test scene.
+    let n = ctx.cumulative_frame_nr();
+    if (16..=21).contains(&n) {
+        let pos = egui::pos2(320. + (n - 16) as f32 * 14., 210.);
+        raw.events.push(egui::Event::PointerMoved(pos));
+        if n == 17 || n == 21 {
+            raw.events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: n == 17,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+    }
+}
+impl crate::SymphonyApp {
+    pub(super) fn checking_preferences(&self) -> bool {
+        self.shot.is_some()
+            && std::env::var_os("SYMPHONY_SHOT_EMPTY").is_some()
+            && std::env::var("SYMPHONY_SHOT_DETACHED").as_deref() == Ok("check")
+    }
+    // Exercise real child-window creation and close events in an isolated review session.
+    pub(super) fn check_preferences_window(&mut self, ctx: &egui::Context) {
+        let id = crate::preferences_viewport();
+        let exists = ctx.input(|i| i.raw.viewports.contains_key(&id));
+        match ctx.cumulative_frame_nr() {
+            3 => {
+                assert!(exists);
+                self.open_preferences();
+            }
+            6 => {
+                assert!(exists);
+                ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Close);
+            }
+            11 => {
+                assert!(!self.show_preferences && !exists);
+                self.open_preferences();
+            }
+            13 => {
+                assert!(self.show_preferences && exists);
+                eprintln!("Preferences closed and reopened independently");
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                self.pen = None;
+                self.s.tool = crate::Tool::Brush;
+            }
+            23 => {
+                assert!(self.show_preferences && exists);
+                // A scene's version advances on undo too. Inspect artwork directly.
+                let count = |s: &crate::session::Session| {
+                    s.doc
+                        .drawings
+                        .values()
+                        .map(|d| d.strokes.len())
+                        .sum::<usize>()
+                };
+                assert_eq!(count(&self.s), 1);
+                self.s.undo();
+                assert_eq!(count(&self.s), 0);
+                self.s.redo();
+                assert_eq!(count(&self.s), 1);
+                self.s.undo();
+                assert_eq!(count(&self.s), 0);
+                eprintln!("Canvas stroke, undo and redo passed with Preferences open");
+            }
+            _ => (),
         }
     }
 }

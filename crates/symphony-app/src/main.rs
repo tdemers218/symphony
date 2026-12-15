@@ -272,6 +272,17 @@ fn floating_window_bounds(ctx: &egui::Context) -> egui::Rect {
     bounds
 }
 
+fn preferences_viewport() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("symphony-preferences-window")
+}
+
+fn preferences_close_requested(ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.viewport().close_requested())
+        || (!egui::Popup::is_any_open(ctx)
+            && (ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::W))
+                || (!ctx.text_edit_focused() && widgets::dialog_cancel(ctx))))
+}
+
 fn preferences_window(ctx: &egui::Context, id: egui::Id) -> egui::Window<'static> {
     let bounds = floating_window_bounds(ctx);
     let centre = bounds.center();
@@ -489,6 +500,7 @@ struct SymphonyApp {
     export: export::ExportDialog,
     maximised: Option<View>,
     show_preferences: bool,
+    focus_preferences: bool,
     prefs_page: PrefsPage,
     show_icon_sheet: bool,
     last_time: Option<f64>,
@@ -1664,6 +1676,7 @@ impl SymphonyApp {
                 std::env::var_os("SYMPHONY_SHOT_TIMELAPSE").is_some(),
             ),
             maximised: None,
+            focus_preferences: false,
             show_preferences: std::env::var_os("SYMPHONY_SHOT_PREFS").is_some(),
             // SYMPHONY_SHOT_PREFS=Canvas opens that page in screenshot runs.
             prefs_page: std::env::var("SYMPHONY_SHOT_PREFS")
@@ -2494,7 +2507,7 @@ impl SymphonyApp {
             self.run(ctx, action);
             ctx.request_repaint();
         }
-        if self.palette.is_some() || ctx.text_edit_focused() || self.show_preferences {
+        if self.palette.is_some() || ctx.text_edit_focused() || self.preferences_owns_input(ctx) {
             return;
         }
         let hovered = self.hovered_view;
@@ -2882,7 +2895,7 @@ impl SymphonyApp {
                     ui.separator();
                     if ui.button("Find more…").clicked() {
                         self.prefs_page = PrefsPage::Ai;
-                        self.show_preferences = true;
+                        self.open_preferences();
                         ui.close();
                     }
                 });
@@ -5037,7 +5050,7 @@ impl SymphonyApp {
                 self.maximised = None;
                 self.show_floating(ctx, v);
             }
-            Command::OpenPreferences => self.show_preferences = true,
+            Command::OpenPreferences => self.open_preferences(),
             Command::AddExtra(dir) => {
                 let found = self.extras.iter().find(|e| e.dir == dir);
                 if let Some(extra) = found.filter(|e| e.manifest.kind == extras::NODE) {
@@ -5106,15 +5119,15 @@ impl SymphonyApp {
                     Setting::ProfileSymphony => self.profile = Profile::Symphony,
                     Setting::StrokeDetail => {
                         self.prefs_page = PrefsPage::Drawing;
-                        self.show_preferences = true;
+                        self.open_preferences();
                     }
                     Setting::StageColour => {
                         self.prefs_page = PrefsPage::Canvas;
-                        self.show_preferences = true;
+                        self.open_preferences();
                     }
                     Setting::ConnectDevice => {
                         self.prefs_page = PrefsPage::Devices;
-                        self.show_preferences = true;
+                        self.open_preferences();
                         self.start_pairing(ctx);
                     }
                 }
@@ -6268,6 +6281,12 @@ impl eframe::App for SymphonyApp {
             self.remote_request(ui.ctx(), request);
         }
         self.frame_ui(ui, frame);
+        if self.checking_preferences() {
+            self.check_preferences_window(ui.ctx());
+        }
+        if self.show_preferences && !self.embedded_preferences(ui.ctx()) {
+            self.desktop_preferences(ui.ctx());
+        }
         #[cfg(target_os = "macos")]
         mac_menu::sync(self, ui.ctx());
         self.remote.publish(remote::Ctx {
@@ -6328,9 +6347,18 @@ impl eframe::App for SymphonyApp {
     /// to egui as pointer events, so the pen hovers, clicks and drags in the
     /// UI like a mouse. The samples themselves still go to the canvas.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.checking_preferences() {
+            shot::preferences_pointer(ctx, raw);
+            return;
+        }
         let Some(pen) = &self.pen else {
             return;
         };
+        if self.show_preferences && !raw.focused {
+            self.pen_backlog.clear();
+            drop(pen.drain());
+            return;
+        }
         // X11 reports the pen in pixels; the backend turns them into points.
         if let Some(ppp) = raw
             .viewports
@@ -6382,6 +6410,209 @@ impl eframe::App for SymphonyApp {
 }
 
 impl SymphonyApp {
+    fn open_preferences(&mut self) {
+        self.show_preferences = true;
+        self.focus_preferences = true;
+    }
+
+    fn embedded_preferences(&self, ctx: &egui::Context) -> bool {
+        ctx.embed_viewports()
+            || (self.shot.is_some() && std::env::var_os("SYMPHONY_SHOT_DETACHED").is_none())
+    }
+
+    fn preferences_owns_input(&self, ctx: &egui::Context) -> bool {
+        self.show_preferences && (self.embedded_preferences(ctx) || !ctx.input(|i| i.focused))
+    }
+
+    fn desktop_preferences(&mut self, ctx: &egui::Context) {
+        let id = preferences_viewport();
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Preferences")
+            .with_inner_size([690., 490.])
+            .with_min_inner_size([670., 330.]);
+        let raise = std::mem::take(&mut self.focus_preferences);
+        ctx.show_viewport_immediate(id, builder, |ui, class| {
+            if class == egui::ViewportClass::EmbeddedWindow {
+                self.embedded_preferences_ui(ui.ctx());
+                return;
+            }
+            let child = ui.ctx().clone();
+            if raise {
+                child.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                child.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            if preferences_close_requested(&child) {
+                self.show_preferences = false;
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                return;
+            }
+            self.preferences_panel(ui);
+        });
+    }
+
+    fn preferences_panel(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::BG_INPUT).inner_margin(16))
+            .show(ui, |ui| {
+                self.preferences_contents(ui, ui.available_height(), true)
+            });
+    }
+
+    fn embedded_preferences_ui(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_preferences;
+        let prefs_id = egui::Id::unique("symphony-preferences");
+        // While Preferences is open, the app behind softly dims, so the
+        // window reads as a focused sheet (fades with Appear/Dismiss).
+        let dim = symphony_ui::motion::presence(ctx, prefs_id.with("dim"), open);
+        dim_behind(ctx, prefs_id, dim);
+        // Keep the window above its scrim and every other window, from the
+        // first frame it opens. egui only paints the grey title bar on the
+        // top window, so it went missing when Preferences first opened
+        // under another window.
+        if open || dim > 0.0 {
+            ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, prefs_id));
+        }
+        let glass = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, prefs_id));
+        let background = glass.add(egui::Shape::Noop);
+        let preferences = preferences_window(ctx, prefs_id)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                self.preferences_contents(
+                    ui,
+                    (floating_window_bounds(ctx).height() - 88.).clamp(120., 560.),
+                    false,
+                );
+            });
+        if let Some(window) = preferences {
+            let rect = window.response.rect;
+            glass.set(background, {
+                let mut surface = backdrop::glass(ctx, rect, f32::from(theme::WINDOW_RADIUS));
+                surface.push(egui::Shape::rect_filled(
+                    rect,
+                    theme::WINDOW_RADIUS,
+                    theme::BG_INPUT.gamma_multiply(0.60),
+                ));
+                egui::Shape::Vec(surface)
+            });
+            theme::glass_rim_rounded(&glass, rect, theme::WINDOW_RADIUS);
+        }
+        self.show_preferences = open;
+    }
+
+    fn preferences_contents(&mut self, ui: &mut egui::Ui, height: f32, expand: bool) {
+        let ctx = ui.ctx().clone();
+        ui.horizontal_top(|ui| {
+            // Pages, like Harmony's Preferences tabs.
+            ui.vertical(|ui| {
+                ui.set_width(184.0);
+                ui.spacing_mut().item_spacing.y = 2.;
+                for page in PrefsPage::ALL {
+                    if ui
+                        .add(egui::Button::selectable(self.prefs_page == page, page.title()).min_size(egui::vec2(184., theme::ROW)))
+                        .clicked()
+                    {
+                        self.prefs_page = page;
+                    }
+                }
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .id_salt(("prefs", self.prefs_page.title()))
+                .max_height(height)
+                .min_scrolled_width(420.0)
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(if expand {ui.available_width().max(420.0)} else {420.0});
+                        // Every page starts with its name and a "?"
+                        // to the manual (D3.25).
+                        if symphony_ui::form::header(ui, self.prefs_page.title(), true) {
+                            let section = if self.prefs_page == PrefsPage::Ai {
+                                "Extra tools"
+                            } else {
+                                "Preferences"
+                            };
+                            self.s.manual_request = Some((
+                                "workspace",
+                                Some(symphony_manual::anchor(section)),
+                            ));
+                        }
+                        match self.prefs_page {
+                            PrefsPage::Interface => {
+                                symphony_ui::form::heading(ui, "Look");
+                                self.wallpaper.preferences(ui);
+                                let mut changed = symphony_ui::form::toggle(ui, &mut self.interface_effects,
+                                    "Interface effects", Some("Blur, glass, shadows and animations.")).changed();
+                                ui.add_enabled_ui(self.interface_effects, |ui| {
+                                    changed |= symphony_ui::form::toggle(ui,&mut self.interface_animations,
+                                        "Animate interface transitions",None).changed();
+                                });
+                                #[cfg(target_os="macos")]
+                                {
+                                    changed |= symphony_ui::form::toggle(ui,&mut self.follow_display,
+                                        "Follow Mac display settings",Some("Respect Reduce Motion, Reduce Transparency and Increase Contrast without changing your choices above.")).changed();
+                                }
+                                if changed {
+                                    self.display = display_preferences::Display::system(self.follow_display);
+                                    self.display.apply(&ctx,self.interface_effects,self.interface_animations);
+                                }
+                                symphony_ui::form::heading(ui, "Search");
+                                symphony_ui::form::actions(ui, |ui| {
+                                    if ui
+                                        .add_enabled(
+                                            !self.search_uses.is_empty(),
+                                            egui::Button::new("Forget search history"),
+                                        )
+                                        .on_hover_text(
+                                            "Search (Tab) ranks what you choose often first.",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.search_uses.clear();
+                                    }
+                                });
+                            }
+                            PrefsPage::Drawing => {
+                                panels::prefs_drawing(ui, &mut self.s);
+                                // The one switch for every AI part
+                                // (P7, AI-POLICY.md).
+                                symphony_ui::form::heading(ui, "Assisted tools");
+                                symphony_ui::form::toggle(
+                                    ui,
+                                    &mut self.use_no_ai,
+                                    "Use no AI",
+                                    Some("Symphony has no generative AI: it never makes art, colours or poses for you. With this on, every tool or extra that uses AI does nothing."),
+                                );
+                            }
+                            PrefsPage::Canvas => panels::prefs_canvas(ui, &mut self.s),
+                            PrefsPage::Workflow => {
+                                panels::prefs_workflow(ui, &mut self.profile);
+                                symphony_ui::form::heading(ui, "Node Properties");
+                                let mut mode = self.s.apply_mode;
+                                symphony_ui::form::choice(
+                                    ui,
+                                    "Changes apply",
+                                    Some("Live: the scene follows as you drag. On release: when you let go or finish typing. On Apply: only when you press Apply, with Revert to undo what you haven't applied."),
+                                    &mut mode,
+                                    &session::ApplyMode::ALL.map(|m| (m, m.title())),
+                                );
+                                self.s.apply_mode = mode;
+                            }
+                            PrefsPage::Video => self.video_preferences(ui),
+                            PrefsPage::Devices => self.prefs_devices(ui),
+                            PrefsPage::Ai => panels::prefs_extras(
+                                ui,
+                                self.use_no_ai,
+                                &mut self.models,
+                                &mut self.extras_browser,
+                                &mut self.extras,
+                            ),
+                        }
+                    })
+                });
+        });
+    }
+
     fn frame_ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // Performance runs: open a project, and keep navigating.
         if let Some(path) = self.perf_open.take() {
@@ -6395,6 +6626,11 @@ impl SymphonyApp {
         let ctx = ui.ctx().clone();
         if let Some(s) = self.shot.as_mut() {
             s.tick(&ctx);
+            // The desktop renderer captures the root viewport only.
+            if std::env::var_os("SYMPHONY_SHOT_PREFS_BODY").is_some() {
+                self.preferences_panel(ui);
+                return;
+            }
         }
         // Design review only: show the shared loading screen (DESIGN D17.7).
         // Screenshot mode can import brushes as if dropped (SYMPHONY_SHOT_DROP).
@@ -6616,6 +6852,9 @@ impl SymphonyApp {
             Some(p) => {
                 let mut s = std::mem::take(&mut self.pen_backlog);
                 s.extend(p.drain());
+                if self.preferences_owns_input(&ctx) && !ctx.input(|i| i.focused) {
+                    s.clear();
+                }
                 s
             }
             None => camera::pointer_samples(&ctx),
@@ -6760,6 +6999,7 @@ impl SymphonyApp {
             {
                 self.run_command(&ctx, search::Command::OpenPreferences);
             } else if self.show_preferences
+                && self.embedded_preferences(&ctx)
                 && (widgets::dialog_cancel(&ctx)
                     || (cfg!(target_os = "macos")
                         && ctx
@@ -6768,148 +7008,9 @@ impl SymphonyApp {
                 self.show_preferences = false;
             }
         }
-        let mut open = self.show_preferences;
-        let prefs_id = egui::Id::unique("symphony-preferences");
-        // While Preferences is open, the app behind softly dims, so the
-        // window reads as a focused sheet (fades with Appear/Dismiss).
-        let dim = symphony_ui::motion::presence(&ctx, prefs_id.with("dim"), open);
-        dim_behind(&ctx, prefs_id, dim);
-        // Keep the window above its scrim and every other window, from the
-        // first frame it opens. egui only paints the grey title bar on the
-        // top window, so it went missing when Preferences first opened
-        // under another window.
-        if open || dim > 0.0 {
-            ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, prefs_id));
+        if self.embedded_preferences(&ctx) {
+            self.embedded_preferences_ui(&ctx);
         }
-        let glass = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, prefs_id));
-        let background = glass.add(egui::Shape::Noop);
-        let preferences = preferences_window(&ctx, prefs_id)
-            .open(&mut open)
-            .show(&ctx, |ui| {
-                ui.horizontal_top(|ui| {
-                    // Pages, like Harmony's Preferences tabs.
-                    ui.vertical(|ui| {
-                        ui.set_width(184.0);
-                        ui.spacing_mut().item_spacing.y = 2.;
-                        for page in PrefsPage::ALL {
-                            if ui
-                                .add(egui::Button::selectable(self.prefs_page == page, page.title()).min_size(egui::vec2(184., theme::ROW)))
-                                .clicked()
-                            {
-                                self.prefs_page = page;
-                            }
-                        }
-                    });
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .id_salt(("prefs", self.prefs_page.title()))
-                        .max_height((floating_window_bounds(&ctx).height()-88.).clamp(120.,560.))
-                        .min_scrolled_width(420.0)
-                        .show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(420.0);
-                                // Every page starts with its name and a "?"
-                                // to the manual (D3.25).
-                                if symphony_ui::form::header(ui, self.prefs_page.title(), true) {
-                                    let section = if self.prefs_page == PrefsPage::Ai {
-                                        "Extra tools"
-                                    } else {
-                                        "Preferences"
-                                    };
-                                    self.s.manual_request = Some((
-                                        "workspace",
-                                        Some(symphony_manual::anchor(section)),
-                                    ));
-                                }
-                                match self.prefs_page {
-                                    PrefsPage::Interface => {
-                                        symphony_ui::form::heading(ui, "Look");
-                                        self.wallpaper.preferences(ui);
-                                        let mut changed = symphony_ui::form::toggle(ui, &mut self.interface_effects,
-                                            "Interface effects", Some("Blur, glass, shadows and animations.")).changed();
-                                        ui.add_enabled_ui(self.interface_effects, |ui| {
-                                            changed |= symphony_ui::form::toggle(ui,&mut self.interface_animations,
-                                                "Animate interface transitions",None).changed();
-                                        });
-                                        #[cfg(target_os="macos")]
-                                        {
-                                            changed |= symphony_ui::form::toggle(ui,&mut self.follow_display,
-                                                "Follow Mac display settings",Some("Respect Reduce Motion, Reduce Transparency and Increase Contrast without changing your choices above.")).changed();
-                                        }
-                                        if changed {
-                                            self.display = display_preferences::Display::system(self.follow_display);
-                                            self.display.apply(&ctx,self.interface_effects,self.interface_animations);
-                                        }
-                                        symphony_ui::form::heading(ui, "Search");
-                                        symphony_ui::form::actions(ui, |ui| {
-                                            if ui
-                                                .add_enabled(
-                                                    !self.search_uses.is_empty(),
-                                                    egui::Button::new("Forget search history"),
-                                                )
-                                                .on_hover_text(
-                                                    "Search (Tab) ranks what you choose often first.",
-                                                )
-                                                .clicked()
-                                            {
-                                                self.search_uses.clear();
-                                            }
-                                        });
-                                    }
-                                    PrefsPage::Drawing => {
-                                        panels::prefs_drawing(ui, &mut self.s);
-                                        // The one switch for every AI part
-                                        // (P7, AI-POLICY.md).
-                                        symphony_ui::form::heading(ui, "Assisted tools");
-                                        symphony_ui::form::toggle(
-                                            ui,
-                                            &mut self.use_no_ai,
-                                            "Use no AI",
-                                            Some("Symphony has no generative AI: it never makes art, colours or poses for you. With this on, every tool or extra that uses AI does nothing."),
-                                        );
-                                    }
-                                    PrefsPage::Canvas => panels::prefs_canvas(ui, &mut self.s),
-                                    PrefsPage::Workflow => {
-                                        panels::prefs_workflow(ui, &mut self.profile);
-                                        symphony_ui::form::heading(ui, "Node Properties");
-                                        let mut mode = self.s.apply_mode;
-                                        symphony_ui::form::choice(
-                                            ui,
-                                            "Changes apply",
-                                            Some("Live: the scene follows as you drag. On release: when you let go or finish typing. On Apply: only when you press Apply, with Revert to undo what you haven't applied."),
-                                            &mut mode,
-                                            &session::ApplyMode::ALL.map(|m| (m, m.title())),
-                                        );
-                                        self.s.apply_mode = mode;
-                                    }
-                                    PrefsPage::Video => self.video_preferences(ui),
-                                    PrefsPage::Devices => self.prefs_devices(ui),
-                                    PrefsPage::Ai => panels::prefs_extras(
-                                        ui,
-                                        self.use_no_ai,
-                                        &mut self.models,
-                                        &mut self.extras_browser,
-                                        &mut self.extras,
-                                    ),
-                                }
-                            })
-                        });
-                });
-            });
-        if let Some(window) = preferences {
-            let rect = window.response.rect;
-            glass.set(background, {
-                let mut surface = backdrop::glass(&ctx, rect, f32::from(theme::WINDOW_RADIUS));
-                surface.push(egui::Shape::rect_filled(
-                    rect,
-                    theme::WINDOW_RADIUS,
-                    theme::BG_INPUT.gamma_multiply(0.60),
-                ));
-                egui::Shape::Vec(surface)
-            });
-            theme::glass_rim_rounded(&glass, rect, theme::WINDOW_RADIUS);
-        }
-        self.show_preferences = open;
         let mut open = self.show_icon_sheet;
         egui::Window::new("Icon sheet")
             .constrain_to(floating_window_bounds(&ctx))
@@ -7493,6 +7594,27 @@ fn main() -> eframe::Result {
 mod workspace_control_tests {
     use super::*;
     use egui_kittest::Harness;
+
+    #[test]
+    fn preferences_window_consumes_its_close_shortcuts() {
+        let mut h = Harness::builder().build_ui_state(
+            |ui, closed| {
+                if preferences_close_requested(ui.ctx()) {
+                    *closed += 1;
+                }
+            },
+            0,
+        );
+        h.key_press(egui::Key::W);
+        h.run_steps(2);
+        assert_eq!(*h.state(), 0);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::W);
+        h.run_steps(2);
+        assert_eq!(*h.state(), 1);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert_eq!(*h.state(), 2);
+    }
 
     #[test]
     fn restored_window_position_clears_the_menu_bar() {

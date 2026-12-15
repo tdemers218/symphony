@@ -176,7 +176,7 @@ impl SymphonyApp {
                 M::IconSheet => self.show_icon_sheet = true,
                 M::ExtraGroups => {
                     self.prefs_page = PrefsPage::Ai;
-                    self.show_preferences = true
+                    self.open_preferences()
                 }
                 M::InsertFrames | M::RemoveFrames | M::SceneLength => {
                     let mut p =
@@ -292,7 +292,7 @@ pub fn sync(app: &mut SymphonyApp, ctx: &egui::Context) {
         return;
     };
     let blocked = app.welcome.is_some()
-        || app.show_preferences
+        || app.preferences_owns_input(ctx)
         || app.palette.is_some()
         || app.pending.is_some()
         || app.save_dialog.is_some()

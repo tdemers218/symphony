@@ -323,10 +323,16 @@ pair on networks you trust.
 
 ## Preferences
 
+Desktop Preferences opens in a separate, resizable window. Move it beside
+the canvas to try a brush or inspect canvas colours as you adjust settings.
+Click the canvas to resume drawing and use editor shortcuts. Opening Preferences
+again brings the same window forward and keeps the page you were using.
+
 On Mac, press `Command+,` in the editor to open Preferences. A custom
-binding for this combination takes precedence. Close Preferences with
-`Command+W` or `Escape` when no text field or popup is active. Changes
-apply as you make them.
+binding for this combination takes precedence. With Preferences in front,
+use its close button or `Command+W` to return to the project. `Escape` also
+closes Preferences when no text field or popup is active. Platforms without
+separate windows show the same pages inside the editor.
 
 **Edit → Preferences** has these pages:
 
