@@ -5,6 +5,7 @@ use super::*;
 pub(super) struct Routes {
     ends: Vec<(Input, Pos2, Pos2)>,
     pub(super) outlined: BTreeSet<Input>,
+    shadows: BTreeMap<Input, std::sync::Arc<egui::Mesh>>,
     paths: BTreeMap<Input, Vec<Pos2>>,
 }
 
@@ -35,6 +36,27 @@ fn intersection(a: Segment, b: Segment) -> Option<(Pos2, Vec2)> {
 }
 
 impl Routes {
+    pub(super) fn paint_shadow(&self, painter: &egui::Painter, key: Input) {
+        if let Some(mesh) = self.shadows.get(&key) {
+            painter.add(egui::Shape::Mesh(mesh.clone()));
+        }
+    }
+
+    // A small feathered contact shadow drawn between the two cables.
+    // Cache the geometry with the routes, including straight crossings.
+    fn shadow(&mut self, key: Input, center: Pos2) {
+        let mesh = std::sync::Arc::make_mut(self.shadows.entry(key).or_default());
+        const N: u32 = 16;
+        let at = mesh.vertices.len() as u32;
+        let origin = center + Vec2::new(0., 1.25);
+        mesh.colored_vertex(origin, egui::Color32::from_black_alpha(205));
+        for i in 0..N {
+            let dir = Vec2::angled(std::f32::consts::TAU * i as f32 / N as f32);
+            mesh.colored_vertex(origin + dir * 10., egui::Color32::TRANSPARENT);
+            mesh.add_triangle(at, at + 1 + i, at + 1 + (i + 1) % N);
+        }
+    }
+
     pub(super) fn path(&self, key: Input, from: Pos2, to: Pos2) -> Option<&[Pos2]> {
         let p = self.paths.get(&key)?;
         (p.first() == Some(&from) && p.last() == Some(&to)).then_some(p)
@@ -47,6 +69,7 @@ impl Routes {
         self.ends.clear();
         self.ends.extend(ends);
         self.paths.clear();
+        self.shadows.clear();
         self.outlined.clear();
         if self.ends.len() < 2 {
             return;
@@ -72,6 +95,7 @@ impl Routes {
             samples.push(points);
         }
         segments.sort_unstable_by(|a, b| a.bounds.left().total_cmp(&b.bounds.left()));
+        let mut shaded = vec![Vec::<Pos2>::new(); samples.len()];
         let mut occupied = vec![Vec::<Pos2>::new(); samples.len()];
         // Bound work even for piles of coincident cables.
         let mut budget = segments.len() * 48;
@@ -104,6 +128,10 @@ impl Routes {
                     .into_iter()
                     .map(|p| p.distance(center))
                     .fold(34_f32, f32::min);
+                if radius >= 10. && !shaded[b.wire].iter().any(|p| p.distance(center) < 10.) {
+                    self.shadow(key, center);
+                    shaded[b.wire].push(center);
+                }
                 if radius < 14.
                     || [a.wire, b.wire]
                         .into_iter()
@@ -162,6 +190,8 @@ mod tests {
         let b = ((NodeId(2), 0), Pos2::new(240., 0.), Pos2::new(0., 100.));
         routes.update([a, b].into_iter());
         assert!(routes.path(a.0, a.1, a.2).is_none());
+        assert_eq!(routes.shadows.len(), 1);
+        assert_eq!(routes.shadows[&b.0].vertices.len(), 17);
         let path = routes.path(b.0, b.1, b.2).unwrap();
         let center = Pos2::new(120., 50.);
         let nearest = path
@@ -175,5 +205,6 @@ mod tests {
         }
         routes.update([a, (b.0, b.1, Pos2::new(480., 100.))].into_iter());
         assert!(routes.paths.is_empty());
+        assert!(routes.shadows.is_empty());
     }
 }

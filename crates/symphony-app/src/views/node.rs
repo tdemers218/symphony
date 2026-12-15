@@ -7175,6 +7175,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         let removing =
             cut == Some(link) || detach.is_some_and(|id| link.from == id || link.to == id);
         let style = cable_style(link, removing);
+        state.routes.paint_shadow(&painter, input);
         let border = Stroke::new(style.width + 4., theme::BG_BASE);
         if let Some(path) = state.routes.path(input, from, to) {
             painter.add(egui::Shape::line(path.to_vec(), border));
