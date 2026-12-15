@@ -17,6 +17,8 @@ mod guide_search;
 mod import;
 mod keymap;
 mod layered;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 #[cfg(test)]
 mod manual_shortcuts;
 mod menu;
@@ -2691,15 +2693,27 @@ impl SymphonyApp {
 
     // ---- Chrome ------------------------------------------------------------
 
-    /// Menu item that shows its shortcut (D8.7).
+    /// Shared availability for the editor and Mac menu bar.
+    fn menu_enabled(&self, a: Action) -> bool {
+        self.workspace.allows_action(a)
+            && match a {
+                Action::Undo => self.s.history.undo_name().is_some(),
+                Action::Redo => self.s.history.redo_name().is_some(),
+                Action::PreviousVersion => self.s.path.is_some(),
+                Action::Timeline(t) => t.enabled(&self.s),
+                Action::SwitchOverlayUnderlay => self.s.overlay_underlay,
+                _ => true,
+            }
+    }
     fn menu_item(&mut self, ui: &mut egui::Ui, action: Action, label: String) {
         let btn = egui::Button::new(label).shortcut_text(keymap::label(self.profile, action));
         if ui
-            .add_enabled(
-                action != Action::PreviousVersion || self.s.path.is_some(),
-                btn,
-            )
-            .on_disabled_hover_text("Open a saved project first")
+            .add_enabled(self.menu_enabled(action), btn)
+            .on_disabled_hover_text(match action {
+                Action::Undo => "No edits to undo",
+                Action::Redo => "No edits to redo",
+                _ => "Open a saved project first",
+            })
             .clicked()
         {
             let ctx = ui.ctx().clone();
@@ -6254,6 +6268,8 @@ impl eframe::App for SymphonyApp {
             self.remote_request(ui.ctx(), request);
         }
         self.frame_ui(ui, frame);
+        #[cfg(target_os = "macos")]
+        mac_menu::sync(self, ui.ctx());
         self.remote.publish(remote::Ctx {
             s: &self.s,
             presets: &self.presets,

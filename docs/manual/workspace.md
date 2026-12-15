@@ -10,6 +10,15 @@ zoom, rotation or pan separately. The Fit button resets the whole view.
 
 ## Menus
 
+On Mac, use the system menu bar or the menus inside the editor. **Symphony →
+Settings…** opens Preferences. The Mac menus show shortcut hints. Symphony
+still checks which view is active when you press a key. While editing text or
+using a dialog, document commands in the Mac menu bar are unavailable.
+
+In the Mac **Scene** menu, choosing **Insert in-betweens…**, **Remove frames…**
+or **Scene length…** opens Search with an editable command. Check the frame
+count before pressing Return. The in-window menus retain their number fields.
+
 Each menu holds one kind of thing, so you can tell where a command is by
 asking what it changes:
 
