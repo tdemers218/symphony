@@ -95,6 +95,42 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> Response
     response
 }
 
+/// Lift the warning colour enough for small text on a hovered button.
+pub fn destructive_label(text: &str) -> egui::RichText {
+    egui::RichText::new(text).color(theme::STATE_DANGER.lerp_to_gamma(theme::TEXT_PRIMARY, 0.40))
+}
+
+/// Add the default action first, then Cancel. Keep the row one control high.
+/// The trailing edge is on the right in Symphony's English interface.
+pub fn dialog_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), theme::ROW),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 8.;
+            ui.spacing_mut().interact_size.y = theme::ROW;
+            add(ui)
+        },
+    )
+    .inner
+}
+
+pub fn dialog_cancel(ctx: &egui::Context) -> bool {
+    !egui::Popup::is_any_open(ctx)
+        && ctx.input_mut(|i| {
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                || (cfg!(target_os = "macos")
+                    && i.consume_key(egui::Modifiers::COMMAND, egui::Key::Period))
+        })
+}
+
+/// Return activates a safe default. A focused widget handles its own keys.
+pub fn dialog_return(ctx: &egui::Context) -> bool {
+    !egui::Popup::is_any_open(ctx)
+        && ctx.memory(|m| m.focused().is_none())
+        && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+}
+
 pub const FRAME_RATES: [f32; 4] = [12.0, 24.0, 30.0, 48.0];
 
 /// Common film and video rates. An imported scene's custom rate stays

@@ -314,6 +314,11 @@ pair on networks you trust.
 
 ## Preferences
 
+On Mac, press `Command+,` in the editor to open Preferences. A custom
+binding for this combination takes precedence. Close Preferences with
+`Command+W` or `Escape` when no text field or popup is active. Changes
+apply as you make them.
+
 **Edit → Preferences** has these pages:
 
 | Page | Settings |

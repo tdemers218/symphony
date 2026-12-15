@@ -356,6 +356,7 @@ pub fn show(ctx: &egui::Context, s: &mut Session) {
         CodeTarget::Motion(..) => format!("{name} · motion code"),
     };
     egui::Window::new(title)
+        .constrain_to(crate::floating_window_bounds(ctx))
         .id(egui::Id::unique("code-editor-window"))
         .open(&mut open)
         .collapsible(false)

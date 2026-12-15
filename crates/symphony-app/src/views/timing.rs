@@ -121,6 +121,7 @@ impl TimingState {
         } else {
             "Add bookmark"
         })
+        .constrain_to(crate::floating_window_bounds(ctx))
         .id(egui::Id::unique("timeline-bookmark"))
         .collapsible(false)
         .open(&mut open)

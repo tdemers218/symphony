@@ -229,6 +229,7 @@ impl ExportDialog {
         };
         let mut open = true;
         egui::Window::new(title(format))
+        .constrain_to(crate::floating_window_bounds(ctx))
             .open(&mut open)
             .resizable(false)
             .collapsible(false)

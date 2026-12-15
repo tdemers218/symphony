@@ -97,19 +97,21 @@ impl Versions {
                 ui.label("Opens as an unsaved copy. The original project stays on disk.");
             }
             ui.add_space(12.);
-            ui.horizontal(|ui| {
-                if widgets::primary_button(ui, "Open copy", !self.entries.is_empty()).clicked() {
+            let cancel = widgets::dialog_cancel(ctx);
+            widgets::dialog_row(ui, |ui| {
+                if widgets::primary_button(ui, "Open copy", !self.entries.is_empty()).clicked()
+                    || (!cancel && !self.entries.is_empty() && widgets::dialog_return(ctx))
+                {
                     Some(Choice::Open(
                         self.project.clone(),
                         self.entries[self.selected].clone(),
                     ))
-                } else if ui.button("Cancel").clicked() {
+                } else if ui.button("Cancel").clicked() || cancel {
                     Some(Choice::Cancel)
                 } else {
                     None
                 }
             })
-            .inner
         });
         if modal.should_close() {
             Some(Choice::Cancel)

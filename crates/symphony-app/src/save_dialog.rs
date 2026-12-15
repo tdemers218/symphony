@@ -27,6 +27,7 @@ pub enum Action {
 }
 
 pub struct SaveDialog {
+    focus_name: bool,
     name: String,
     folder: Option<PathBuf>,
     replace: Option<PathBuf>,
@@ -36,6 +37,7 @@ pub struct SaveDialog {
 impl SaveDialog {
     pub fn new(name: String, current: Option<&Path>) -> Self {
         Self {
+            focus_name: true,
             name,
             folder: current
                 .and_then(Path::parent)
@@ -54,33 +56,50 @@ impl SaveDialog {
                 ui.label(format!("Save over {}?", symphony_io::project_name(&path)));
                 ui.label(path.display().to_string());
                 ui.add_space(8.0);
-                return ui
-                    .horizontal(|ui| {
-                        if widgets::primary_button(ui, "Replace project", true).clicked() {
-                            Some(Action::Save {
-                                path,
-                                create: false,
-                            })
-                        } else if ui.button("Back").clicked() {
+                let cancel = widgets::dialog_cancel(ctx);
+                return widgets::dialog_row(ui, |ui| {
+                    if ui.button(widgets::destructive_label("Replace")).clicked() {
+                        Some(Action::Save {
+                            path,
+                            create: false,
+                        })
+                    } else {
+                        if ui.button("Cancel").clicked() || cancel {
                             self.replace = None;
-                            None
-                        } else {
-                            None
+                            self.focus_name = true;
                         }
-                    })
-                    .inner;
+                        None
+                    }
+                });
             }
 
             ui.heading("Save scene");
             ui.add_space(8.0);
+            let mut submit = false;
             egui::Grid::new("save-scene-fields")
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
-                    ui.label("Name");
-                    if ui
-                        .add_sized([250.0, 24.0], egui::TextEdit::singleline(&mut self.name))
-                        .changed()
-                    {
+                    let name = ui.label("Name");
+                    let field = ui
+                        .add_sized(
+                            [264., theme::ROW],
+                            egui::TextEdit::singleline(&mut self.name),
+                        )
+                        .labelled_by(name.id);
+                    if std::mem::take(&mut self.focus_name) {
+                        field.request_focus();
+                        if let Some(mut state) = egui::TextEdit::load_state(ctx, field.id) {
+                            state
+                                .cursor
+                                .set_char_range(Some(egui::text::CCursorRange::two(
+                                    egui::text::CCursor::new(0),
+                                    egui::text::CCursor::new(self.name.chars().count()),
+                                )));
+                            state.store(ctx, field.id);
+                        }
+                    }
+                    submit = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if field.changed() {
                         self.error = None;
                     }
                     ui.end_row();
@@ -111,16 +130,18 @@ impl SaveDialog {
                 ui.label(error);
             }
             ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                if widgets::primary_button(ui, "Save scene", self.folder.is_some()).clicked() {
+            let cancel = widgets::dialog_cancel(ctx);
+            widgets::dialog_row(ui, |ui| {
+                if widgets::primary_button(ui, "Save", self.folder.is_some()).clicked()
+                    || (self.folder.is_some() && !cancel && (submit || widgets::dialog_return(ctx)))
+                {
                     self.destination(current)
-                } else if ui.button("Cancel").clicked() {
+                } else if ui.button("Cancel").clicked() || cancel {
                     Some(Action::Cancel)
                 } else {
                     None
                 }
             })
-            .inner
         });
         if response.should_close() {
             Some(Action::Cancel)
@@ -168,6 +189,46 @@ impl SaveDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn return_saves_a_new_name_and_never_replaces_an_existing_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut dialog = SaveDialog::new("Scene".into(), None);
+        dialog.folder = Some(temp.path().to_owned());
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(720., 480.))
+            .build_ui_state(
+                |ui, state| {
+                    let (dialog, result): &mut (SaveDialog, Option<Action>) = state;
+                    if result.is_none() {
+                        *result = dialog.show(ui.ctx(), None);
+                    }
+                },
+                (dialog, None),
+            );
+        h.run_steps(3);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert!(matches!(
+            h.state().1,
+            Some(Action::Save { create: true, .. })
+        ));
+        let path = temp.path().join("Scene.symphony");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("project.json"), b"{}").unwrap();
+        h.state_mut().1 = None;
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert!(h.state().0.replace.is_some());
+        h.key_press(egui::Key::Enter);
+        h.run_steps(2);
+        assert!(h.state().1.is_none());
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert!(h.state().0.replace.is_none());
+        assert!(h.state().1.is_none());
+    }
 
     #[test]
     fn shared_scene_names_keep_versions_and_reject_paths() {

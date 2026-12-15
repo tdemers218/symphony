@@ -54,6 +54,7 @@ use symphony_pen::{DeviceInfo, PenInput, PenSample};
 use symphony_ui::feedback;
 use symphony_ui::icons::{self, Icon};
 use symphony_ui::theme;
+use symphony_ui::widgets;
 
 use keymap::{Action, Profile};
 use session::{Session, Tool};
@@ -257,21 +258,52 @@ fn dim_behind(ctx: &egui::Context, window: egui::Id, dim: f32) {
     ctx.set_sublayer(scrim, egui::LayerId::new(egui::Order::Middle, window));
 }
 
+fn floating_window_bounds(ctx: &egui::Context) -> egui::Rect {
+    let mut bounds = ctx.content_rect();
+    let top = ctx
+        .data(|data| data.get_temp::<f32>(egui::Id::unique("floating-window-top")))
+        .unwrap_or(bounds.top() + theme::TOP_BAR);
+    bounds.min.y = top.clamp(bounds.top(), bounds.bottom());
+    bounds
+}
+
 fn preferences_window(ctx: &egui::Context, id: egui::Id) -> egui::Window<'static> {
-    egui::Window::new("Preferences")
+    let bounds = floating_window_bounds(ctx);
+    let centre = bounds.center();
+    let recenter = ctx
+        .data_mut(|d| {
+            let key = id.with("last-available-centre");
+            let previous = d.get_temp::<egui::Pos2>(key);
+            d.insert_temp(key, centre);
+            previous
+        })
+        .is_some_and(|old| {
+            old != centre
+                && ctx
+                    .memory(|m| m.area_rect(id))
+                    .is_some_and(|r| r.center().distance(old) < 2.)
+        });
+    let mut window = egui::Window::new("Preferences")
+        .constrain_to(bounds)
         .id(id)
         .resizable(false)
         .collapsible(false)
         .movable(true)
         .pivot(egui::Align2::CENTER_CENTER)
-        .default_pos(ctx.content_rect().center())
+        .default_pos(centre)
         .frame(
             egui::Frame::window(&ctx.global_style())
                 // The glass (live blur and tint) is painted underneath.
                 .fill(egui::Color32::TRANSPARENT)
                 .stroke(egui::Stroke::NONE)
                 .corner_radius(theme::WINDOW_RADIUS),
-        )
+        );
+    if recenter {
+        // egui's title-bar drag restores the old pivot over current_pos.
+        // Suspend dragging only for the frame that follows a workspace resize.
+        window = window.movable(false).current_pos(centre);
+    }
+    window
 }
 
 fn yes() -> bool {
@@ -895,10 +927,25 @@ impl SymphonyApp {
                 _ => wallpaper::Choice::Black,
             };
         }
-        let recent_projects = saved
-            .as_ref()
-            .map(|s| s.recent_projects.clone())
-            .unwrap_or_default();
+        let recent_projects = if std::env::var_os("SYMPHONY_SCREENSHOT").is_some()
+            && std::env::var("SYMPHONY_SHOT_WELCOME").as_deref() == Ok("recent")
+        {
+            [
+                "Episode 2/Scene 03/Walk",
+                "Episode 1/Scene 03/Walk",
+                "Tests/Ink",
+                "Scene 04/Closeup",
+                "Scene 01/Opening",
+            ]
+            .into_iter()
+            .map(|path| PathBuf::from(format!("{path}.symphony")))
+            .collect()
+        } else {
+            saved
+                .as_ref()
+                .map(|s| s.recent_projects.clone())
+                .unwrap_or_default()
+        };
         let interface_animations = saved.as_ref().is_none_or(|s| s.interface_animations);
         let interface_effects = saved.as_ref().is_none_or(|s| s.interface_effects);
         theme::set_effects(&cc.egui_ctx, interface_effects);
@@ -1621,11 +1668,33 @@ impl SymphonyApp {
             recovery,
             // SYMPHONY_SHOT_RECOVER: show the recovery dialog, for review.
             recovered: if shot_recover {
-                vec![(String::new(), None, Scene::new(Default::default()), 0)]
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                let mut entries = vec![(
+                    "review-1".into(),
+                    None,
+                    Session::new_scene().doc,
+                    now.saturating_sub(240),
+                )];
+                if std::env::var_os("SYMPHONY_SHOT_RECOVER").as_deref()
+                    == Some(std::ffi::OsStr::new("multiple"))
+                {
+                    entries.push((
+                        "review-2".into(),
+                        Some(PathBuf::from("Episode 2/Scene 03.symphony")),
+                        Session::new_scene().doc,
+                        now.saturating_sub(1800),
+                    ));
+                }
+                entries
             } else {
                 Vec::new()
             },
-            pending: None,
+            pending: (std::env::var_os("SYMPHONY_SCREENSHOT").is_some()
+                && std::env::var_os("SYMPHONY_SHOT_UNSAVED").is_some())
+            .then_some(Pending::Quit),
             allow_close: false,
             error: None,
             saving: None,
@@ -2413,7 +2482,7 @@ impl SymphonyApp {
             self.run(ctx, action);
             ctx.request_repaint();
         }
-        if self.palette.is_some() || ctx.text_edit_focused() {
+        if self.palette.is_some() || ctx.text_edit_focused() || self.show_preferences {
             return;
         }
         let hovered = self.hovered_view;
@@ -2740,8 +2809,12 @@ impl SymphonyApp {
                 }
             }
             M::Preferences => {
-                if ui.button("Preferences…").clicked() {
-                    self.show_preferences = true;
+                let mut button = egui::Button::new("Preferences…");
+                if self.mac_settings_shortcut() {
+                    button = button.shortcut_text("Cmd+,");
+                }
+                if ui.add(button).clicked() {
+                    self.run_command(ui.ctx(), search::Command::OpenPreferences);
                     ui.close();
                 }
             }
@@ -2944,10 +3017,8 @@ impl SymphonyApp {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
         }
-        let mut title = self.s.name();
-        if self.s.dirty() {
-            title.push_str("  (edited)");
-        }
+        let title = self.s.name();
+        let edited = self.s.dirty();
         ui.horizontal_centered(|ui| {
             // Room for the macOS window buttons (D12.2).
             if cfg!(target_os = "macos") {
@@ -2978,18 +3049,42 @@ impl SymphonyApp {
                         .available_rect_before_wrap()
                         .shrink2(egui::vec2(6.0, 0.0));
                     if space.is_positive() {
-                        let galley =
-                            ui.painter()
-                                .layout_no_wrap(title, theme::body(), theme::TEXT_PRIMARY);
-                        let width = galley.size().x;
+                        // Never clip the edited state off a long project title.
+                        let painter = ui.painter().with_clip_rect(space);
+                        let suffix = if edited { "  (edited)" } else { "" };
+                        let measure = |text: &str| {
+                            painter
+                                .layout_no_wrap(text.into(), theme::body(), theme::TEXT_PRIMARY)
+                                .size()
+                                .x
+                        };
+                        let suffix_width = measure(suffix);
+                        let name_width =
+                            measure(&title).min((space.width() - suffix_width).max(0.));
+                        let width = name_width + suffix_width;
                         let x = (rect.center().x - width * 0.5)
                             .clamp(space.left(), (space.right() - width).max(space.left()));
-                        let y = rect.center().y - galley.size().y * 0.5;
-                        ui.painter().with_clip_rect(space).galley(
-                            egui::pos2(x, y),
-                            galley,
-                            theme::TEXT_PRIMARY,
-                        );
+                        if name_width > 8. {
+                            widgets::fitted_text(
+                                ui,
+                                &painter,
+                                egui::pos2(x, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                &title,
+                                theme::body(),
+                                theme::TEXT_PRIMARY,
+                                name_width,
+                            );
+                        }
+                        if edited {
+                            painter.text(
+                                egui::pos2(x + name_width, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                suffix,
+                                theme::body(),
+                                theme::TEXT_SECONDARY,
+                            );
+                        }
                     }
                 });
             });
@@ -3974,6 +4069,15 @@ impl SymphonyApp {
         }
     }
 
+    fn mac_settings_shortcut(&self) -> bool {
+        cfg!(target_os = "macos")
+            && !Action::ALL.iter().any(|&a| {
+                keymap::binding(self.profile, a).is_some_and(|b| {
+                    b.key == egui::Key::Comma && b.mods == egui::Modifiers::COMMAND
+                })
+            })
+    }
+
     fn search_entries(&self) -> Vec<search::Entry> {
         use search::{Command, Entry, Kind, Setting};
         use symphony_core::stroke::ArtLayer;
@@ -4814,6 +4918,12 @@ impl SymphonyApp {
                 Command::AddNode(kind) => {
                     entry.place = format!("Insert → {}", views::node::library_group(kind));
                 }
+                Command::OpenPreferences => {
+                    entry.place = "Edit".into();
+                    if self.mac_settings_shortcut() {
+                        entry.shortcut = "Cmd+,".into();
+                    }
+                }
                 Command::AddDrawingNode => entry.place = "Insert".into(),
                 Command::AddExtra(_) => entry.place = "Insert → Extra tools".into(),
                 _ => {}
@@ -5485,7 +5595,7 @@ impl SymphonyApp {
         if let Some(o) = &self.opening {
             let name = symphony_io::project_name(&o.path);
             let elapsed = self.last_time.unwrap_or(0.0) - o.started;
-            let mut cancel = false;
+            let mut cancel = widgets::dialog_cancel(ctx);
             theme::glass_modal(ctx, "symphony-opening").show(ctx, |ui| {
                 ui.set_width(320.0);
                 ui.horizontal(|ui| {
@@ -5503,7 +5613,7 @@ impl SymphonyApp {
                                 .color(theme::TEXT_SECONDARY),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            cancel = ui.button("Cancel").clicked();
+                            cancel |= ui.button("Cancel").clicked();
                         });
                     });
                 }
@@ -5518,19 +5628,28 @@ impl SymphonyApp {
             let name = self.s.name();
             let mut choice = None;
             theme::glass_modal(ctx, "symphony-unsaved").show(ctx, |ui| {
-                ui.heading(format!("Save changes to {name}?"));
-                ui.label("If you don't save, the changes since your last save are lost.");
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if symphony_ui::widgets::primary_button(ui, "Save", true).clicked() {
+                ui.set_width(400.);
+                ui.heading(format!("Save changes to “{name}”?"));
+                ui.label("If you don’t save, you’ll lose changes since the last save.");
+                ui.add_space(12.);
+                let cancel = widgets::dialog_cancel(ctx);
+                widgets::dialog_row(ui, |ui| {
+                    if widgets::primary_button(ui, "Save", true).clicked()
+                        || (!cancel && widgets::dialog_return(ctx))
+                    {
                         choice = Some(0);
                     }
-                    if ui.button("Don't save").clicked() {
-                        choice = Some(1);
-                    }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button("Cancel").clicked() || cancel {
                         choice = Some(2);
                     }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        if ui
+                            .button(widgets::destructive_label("Don’t Save"))
+                            .clicked()
+                        {
+                            choice = Some(1);
+                        }
+                    });
                 });
             });
             match choice {
@@ -5575,53 +5694,93 @@ impl SymphonyApp {
         if !self.recovered.is_empty() {
             let mut choice = None;
             theme::glass_modal(ctx, "symphony-recover").show(ctx, |ui| {
-                ui.set_max_width(440.0);
+                ui.set_width(440.0);
                 ui.heading("Recover unsaved work?");
                 if self.recovered.len() > 1 {
                     ui.label("Open one autosave now. The others will be available next launch.");
                 }
-                egui::ScrollArea::vertical()
-                    .max_height(320.0)
-                    .show(ui, |ui| {
-                        for (index, (key, origin, doc, stamp)) in self.recovered.iter().enumerate()
-                        {
-                            ui.push_id(key, |ui| {
-                                ui.separator();
-                                let name = origin
-                                    .as_deref()
-                                    .map(symphony_io::project_name)
-                                    .unwrap_or_else(|| "Untitled scene".into());
-                                ui.strong(format!("{name} · {}", recovery_age(*stamp)));
-                                if let Some(path) = origin {
-                                    ui.label(path.display().to_string());
-                                }
-                                ui.label(format!(
-                                    "{} frames · {} layers · {} drawings",
-                                    doc.settings.length,
-                                    doc.layers.len(),
-                                    doc.drawings.len()
-                                ));
-                                ui.horizontal(|ui| {
-                                    if symphony_ui::widgets::primary_button(ui, "Recover", true)
+                let id = egui::Id::unique("symphony-recovery-selection");
+                let mut selected = ctx
+                    .data(|data| data.get_temp::<usize>(id))
+                    .unwrap_or(0)
+                    .min(self.recovered.len() - 1);
+                ui.add_space(8.);
+                let name = |origin: &Option<PathBuf>| {
+                    origin
+                        .as_deref()
+                        .map(symphony_io::project_name)
+                        .unwrap_or_else(|| "Untitled scene".into())
+                };
+                if self.recovered.len() > 1 {
+                    egui::ScrollArea::vertical()
+                        .max_height(184.)
+                        .show(ui, |ui| {
+                            for (index, (key, origin, _, stamp)) in
+                                self.recovered.iter().enumerate()
+                            {
+                                ui.push_id(key, |ui| {
+                                    let text =
+                                        format!("{} · {}", name(origin), recovery_age(*stamp));
+                                    if ui
+                                        .add_sized(
+                                            [ui.available_width(), theme::ROW],
+                                            egui::Button::selectable(index == selected, text)
+                                                .truncate(),
+                                        )
                                         .clicked()
                                     {
-                                        choice = Some((index, true));
+                                        selected = index;
                                     }
-                                    ui.menu_button("Discard…", |ui| {
-                                        ui.label("Permanently delete this autosave?");
-                                        if ui.button("Delete autosave").clicked() {
-                                            choice = Some((index, false));
-                                            ui.close();
-                                        }
-                                        if ui.button("Cancel").clicked() {
-                                            ui.close();
-                                        }
-                                    });
                                 });
+                            }
+                        });
+                    ctx.data_mut(|data| data.insert_temp(id, selected));
+                    ui.add_space(8.);
+                }
+                let (key, origin, doc, stamp) = &self.recovered[selected];
+                let label = name(origin);
+                if self.recovered.len() == 1 {
+                    ui.strong(format!("{label} · {}", recovery_age(*stamp)));
+                }
+                if let Some(path) = origin {
+                    ui.label(path.display().to_string());
+                }
+                let count =
+                    |n: usize, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+                ui.label(format!(
+                    "{} · {} · {}",
+                    count(doc.settings.length as usize, "frame"),
+                    count(doc.layers.len(), "layer"),
+                    count(doc.drawings.len(), "drawing")
+                ));
+                ui.add_space(16.);
+                let mut defer = widgets::dialog_cancel(ctx);
+                widgets::dialog_row(ui, |ui| {
+                    if widgets::primary_button(ui, "Recover", true).clicked()
+                        || (!defer && widgets::dialog_return(ctx))
+                    {
+                        choice = Some((selected, true));
+                    }
+                    defer |= ui.button("Decide next launch").clicked();
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.push_id(key, |ui| {
+                            ui.menu_button("Discard…", |ui| {
+                                ui.label(format!("Permanently delete the autosave for “{label}”?"));
+                                if ui
+                                    .button(widgets::destructive_label("Delete autosave"))
+                                    .clicked()
+                                {
+                                    choice = Some((selected, false));
+                                    ui.close();
+                                }
+                                if ui.button("Cancel").clicked() {
+                                    ui.close();
+                                }
                             });
-                        }
+                        });
                     });
-                if ui.button("Decide next launch").clicked() {
+                });
+                if defer && choice.is_none() {
                     self.recovered.clear();
                 }
             });
@@ -5649,13 +5808,18 @@ impl SymphonyApp {
         if let Some(e) = self.error.clone() {
             theme::glass_modal(ctx, "symphony-error").show(ctx, |ui| {
                 ui.set_max_width(400.0);
-                ui.heading("That didn't work");
+                ui.heading("Symphony couldn’t complete this action");
                 ui.add_space(6.0);
                 ui.label(e);
                 ui.add_space(12.0);
-                if ui.button("OK").clicked() {
-                    self.error = None;
-                }
+                widgets::dialog_row(ui, |ui| {
+                    if widgets::primary_button(ui, "OK", true).clicked()
+                        || widgets::dialog_cancel(ctx)
+                        || widgets::dialog_return(ctx)
+                    {
+                        self.error = None;
+                    }
+                });
             });
         }
     }
@@ -6462,6 +6626,12 @@ impl SymphonyApp {
                 self.top_bar(ui);
                 perf_span("top bar", perf_t);
             });
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                egui::Id::unique("floating-window-top"),
+                top.response.rect.bottom().ceil(),
+            );
+        });
         chrome.set(
             top_background,
             self.wallpaper
@@ -6507,6 +6677,7 @@ impl SymphonyApp {
             let glass = ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, id));
             let background = glass.add(egui::Shape::Noop);
             let window = egui::Window::new("Tool Properties")
+                .constrain_to(floating_window_bounds(&ctx))
                 .id(id)
                 .frame(
                     egui::Frame::window(&ctx.global_style())
@@ -6529,6 +6700,31 @@ impl SymphonyApp {
             }
         }
 
+        if self.palette.is_none()
+            && self.pending.is_none()
+            && self.save_dialog.is_none()
+            && self.versions.is_none()
+            && self.opening.is_none()
+            && self.error.is_none()
+            && self.recovered.is_empty()
+            && !egui::Popup::is_any_open(&ctx)
+            && !editing_text
+        {
+            if cfg!(target_os = "macos")
+                && ctx.input(|i| i.key_pressed(egui::Key::Comma))
+                && self.mac_settings_shortcut()
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma))
+            {
+                self.run_command(&ctx, search::Command::OpenPreferences);
+            } else if self.show_preferences
+                && (widgets::dialog_cancel(&ctx)
+                    || (cfg!(target_os = "macos")
+                        && ctx
+                            .input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::W))))
+            {
+                self.show_preferences = false;
+            }
+        }
         let mut open = self.show_preferences;
         let prefs_id = egui::Id::unique("symphony-preferences");
         // While Preferences is open, the app behind softly dims, so the
@@ -6550,7 +6746,7 @@ impl SymphonyApp {
                 ui.horizontal_top(|ui| {
                     // Pages, like Harmony's Preferences tabs.
                     ui.vertical(|ui| {
-                        ui.set_width(150.0);
+                        ui.set_width(184.0);
                         for page in PrefsPage::ALL {
                             if ui
                                 .selectable_label(self.prefs_page == page, page.title())
@@ -6563,7 +6759,7 @@ impl SymphonyApp {
                     ui.separator();
                     egui::ScrollArea::vertical()
                         .id_salt(("prefs", self.prefs_page.title()))
-                        .max_height(560.0)
+                        .max_height((floating_window_bounds(&ctx).height()-88.).clamp(120.,560.))
                         .min_scrolled_width(420.0)
                         .show(ui, |ui| {
                             ui.vertical(|ui| {
@@ -6681,6 +6877,7 @@ impl SymphonyApp {
         self.show_preferences = open;
         let mut open = self.show_icon_sheet;
         egui::Window::new("Icon sheet")
+            .constrain_to(floating_window_bounds(&ctx))
             .open(&mut open)
             .collapsible(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -6770,6 +6967,7 @@ impl SymphonyApp {
                     };
                     DockArea::new(layout)
                         .style(theme::dock_style(ui.style()))
+                        .window_bounds(floating_window_bounds(ui.ctx()))
                         .window_frame(theme::glass_window_frame(ui.style()))
                         .window_backdrop(&backdrop)
                         .show_add_buttons(false)
@@ -6880,6 +7078,7 @@ impl SymphonyApp {
         }
         let mut open = self.show_licences;
         egui::Window::new("Licences")
+                .constrain_to(floating_window_bounds(&ctx))
             .open(&mut open)
             .collapsible(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -7120,6 +7319,7 @@ impl SymphonyApp {
             self.export.open_write(format, &self.s, id);
         }
         if !editing_text
+            && self.opening.is_none()
             && self.pending.is_none()
             && self.versions.is_none()
             && self.save_dialog.is_none()
@@ -7260,6 +7460,28 @@ mod workspace_control_tests {
     use egui_kittest::Harness;
 
     #[test]
+    fn restored_window_position_clears_the_menu_bar() {
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(760.0, 520.0))
+            .build_ui_state(
+                |ui, rect| {
+                    ui.data_mut(|data| {
+                        data.insert_temp(egui::Id::unique("floating-window-top"), 56.0_f32)
+                    });
+                    *rect = preferences_window(ui.ctx(), egui::Id::unique("test-window-bounds"))
+                        .current_pos(egui::pos2(320.0, 8.0))
+                        .show(ui.ctx(), |ui| ui.set_min_size(egui::vec2(250.0, 140.0)))
+                        .unwrap()
+                        .response
+                        .rect;
+                },
+                egui::Rect::NOTHING,
+            );
+        harness.run_steps(3);
+        assert!(harness.state().top() >= 56.0, "{:?}", harness.state());
+    }
+
+    #[test]
     fn preferences_title_bar_moves_the_window() {
         let mut harness = Harness::builder()
             .with_size(egui::vec2(760.0, 520.0))
@@ -7277,6 +7499,12 @@ mod workspace_control_tests {
                 egui::Rect::NOTHING,
             );
         harness.run_steps(3);
+        harness.set_size(egui::vec2(900., 620.)).run_steps(3);
+        assert!(
+            (harness.state().center().x - 450.).abs() < 2.,
+            "{:?}",
+            harness.state()
+        );
         let before = *harness.state();
         let start = egui::pos2(before.center().x, before.top() + 11.0);
         let end = start + egui::vec2(62.0, 30.0);
@@ -7305,6 +7533,9 @@ mod workspace_control_tests {
             (delta.x - 62.0).abs() < 2.0 && (delta.y - 30.0).abs() < 2.0,
             "{delta:?}"
         );
+        let placed = harness.state().center();
+        harness.set_size(egui::vec2(1040., 740.)).run_steps(3);
+        assert!(harness.state().center().distance(placed) < 2.);
     }
 
     #[test]

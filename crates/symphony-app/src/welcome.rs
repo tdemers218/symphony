@@ -162,7 +162,10 @@ impl Welcome {
         let top =
             (area.top() + ((area.height() - last_h) / 2.0).max(theme::TOP_BAR + 16.0)).round();
         let column = egui::Rect::from_min_size(
-            egui::pos2((area.center().x - COLUMN / 2.0).round(), top),
+            egui::pos2(
+                (area.center().x - COLUMN.min(area.width() - 32.) / 2.0).round(),
+                top,
+            ),
             Vec2::new(COLUMN.min(area.width() - 32.0), area.bottom() - top),
         );
         let mut col = ui.new_child(
@@ -170,21 +173,25 @@ impl Welcome {
                 .max_rect(column)
                 .layout(egui::Layout::top_down(egui::Align::Center)),
         );
-        // The mark.
-        col.scope(|ui| {
-            ui.multiply_opacity(logo_in);
-            ui.add(
-                egui::Image::new(egui::load::SizedTexture::new(mark, Vec2::splat(88.0)))
-                    .alt_text("Symphony logo"),
-            );
-        });
-        col.add_space(8.0);
+        // Prioritise reachable project rows when the screen is short.
+        let compact = !recent.is_empty() && area.height() < 760.;
+        if !compact {
+            // The mark.
+            col.scope(|ui| {
+                ui.multiply_opacity(logo_in);
+                ui.add(
+                    egui::Image::new(egui::load::SizedTexture::new(mark, Vec2::splat(88.0)))
+                        .alt_text("Symphony logo"),
+                );
+            });
+            col.add_space(8.0);
+        }
         // The title, centred under the mark.
         col.scope(|ui| {
             ui.multiply_opacity(title_in);
             ui.label(egui::RichText::new("Symphony").font(theme::wordmark()));
         });
-        col.add_space(24.0);
+        col.add_space(if compact { 12.0 } else { 24.0 });
 
         // The panel: glass over the blurred wallpaper.
         let painter = col.painter().clone();
@@ -211,7 +218,19 @@ impl Welcome {
                                 ui.label(error);
                                 ui.add_space(8.0);
                             }
-                            ui.horizontal_wrapped(|ui| {
+                            if busy {
+                                ui.horizontal(|ui| {
+                                    feedback::spinner(ui, 14.);
+                                    ui.label(if opening {
+                                        "Opening project"
+                                    } else if preparing {
+                                        "Checking for recovered scenes"
+                                    } else {
+                                        "Creating scene"
+                                    });
+                                });
+                            }
+                            widgets::dialog_row(ui, |ui| {
                                 if widgets::primary_button(
                                     ui,
                                     "Create scene",
@@ -221,27 +240,22 @@ impl Welcome {
                                 {
                                     self.create(ui.ctx());
                                 }
-                                if ui
-                                    .add_enabled(!busy, egui::Button::new("Open project…"))
-                                    .clicked()
-                                {
-                                    action = Some(Action::Open);
-                                }
                                 if self.can_cancel
                                     && ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked()
                                 {
                                     action = Some(Action::Cancel);
                                 }
-                                if busy {
-                                    feedback::spinner(ui, 14.0);
-                                    ui.label(if opening {
-                                        "Opening project"
-                                    } else if preparing {
-                                        "Checking for recovered scenes"
-                                    } else {
-                                        "Creating scene"
-                                    });
-                                }
+                                ui.with_layout(
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add_enabled(!busy, egui::Button::new("Open project…"))
+                                            .clicked()
+                                        {
+                                            action = Some(Action::Open);
+                                        }
+                                    },
+                                );
                             });
                             if !recent.is_empty() {
                                 ui.add_space(16.0);
@@ -250,19 +264,40 @@ impl Welcome {
                                         .color(theme::TEXT_SECONDARY),
                                 );
                                 ui.add_enabled_ui(!busy, |ui| {
-                                    for path in recent.iter().take(5) {
-                                        let text = recent_label(path, recent);
-                                        let row = egui::Button::new(text)
-                                            .min_size(Vec2::new(ui.available_width(), theme::ROW))
-                                            .wrap_mode(egui::TextWrapMode::Truncate);
-                                        if ui
-                                            .add(row)
-                                            .on_hover_text(path.display().to_string())
-                                            .clicked()
-                                        {
-                                            action = Some(Action::Recent(path.clone()));
-                                        }
+                                    let space = (area.bottom()
+                                        - ui.cursor().top()
+                                        - theme::HERO_PAD as f32
+                                        - 12.)
+                                        .max(theme::ROW);
+                                    let gap = ui.spacing().item_spacing.y;
+                                    let rows = ((space + gap) / (theme::ROW + gap)).floor().max(1.);
+                                    let height = rows * (theme::ROW + gap) - gap;
+                                    let mut list = egui::ScrollArea::vertical();
+                                    if rows < recent.len().min(5) as f32 {
+                                        list = list.scroll_bar_visibility(
+                                            egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                                        );
                                     }
+                                    list.max_height(height)
+                                        .min_scrolled_height(theme::ROW)
+                                        .show(ui, |ui| {
+                                            for path in recent.iter().take(5) {
+                                                let text = recent_label(path, recent);
+                                                let row = egui::Button::new(text)
+                                                    .min_size(Vec2::new(
+                                                        ui.available_width(),
+                                                        theme::ROW,
+                                                    ))
+                                                    .wrap_mode(egui::TextWrapMode::Truncate);
+                                                if ui
+                                                    .add(row)
+                                                    .on_hover_text(path.display().to_string())
+                                                    .clicked()
+                                                {
+                                                    action = Some(Action::Recent(path.clone()));
+                                                }
+                                            }
+                                        });
                                 });
                             }
                         });
@@ -313,9 +348,10 @@ impl Welcome {
         egui::Grid::new("scene-setup")
             .spacing(Vec2::new(12.0, 8.0))
             .show(ui, |ui| {
-                ui.label("Name");
+                let name = ui.label("Name");
                 if ui
                     .add(egui::TextEdit::singleline(&mut self.name).desired_width(290.0))
+                    .labelled_by(name.id)
                     .changed()
                 {
                     self.error = None;

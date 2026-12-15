@@ -669,6 +669,7 @@ impl Window {
         }
         let mut open = true;
         egui::Window::new("Time-lapse")
+            .constrain_to(crate::floating_window_bounds(ctx))
             .open(&mut open)
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())

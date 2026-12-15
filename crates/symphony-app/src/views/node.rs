@@ -2849,6 +2849,7 @@ fn properties(ctx: &egui::Context, s: &mut Session, state: &mut NodeViewState) {
     };
     let bones = state.setup.selected_bones(s);
     egui::Window::new("Node Properties")
+        .constrain_to(crate::floating_window_bounds(ctx))
         .default_size([328.0, 420.0])
         .id(egui::Id::unique("node-properties"))
         .collapsible(false)
@@ -5383,6 +5384,7 @@ fn preview(ctx: &egui::Context, s: &Session, state: &mut NodeViewState) {
         return;
     }
     egui::Window::new("Display render")
+        .constrain_to(crate::floating_window_bounds(ctx))
         .open(&mut state.preview_open)
         .collapsible(false)
         .show(ctx, |ui| {
