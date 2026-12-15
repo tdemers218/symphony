@@ -163,3 +163,38 @@ impl crate::SymphonyApp {
         }
     }
 }
+
+/// Review a split effect, reversed port order and a detached experiment together.
+pub(super) fn branch_scene(
+    s: &mut crate::session::Session,
+    view: &mut crate::views::node::NodeViewState,
+) {
+    use symphony_core::graph::{Effect, NodeKind};
+    let g = &mut s.doc.graph;
+    let drawing = s.doc.layers[0].node;
+    let combine = s.doc.composite;
+    let blur = || {
+        NodeKind::Effect(Effect::Blur {
+            radius: 8.,
+            mode: Default::default(),
+        })
+    };
+    let soft = g.add("Soft edge", blur());
+    let glow = g.add(
+        "Glow strength",
+        NodeKind::Effect(Effect::Opacity { amount: 0.6 }),
+    );
+    let crisp = g.add("Detail", NodeKind::Effect(Effect::Opacity { amount: 0.9 }));
+    let branch = g.add("Head pass", NodeKind::Composite);
+    g.add("Spare blur", blur());
+    g.connect(drawing, soft, 0);
+    g.connect(soft, glow, 0);
+    g.connect(drawing, crisp, 0);
+    g.connect(crisp, branch, 0);
+    g.connect(glow, branch, 1);
+    g.connect(s.doc.layers[1].node, combine, 0);
+    g.connect(branch, combine, 1);
+    g.connect(s.doc.layers[2].node, combine, 2);
+    s.select_graph_node(soft, true);
+    crate::views::node::arrange(s, view);
+}

@@ -1607,6 +1607,14 @@ impl SymphonyApp {
             });
             rx
         });
+        let mut node_view = node::NodeViewState::default();
+        node_view.layers_view = layers_view;
+        if shot.is_some()
+            && std::env::var_os("SYMPHONY_SHOT_BRANCHES").is_some()
+            && s.layer_count() >= 3
+        {
+            shot::branch_scene(&mut s, &mut node_view);
+        }
         let version = s.doc.version;
         // SYMPHONY_SHOT_FOLD=<node name>: that Timeline row folded.
         let mut timing = timing::TimingState::default();
@@ -1669,11 +1677,7 @@ impl SymphonyApp {
             hovered_view: None,
             shot_search_opened: false,
             search_uses,
-            node_view: {
-                let mut view = node::NodeViewState::default();
-                view.layers_view = layers_view;
-                view
-            },
+            node_view,
             manual: Default::default(),
             colour_lab: Default::default(),
             reference: Default::default(),

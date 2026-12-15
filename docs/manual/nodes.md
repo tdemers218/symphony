@@ -12,6 +12,12 @@ Timeline. Drawing branches open by default. Use the disclosure arrow beside
 a drawing to inspect its effects. Filtering shows matches with their parents.
 Clear the filter to return to your previous folds.
 
+Follow the tree lines to trace a drawing through its effects. When a node
+feeds several destinations, click its output count to jump to one. This
+clears the filter and opens the destination’s parents. Narrow panels keep
+the same destinations available under **Links**. A matte connection leaves
+the effect with its image source.
+
 Select a row to use **Inputs** and **Outputs** at the bottom of the panel.
 In a narrow dock, open **Links**. The eye toggles drawing visibility.
 The trash button acts on the selected visible row. A protected node, such as
@@ -87,8 +93,10 @@ scene has a chart.
 - Hold `Shift` while moving a connected node to line its ports up with
   the nodes above and below.
 - **Arrange nodes** (`A` in the Symphony profile, or **Edit → Arrange
-  nodes**) lays the graph out by signal flow. Undo restores the old
-  positions.
+  nodes**) follows the Camera back through the graph. Branches follow
+  Combine input order from left to right. Disconnected work sits to the
+  right. Groups move as units and retain their internal layout. Undo
+  restores the previous positions. Arrange never rewires the graph.
 - Scroll to zoom around the pointer; drag empty space to pan. A minimap
   appears when the graph is bigger than the view. **Reset Node view**
   (`R`, or the button at the bottom right, where the zoom level shows)

@@ -2289,6 +2289,14 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                         matches!(row.slot, Slot::Layer(_)) || drawing_branch[at];
                 }
             }
+            let mut outputs = BTreeMap::<NodeId, Vec<Input>>::new();
+            for link in s.doc.graph.links() {
+                outputs
+                    .entry(link.from)
+                    .or_default()
+                    .push((link.to, link.port));
+            }
+            let mut guides = vec![Pos2::ZERO; rows.len()];
             let mut blocked = vec![false; rows.len()];
             let mut shown = 0;
             for (at, row) in rows.iter().enumerate() {
@@ -2306,20 +2314,65 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                 }
                 let folded = filter.is_empty()
                     && row.has_children
-                    && state
-                        .layer_folds
-                        .get(&node)
-                        .copied()
-                        .unwrap_or(!drawing_branch[at]);
+                    && state.layer_folds.get(&node).copied().unwrap_or(
+                        !drawing_branch[at]
+                            && !matches!(
+                                s.doc.graph.node(node).map(|n| &n.kind),
+                                Some(NodeKind::Effect(_))
+                            ),
+                    );
                 let mut fold = None;
                 let row_indent =
                     (row.depth as f32 * 15.).min((ui.available_width() - 150.).max(0.));
+                let height = match row.slot {
+                    Slot::Layer(_) => drawing_height,
+                    _ if compact => 24.,
+                    _ => 30.,
+                };
+                let top = ui.cursor().top();
+                if reveal && selected_id == Some(node) && state.layer_filter.is_empty() {
+                    ui.scroll_to_rect(
+                        Rect::from_min_size(
+                            Pos2::new(ui.max_rect().left(), top),
+                            Vec2::new(1., height),
+                        ),
+                        None,
+                    );
+                }
+                let pivot = Pos2::new(
+                    ui.max_rect().left() + theme::TOOLBAR_BUTTON + 15. + row_indent,
+                    top + height * 0.5,
+                );
+                guides[at] = pivot;
+                if let Some(parent) = row.parent {
+                    let from = guides[parent];
+                    if pivot.x > from.x + 6. {
+                        let stroke = Stroke::new(
+                            1.,
+                            if selected_id == Some(node) {
+                                theme::ACCENT_SELECT
+                            } else {
+                                theme::LINE_STRONG
+                            },
+                        );
+                        let elbow = Pos2::new(from.x, pivot.y);
+                        ui.painter()
+                            .line_segment([from + Vec2::new(0., 8.), elbow], stroke);
+                        ui.painter().line_segment(
+                            [
+                                elbow,
+                                pivot - Vec2::new(if row.has_children { 6. } else { 0. }, 0.),
+                            ],
+                            stroke,
+                        );
+                    }
+                }
+                let destinations = outputs.get(&node).map(Vec::as_slice).unwrap_or_default();
                 let Slot::Layer(index) = row.slot else {
                     if let Slot::Node(j) = row.slot {
                         let id = tracks[j];
                         if let Some(n) = s.doc.graph.node(id) {
                             let name = node_name(n).to_owned();
-                            let kind = kind_label(&n.kind);
                             ui.horizontal(|ui| {
                                 ui.add_space(theme::TOOLBAR_BUTTON + 3. + row_indent);
                                 if layer_fold_button(
@@ -2332,7 +2385,15 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                                     fold = Some(!folded);
                                 }
                                 ui.vertical(|ui| {
-                                    layer_scene_node_row(ui, s, state, id, &name, kind, compact)
+                                    layer_scene_node_row(
+                                        ui,
+                                        s,
+                                        state,
+                                        id,
+                                        &name,
+                                        destinations,
+                                        height,
+                                    )
                                 });
                             });
                         }
@@ -2397,9 +2458,17 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                                 }
                                 return;
                             }
+                            let width = layer_output_width(
+                                ui,
+                                s,
+                                state,
+                                node,
+                                destinations,
+                                drawing_height,
+                            );
                             let name = s.layer_name(index);
                             let (rect, label) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), drawing_height),
+                                Vec2::new(width, drawing_height),
                                 Sense::click_and_drag(),
                             );
                             label.widget_info(|| {
@@ -2736,15 +2805,17 @@ fn layer_scene_node_row(
     state: &mut NodeViewState,
     id: NodeId,
     name: &str,
-    kind: &str,
-    compact: bool,
+    destinations: &[Input],
+    height: f32,
 ) {
     ui.push_id(id.0, |ui| {
+        let width = layer_output_width(ui, s, state, id, destinations, height);
+        let Some(node) = s.doc.graph.node(id) else {
+            return;
+        };
+        let kind = kind_label(&node.kind);
         let selected = s.selected_node == Some(id);
-        let (rect, row) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width(), if compact { 24. } else { 30. }),
-            Sense::click(),
-        );
+        let (rect, row) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
         row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
         if selected || row.hovered() {
             ui.painter().rect_filled(
@@ -2828,6 +2899,68 @@ fn layer_scene_node_row(
     });
 }
 
+/// Keep the destination picker outside the row's drag and rename hit area.
+fn layer_output_width(
+    ui: &mut egui::Ui,
+    s: &mut Session,
+    state: &mut NodeViewState,
+    id: NodeId,
+    outputs: &[Input],
+    height: f32,
+) -> f32 {
+    let width = ui.available_width();
+    if outputs.len() < 2 || width < 154. {
+        return width;
+    }
+    let rect = Rect::from_min_size(ui.cursor().left_top(), Vec2::new(width, height));
+    if ui.is_rect_visible(rect) {
+        let mut trailing = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("fan-out", id.0))
+                .max_rect(rect)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        output_picker(
+            &mut trailing,
+            s,
+            state,
+            outputs,
+            &format!("{} outputs", outputs.len()),
+        );
+    }
+    width - 92.
+}
+
+fn output_picker(
+    ui: &mut egui::Ui,
+    s: &mut Session,
+    state: &mut NodeViewState,
+    outputs: &[Input],
+    title: &str,
+) {
+    ui.menu_button(title, |ui| {
+        for &(target, port) in outputs {
+            let Some(node) = s.doc.graph.node(target) else {
+                continue;
+            };
+            let label = if matches!(node.kind, NodeKind::Composite | NodeKind::Code(_)) {
+                format!("{} · Input {}", node_name(node), port + 1)
+            } else if matches!(&node.kind,NodeKind::Effect(e) if e.has_matte_port() && port==1) {
+                format!("{} · Matte", node_name(node))
+            } else {
+                node_name(node).to_owned()
+            };
+            if ui.button(label).clicked() {
+                state.layer_filter.clear();
+                state.layer_last_selection = None;
+                s.select_graph_node(target, true);
+                select_nodes(state, &[target]);
+                ui.close();
+            }
+        }
+    });
+}
+
 fn layer_relationships(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, id: NodeId) {
     ui.push_id(("layer-relationships", id.0), |ui| {
         layer_connections_menu(ui, s, id);
@@ -2837,18 +2970,10 @@ fn layer_relationships(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewS
             .links()
             .iter()
             .filter(|link| link.from == id)
-            .filter_map(|link| Some((link.to, node_name(s.doc.graph.node(link.to)?).to_owned())))
+            .map(|link| (link.to, link.port))
             .collect();
         if !outputs.is_empty() {
-            ui.menu_button("Outputs", |ui| {
-                for (target, name) in outputs {
-                    if ui.button(name).clicked() {
-                        s.select_graph_node(target, true);
-                        select_nodes(state, &[target]);
-                        ui.close();
-                    }
-                }
-            });
+            output_picker(ui, s, state, &outputs, "Outputs");
         }
     });
 }
@@ -5708,101 +5833,7 @@ fn free_spot_with(
     [p.x, p.y]
 }
 
-/// Across-positions for a layered graph (rows top to bottom) that keep
-/// cables short and uncrossed: each node goes under the average of the
-/// nodes feeding it, then a pass back up centres parents over their
-/// children, a few times over. Each row keeps its order by those targets
-/// and never overlaps. Rows are reordered in place.
-fn arrange_columns(
-    rows: &mut [Vec<NodeId>],
-    links: &[Link],
-    width: impl Fn(NodeId) -> f32,
-    rig: impl Fn(NodeId) -> Option<NodeId>,
-) -> BTreeMap<NodeId, f32> {
-    let space = |id: NodeId| width(id) + NODE_GAP * 2.0;
-    let mut x = BTreeMap::<NodeId, f32>::new();
-    // Start: each row side by side, centred.
-    for row in rows.iter() {
-        let total: f32 = row.iter().map(|&id| space(id)).sum();
-        let mut at = -total / 2.0;
-        for &id in row {
-            x.insert(id, at + space(id) / 2.0);
-            at += space(id);
-        }
-    }
-    let place = |row: &mut Vec<NodeId>,
-                 x: &mut BTreeMap<NodeId, f32>,
-                 target: &dyn Fn(NodeId, f32) -> f32| {
-        let targets: BTreeMap<NodeId, f32> =
-            row.iter().map(|&id| (id, target(id, x[&id]))).collect();
-        // Keep each skeleton's bones adjacent even when its drawing
-        // connections would otherwise pull them through another rig.
-        row.sort_by(|a, b| {
-            rig(*a)
-                .cmp(&rig(*b))
-                .then_with(|| targets[a].total_cmp(&targets[b]))
-        });
-        // Left to right at the targets, but never overlapping.
-        let mut placed: Vec<f32> = Vec::with_capacity(row.len());
-        for (k, &id) in row.iter().enumerate() {
-            let mut at = targets[&id];
-            if k > 0 {
-                let prev = row[k - 1];
-                let gap = if rig(prev) != rig(id) { 36.0 } else { 0.0 };
-                at = at.max(placed[k - 1] + (space(prev) + space(id)) / 2.0 + gap);
-            }
-            placed.push(at);
-        }
-        // Then centre the row on its targets.
-        let shift = row
-            .iter()
-            .zip(&placed)
-            .map(|(id, at)| targets[id] - at)
-            .sum::<f32>()
-            / row.len().max(1) as f32;
-        for (&id, at) in row.iter().zip(placed) {
-            x.insert(id, at + shift);
-        }
-    };
-    let mean = |ids: Vec<NodeId>, x: &BTreeMap<NodeId, f32>, or: f32| {
-        let xs: Vec<f32> = ids.iter().filter_map(|id| x.get(id).copied()).collect();
-        if xs.is_empty() {
-            or
-        } else {
-            xs.iter().sum::<f32>() / xs.len() as f32
-        }
-    };
-    let parents = |id: NodeId| {
-        links
-            .iter()
-            .filter(|l| l.to == id)
-            .map(|l| l.from)
-            .collect::<Vec<_>>()
-    };
-    let children = |id: NodeId| {
-        links
-            .iter()
-            .filter(|l| l.from == id)
-            .map(|l| l.to)
-            .collect::<Vec<_>>()
-    };
-    for _ in 0..4 {
-        for row in rows.iter_mut().skip(1) {
-            let snapshot = x.clone();
-            place(row, &mut x, &|id, here| mean(parents(id), &snapshot, here));
-        }
-        let last = rows.len().saturating_sub(1);
-        for row in rows.iter_mut().take(last).rev() {
-            let snapshot = x.clone();
-            place(row, &mut x, &|id, here| mean(children(id), &snapshot, here));
-        }
-    }
-    for row in rows.iter_mut().skip(1) {
-        let snapshot = x.clone();
-        place(row, &mut x, &|id, here| mean(parents(id), &snapshot, here));
-    }
-    x
-}
+mod layout;
 
 /// The first row a node can occupy. Connections can push it later, so
 /// effects on a composite and nested composites retain top-down flow.
@@ -5821,100 +5852,7 @@ fn arrange_band(kind: &NodeKind) -> usize {
 }
 
 pub fn arrange(s: &mut Session, state: &mut NodeViewState) {
-    // Only the level being looked at: a group's nodes stay where they are
-    // until you arrange inside it.
-    let here: BTreeSet<NodeId> = s
-        .doc
-        .graph
-        .nodes()
-        .map(|(id, _)| id)
-        .filter(|&id| s.doc.node_groups.place(id, state.group) == Place::Here)
-        .collect();
-    let bands: BTreeMap<_, _> = s
-        .doc
-        .graph
-        .nodes()
-        .filter(|(id, _)| here.contains(id))
-        .map(|(id, node)| (id, arrange_band(&node.kind)))
-        .collect();
-    let mut depth: BTreeMap<_, _> = bands.iter().map(|(&id, &band)| (id, (band, 0))).collect();
-    let mut pending: BTreeMap<_, usize> = bands.keys().map(|&id| (id, 0)).collect();
-    let mut downstream = BTreeMap::<NodeId, Vec<NodeId>>::new();
-    for link in s.doc.graph.links() {
-        if pending.contains_key(&link.from) {
-            if let Some(degree) = pending.get_mut(&link.to) {
-                *degree += 1;
-                downstream.entry(link.from).or_default().push(link.to);
-            }
-        }
-    }
-    let mut ready: Vec<_> = pending
-        .iter()
-        .filter(|(_, count)| **count == 0)
-        .map(|(&id, _)| id)
-        .collect();
-    while let Some(id) = ready.pop() {
-        let (band, level) = depth[&id];
-        for &next in downstream.get(&id).into_iter().flatten() {
-            let target = depth.get_mut(&next).expect("known downstream node");
-            if band >= bands[&next] {
-                *target = (*target).max((band, level + 1));
-            }
-            if let Some(count) = pending.get_mut(&next) {
-                *count -= 1;
-                if *count == 0 {
-                    ready.push(next);
-                }
-            }
-        }
-    }
-    let mut by_depth = BTreeMap::<(usize, usize), Vec<NodeId>>::new();
-    for &id in &here {
-        by_depth
-            .entry(depth.get(&id).copied().unwrap_or_default())
-            .or_default()
-            .push(id);
-    }
-    let (row_bands, mut rows): (Vec<_>, Vec<_>) = by_depth.into_iter().unzip();
-    let graph = &s.doc.graph;
-    let links = graph.links();
-    let rigs: BTreeMap<_, _> = graph
-        .nodes()
-        .filter(|(id, node)| {
-            here.contains(id) && matches!(node.kind, NodeKind::Skeleton(_) | NodeKind::Bone(_))
-        })
-        .map(|(id, _)| (id, graph.rig_root(id)))
-        .collect();
-    let x = arrange_columns(
-        &mut rows,
-        links,
-        |id| card_width(graph, id),
-        |id| rigs.get(&id).copied(),
-    );
-    let mut edits = Vec::new();
-    let mut bounds = Rect::NOTHING;
-    let mut y = 43.0;
-    let mut previous_band = None;
-    for ((band, _), ids) in row_bands.into_iter().zip(&rows) {
-        if let Some(previous) = previous_band {
-            y += if previous == band { 76.0 } else { 108.0 };
-        }
-        previous_band = Some(band);
-        for &id in ids {
-            let after = [x[&id], y];
-            bounds = bounds.union(Rect::from_center_size(
-                Pos2::new(after[0], after[1]),
-                Vec2::new(card_width(&s.doc.graph, id), H),
-            ));
-            let before = s.doc.node_positions.get(&id).copied();
-            if before != Some(after) {
-                edits.push(Edit::MoveNode { id, before, after });
-            }
-        }
-    }
-    s.history.apply(&mut s.doc, "Arrange nodes", edits);
-    state.fit_next = bounds.is_finite().then_some(bounds);
-    state.drag = None;
+    layout::arrange(s, state);
 }
 
 fn card_width(graph: &symphony_core::graph::Graph, id: NodeId) -> f32 {
@@ -8984,6 +8922,60 @@ mod tests {
         assert_eq!(s.doc.node_positions, arranged);
         s.undo();
         assert!(s.doc.node_positions.is_empty());
+    }
+
+    #[test]
+    fn arrange_reserves_space_for_shared_branches() {
+        let mut s = Session::demo();
+        let mut state = NodeViewState::default();
+        crate::shot::branch_scene(&mut s, &mut state);
+        let pos = s.doc.node_positions.clone();
+        let named =
+            |name: &str| pos[&s.doc.graph.nodes().find(|(_, n)| n.name == name).unwrap().0][0];
+        let drawing = |i: usize| pos[&s.doc.layers[i].node][0];
+        let pass = s
+            .doc
+            .graph
+            .nodes()
+            .find(|(_, n)| n.name == "Head pass")
+            .unwrap()
+            .0;
+        assert_eq!(pos[&s.doc.layers[1].node][1], pos[&pass][1]);
+        assert!(drawing(1) + W < named("Detail"));
+        assert!(named("Detail") < drawing(0) && drawing(0) < named("Soft edge"));
+        assert!(named("Soft edge") + W < drawing(2));
+        assert_eq!(named("Soft edge"), named("Glow strength"));
+        assert!(overlapping(&s).is_empty());
+        arrange(&mut s, &mut state);
+        assert_eq!(pos, s.doc.node_positions);
+    }
+
+    #[test]
+    fn layers_reveal_both_branches_and_jump_from_filter() {
+        use egui_kittest::kittest::Queryable;
+        let mut s = Session::demo();
+        let mut state = NodeViewState::default();
+        crate::shot::branch_scene(&mut s, &mut state);
+        let detail = s
+            .doc
+            .graph
+            .nodes()
+            .find(|(_, n)| n.name == "Detail")
+            .unwrap()
+            .0;
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(640., 770.))
+            .build_ui_state(|ui, (s, state)| layer_stack(ui, s, state), (s, state));
+        h.run_steps(3);
+        assert!(h.query_by_label("Detail").is_some());
+        h.state_mut().1.layer_filter = "head".into();
+        h.run_steps(3);
+        h.get_by_label("2 outputs").click();
+        h.run_steps(3);
+        h.get_by_label("Detail").click();
+        h.run_steps(3);
+        assert_eq!(selected_node(&h.state().0), Some(detail));
+        assert!(h.state().1.layer_filter.is_empty());
     }
 
     #[test]

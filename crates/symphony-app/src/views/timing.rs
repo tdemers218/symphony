@@ -621,9 +621,25 @@ fn kind_of(s: &Session, id: NodeId) -> Option<&NodeKind> {
     s.doc.graph.node(id).map(|n| &n.kind)
 }
 
+// Index only image inputs. A matte connection must not move the effect
+// under the drawing supplying its mask.
+type EffectBranches = std::collections::HashMap<NodeId, Vec<NodeId>>;
+fn effect_branches(s: &Session) -> EffectBranches {
+    let mut branches = EffectBranches::new();
+    for link in s.doc.graph.links() {
+        if link.port == 0 && matches!(kind_of(s, link.to), Some(NodeKind::Effect(_))) {
+            branches.entry(link.from).or_default().push(link.to);
+        }
+    }
+    for list in branches.values_mut() {
+        list.sort_unstable();
+    }
+    branches
+}
+
 /// The pegs above a layer's drawing (outermost first) and the effects
 /// after it, in order.
-fn layer_chain(s: &Session, layer: usize) -> (Vec<NodeId>, Vec<NodeId>) {
+fn layer_chain(s: &Session, layer: usize, branches: &EffectBranches) -> (Vec<NodeId>, Vec<NodeId>) {
     let graph = &s.doc.graph;
     let node = s.doc.layers[layer].node;
     let mut pegs = Vec::new();
@@ -647,29 +663,28 @@ fn layer_chain(s: &Session, layer: usize) -> (Vec<NodeId>, Vec<NodeId>) {
     }
     pegs.reverse();
     let mut effects = Vec::new();
-    let mut cur = node;
-    while let Some(next) = graph
-        .links()
-        .iter()
-        .find(|l| {
-            l.from == cur && l.port == 0 && matches!(kind_of(s, l.to), Some(NodeKind::Effect(_)))
-        })
-        .map(|l| l.to)
-    {
-        if effects.contains(&next) || effects.len() > 32 {
-            break;
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![node];
+    while let Some(current) = stack.pop() {
+        if !seen.insert(current) {
+            continue;
         }
-        effects.push(next);
-        cur = next;
+        if current != node {
+            effects.push(current);
+        }
+        if let Some(children) = branches.get(&current) {
+            stack.extend(children.iter().rev());
+        }
     }
     (pegs, effects)
 }
 
 /// Nodes that are part of some layer's hierarchy.
 fn attached_nodes(s: &Session) -> std::collections::HashSet<NodeId> {
+    let branches = effect_branches(s);
     (0..s.layer_count())
         .flat_map(|i| {
-            let (pegs, effects) = layer_chain(s, i);
+            let (pegs, effects) = layer_chain(s, i, &branches);
             pegs.into_iter().chain(effects)
         })
         .collect()
@@ -711,8 +726,12 @@ pub(super) fn hierarchy_rows(s: &Session, tracks: &[NodeId], sounds: usize) -> V
             }
             at
         };
+    let branches = effect_branches(s);
+    // Keep simple chains flat. At a fork, give each arm a collapsible
+    // head so its downstream effects stay visibly separate from siblings.
+    let mut effect_parent = std::collections::HashMap::new();
     for i in 0..s.layer_count() {
-        let (pegs, effects) = layer_chain(s, i);
+        let (pegs, effects) = layer_chain(s, i, &branches);
         let mut parent = None;
         for peg in pegs {
             let Some(j) = index(peg) else { continue };
@@ -745,12 +764,19 @@ pub(super) fn hierarchy_rows(s: &Session, tracks: &[NodeId], sounds: usize) -> V
                 children: Vec::new(),
             },
         );
+        let drawing = s.doc.layers[i].node;
+        if let Some(first) = branches.get(&drawing) {
+            for &fx in first {
+                effect_parent.insert(fx, (layer, first.len() > 1));
+            }
+        }
         for fx in effects {
             if let (Some(j), false) = (index(fx), branch_of.contains_key(&fx)) {
+                let (owner, arm) = effect_parent.get(&fx).copied().unwrap_or((layer, false));
                 let at = attach(
                     &mut tree,
                     &mut roots,
-                    Some(layer),
+                    Some(owner),
                     Branch {
                         slot: Slot::Node(j),
                         key: fx,
@@ -758,6 +784,12 @@ pub(super) fn hierarchy_rows(s: &Session, tracks: &[NodeId], sounds: usize) -> V
                     },
                 );
                 branch_of.insert(fx, at);
+                if let Some(children) = branches.get(&fx) {
+                    let fork = children.len() > 1;
+                    for &child in children {
+                        effect_parent.insert(child, (if arm || fork { at } else { owner }, fork));
+                    }
+                }
             }
         }
     }
@@ -2792,7 +2824,7 @@ mod hierarchy_tests {
             .iter()
             .any(|l| l.from == fx && l.to == out_before.to));
         // The rows: old peg, new peg, then the layer, then its effect.
-        let (pegs, effects) = layer_chain(&s, 0);
+        let (pegs, effects) = layer_chain(&s, 0, &effect_branches(&s));
         assert_eq!(pegs, vec![old_peg, new_peg]);
         assert_eq!(effects, vec![fx]);
         let tracks = vec![fx, new_peg, old_peg];
