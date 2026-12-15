@@ -6,6 +6,9 @@ pub(super) struct Routes {
     ends: Vec<(Input, Pos2, Pos2)>,
     pub(super) outlined: BTreeSet<Input>,
     shadows: BTreeMap<Input, std::sync::Arc<egui::Mesh>>,
+    samples: Vec<Vec<Pos2>>,
+    bands: BTreeMap<i32, Vec<usize>>,
+    bounds: Vec<Rect>,
     paths: BTreeMap<Input, Vec<Pos2>>,
 }
 
@@ -35,7 +38,61 @@ fn intersection(a: Segment, b: Segment) -> Option<(Pos2, Vec2)> {
     Some((a.a + u * t, normal.normalized() * det.signum()))
 }
 
+fn band(y: f32) -> i32 {
+    (y / 64.).floor() as i32
+}
+
 impl Routes {
+    /// Approximate a soft line spread with three translucent strokes.
+    /// Only settled sections actually behind this card get the treatment.
+    pub(super) fn frost(
+        &self,
+        painter: &egui::Painter,
+        card: Rect,
+        ink: &BTreeMap<Input, egui::Color32>,
+    ) {
+        let clip = card
+            .shrink((card.height() * 0.08).max(1.))
+            .intersect(painter.clip_rect());
+        if clip.width() < 4. || clip.height() < 4. {
+            return;
+        }
+        let inside = painter.with_clip_rect(clip);
+        let top = band(clip.top());
+        for (&row, wires) in self.bands.range(top..=band(clip.bottom())) {
+            for &wire in wires {
+                let (key, from, to) = self.ends[wire];
+                let bounds = self.bounds[wire];
+                if row != top.max(band(bounds.top())) || !bounds.intersects(clip) {
+                    continue;
+                }
+                let Some(&colour) = ink.get(&key) else {
+                    continue;
+                };
+                let points = self.path(key, from, to).unwrap_or(&self.samples[wire]);
+                let mut start = None;
+                for (i, pair) in points.windows(2).enumerate() {
+                    let hit = Rect::from_two_pos(pair[0], pair[1]).intersects(clip);
+                    if hit {
+                        start.get_or_insert(i);
+                    }
+                    if !hit || i + 2 == points.len() {
+                        if let Some(first) = start.take() {
+                            let last = if hit { i + 1 } else { i };
+                            let section = &points[first..=last];
+                            for (width, alpha) in [(10., 0.035), (6., 0.055), (3.5, 0.065)] {
+                                inside.add(egui::Shape::line(
+                                    section.to_vec(),
+                                    Stroke::new(width, colour.gamma_multiply(alpha)),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn paint_shadow(&self, painter: &egui::Painter, key: Input) {
         if let Some(mesh) = self.shadows.get(&key) {
             painter.add(egui::Shape::Mesh(mesh.clone()));
@@ -71,9 +128,7 @@ impl Routes {
         self.paths.clear();
         self.shadows.clear();
         self.outlined.clear();
-        if self.ends.len() < 2 {
-            return;
-        }
+
         let mut segments = Vec::new();
         let mut samples = Vec::new();
         for (wire, &(_, from, to)) in self.ends.iter().enumerate() {
@@ -94,9 +149,23 @@ impl Routes {
             }
             samples.push(points);
         }
+        // Index only short spans of visible-space geometry. A card can
+        // query nearby wires without scanning the graph on every repaint.
+        self.bands.clear();
+        self.bounds.clear();
+        for (wire, points) in samples.iter().enumerate() {
+            let bounds = Rect::from_points(points).expand(14.);
+            self.bounds.push(bounds);
+            for row in band(bounds.top())
+                ..=band(bounds.bottom()).min(band(bounds.top()).saturating_add(512))
+            {
+                self.bands.entry(row).or_default().push(wire);
+            }
+        }
+        self.samples = samples;
         segments.sort_unstable_by(|a, b| a.bounds.left().total_cmp(&b.bounds.left()));
-        let mut shaded = vec![Vec::<Pos2>::new(); samples.len()];
-        let mut occupied = vec![Vec::<Pos2>::new(); samples.len()];
+        let mut shaded = vec![Vec::<Pos2>::new(); self.samples.len()];
+        let mut occupied = vec![Vec::<Pos2>::new(); self.samples.len()];
         // Bound work even for piles of coincident cables.
         let mut budget = segments.len() * 48;
         for (i, &first) in segments.iter().enumerate() {
@@ -127,7 +196,7 @@ impl Routes {
                 let radius = [from, to, self.ends[a.wire].1, self.ends[a.wire].2]
                     .into_iter()
                     .map(|p| p.distance(center))
-                    .fold(34_f32, f32::min);
+                    .fold(54_f32, f32::min);
                 if radius >= 10. && !shaded[b.wire].iter().any(|p| p.distance(center) < 10.) {
                     self.shadow(key, center);
                     shaded[b.wire].push(center);
@@ -135,7 +204,7 @@ impl Routes {
                 if radius < 14.
                     || [a.wire, b.wire]
                         .into_iter()
-                        .any(|w| occupied[w].iter().any(|p| p.distance(center) < 68.))
+                        .any(|w| occupied[w].iter().any(|p| p.distance(center) < 108.))
                 {
                     continue;
                 }
@@ -146,7 +215,7 @@ impl Routes {
                 let path = self.paths.entry(key).or_insert_with(|| {
                     // Subdivide only routed wires for a round crossover at low zoom.
                     let mut fine = vec![from];
-                    for pair in samples[b.wire].windows(2) {
+                    for pair in self.samples[b.wire].windows(2) {
                         fine.extend((1..=4).map(|i| pair[0].lerp(pair[1], i as f32 / 4.)));
                     }
                     fine
@@ -157,12 +226,14 @@ impl Routes {
                     .iter_mut()
                     .enumerate()
                     .skip(1)
-                    .take((samples[b.wire].len() - 1) * 4 - 1)
+                    .take((self.samples[b.wire].len() - 1) * 4 - 1)
                 {
                     let d = p.distance(center);
                     if d >= radius {
                         continue;
                     }
+                    // Preserve some forward motion through shallow crossings.
+                    // A full right turn here would produce a tiny S-shaped hook.
                     let f = 1. - d / radius;
                     let side = if j / 4 == b.index {
                         (*p - center).dot(dir).signum()
@@ -171,7 +242,10 @@ impl Routes {
                     } else {
                         1.
                     };
-                    *p = p.lerp(center + normal * (side * d * 0.65), f * f * (3. - 2. * f));
+                    *p = p.lerp(
+                        center + normal * (side * d * 0.65),
+                        0.78 * f * f * (3. - 2. * f),
+                    );
                 }
                 occupied[a.wire].push(center);
                 occupied[b.wire].push(center);
@@ -199,7 +273,7 @@ mod tests {
             .min_by(|p, q| p[0].distance(center).total_cmp(&q[0].distance(center)))
             .unwrap();
         let dir = (nearest[1] - nearest[0]).normalized();
-        assert!(dir.y > 0.85, "{dir:?}");
+        assert!(dir.y > 0.82, "{dir:?}");
         for &p in path {
             assert!(near_cable(p, b.1, b.2, Some(path)) < 0.01);
         }

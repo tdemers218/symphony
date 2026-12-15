@@ -186,7 +186,7 @@ pub(super) fn branch_scene(
     );
     let crisp = g.add("Detail", NodeKind::Effect(Effect::Opacity { amount: 0.9 }));
     let branch = g.add("Head pass", NodeKind::Composite);
-    g.add("Spare blur", blur());
+    let spare = g.add("Spare blur", blur());
     g.connect(drawing, soft, 0);
     g.connect(soft, glow, 0);
     g.connect(drawing, crisp, 0);
@@ -202,6 +202,7 @@ pub(super) fn branch_scene(
         let left = s.doc.layers[1].peg;
         let right = s.doc.layers[2].peg;
         // Hand-placed example with clear space between the two rows.
+        positions.insert(spare, [242., 203.]);
         positions.insert(left, [455., 145.]);
         positions.insert(right, [225., 145.]);
         positions.insert(s.doc.layers[1].node, [225., 298.]);

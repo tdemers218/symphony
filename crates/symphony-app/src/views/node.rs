@@ -7197,6 +7197,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
             }
         }
     }
+    let mut glass_ink = BTreeMap::new();
     for &(link, from, to) in &state.drawn_links {
         if auto_wire.and_then(AutoWire::replaced) == Some(link) || moving.contains(&link) {
             continue;
@@ -7208,6 +7209,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         let removing =
             cut == Some(link) || detach.is_some_and(|id| link.from == id || link.to == id);
         let style = cable_style(link, removing);
+        glass_ink.insert(input, style.color);
         state.routes.paint_shadow(&painter, input);
         let border = Stroke::new(style.width + 4., theme::BG_BASE);
         if let Some(path) = state.routes.path(input, from, to) {
@@ -7326,10 +7328,11 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         painter.rect(
             *card,
             radius,
-            face,
+            face.gamma_multiply(0.94),
             Stroke::new(1.0 + 2.0 * lift, edge),
             StrokeKind::Inside,
         );
+        state.routes.frost(&painter, *card, &glass_ink);
         let mut font = theme::body();
         font.size *= zoom;
         widgets::fitted_text(
@@ -7372,10 +7375,11 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         painter.rect(
             card,
             radius,
-            face,
+            face.gamma_multiply(0.94),
             Stroke::new(1.0 + 2.0 * lift, theme::LINE_STRONG),
             StrokeKind::Inside,
         );
+        state.routes.frost(&painter, card, &glass_ink);
         let inset = 3.0 * zoom;
         painter.rect_stroke(
             card.shrink(inset),
