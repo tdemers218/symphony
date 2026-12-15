@@ -48,10 +48,11 @@ pub fn how(ui: &mut egui::Ui, text: &str) {
 /// A section heading that doesn't fold, for a panel's essentials (D3.29).
 /// It looks the same as a folding section's.
 pub fn heading(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(6.0);
+    ui.add_space(8.0);
     ui.label(
         egui::RichText::new(title)
             .font(theme::body())
+            .strong()
             .color(theme::TEXT_PRIMARY),
     );
 }

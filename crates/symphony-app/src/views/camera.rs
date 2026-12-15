@@ -1353,163 +1353,183 @@ fn top_toolbar(
         .inner_margin(egui::Margin::symmetric(theme::CARD_PAD, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                if !still_workspace {
-                    let tip = keymap::tooltip(profile, Action::ToggleOnionSkin);
-                    if icons::button(ui, Icon::Onion, s.onion.on, true, &tip).clicked() {
-                        s.toggle_onion();
+                theme::secondary_toolbar(ui);
+                let width = ui.available_width();
+                let aligning = s.onion.alignment_edit.is_some();
+                let onion_room = if still_workspace {0.} else if aligning {340.} else {135.};
+                let art_room = if s.overlay_underlay {175.} else {120.};
+                let mut controls = |ui: &mut egui::Ui, compact: bool| {
+                    if !still_workspace {
+                        onion_toolbar(ui, s, profile, drawing_only);
                     }
-                    // The details live in a small menu, so the bar keeps its
-                    // room for view and drawing controls.
-                    let summary = if s.onion.on {
-                        format!(
-                            "{} | {}{}",
-                            s.onion.before,
-                            s.onion.after,
-                            if onion_shifted(s) { " · Adjusted" } else { "" }
-                        )
+                    if compact {
+                        ui.horizontal(|ui| art_layer_toolbar(ui, s, profile));
                     } else {
-                        "Off".to_owned()
-                    };
-                    let settings = ui
-                        .button(egui::RichText::new(summary).font(theme::dense()))
-                        .on_hover_text("Onion skin settings");
-                    egui::Popup::menu(&settings)
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .show(|ui| {
-                            ui.set_min_width(220.0);
-                            let counts: [(&str, Action, Action, bool); 2] = [
-                                (
-                                    "Previous drawings",
-                                    Action::OnionLessPrevious,
-                                    Action::OnionMorePrevious,
-                                    true,
-                                ),
-                                (
-                                    "Next drawings",
-                                    Action::OnionLessNext,
-                                    Action::OnionMoreNext,
-                                    false,
-                                ),
-                            ];
-                            for (label, less, more, before) in counts {
-                                ui.horizontal(|ui| {
-                                    dense_label(ui, label);
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            let n = if before {
-                                                s.onion.before
-                                            } else {
-                                                s.onion.after
-                                            };
-                                            if icons::button(
-                                                ui,
-                                                Icon::Plus,
-                                                false,
-                                                n < 9,
-                                                &keymap::tooltip(profile, more),
-                                            )
-                                            .clicked()
-                                            {
-                                                s.onion_step(before, 1);
-                                            }
-                                            dense_label(ui, n.to_string());
-                                            if icons::button(
-                                                ui,
-                                                Icon::Minus,
-                                                false,
-                                                n > 0,
-                                                &keymap::tooltip(profile, less),
-                                            )
-                                            .clicked()
-                                            {
-                                                s.onion_step(before, -1);
-                                            }
-                                        },
-                                    );
-                                });
-                            }
-                            let mut percent = s.onion.opacity * 100.0;
-                            if symphony_ui::widgets::precise_slider(
-                                ui,
-                                egui::Slider::new(&mut percent, 5.0..=100.0)
-                                    .step_by(1.0)
-                                    .suffix("%")
-                                    .text("Opacity"),
-                            )
-                            .changed()
-                            {
-                                s.onion.opacity = percent / 100.0;
-                            }
-                            ui.separator();
-                            if ui
-                                .add_enabled(
-                                    s.onion.before + s.onion.after > 0,
-                                    egui::Button::new("Align onion skins"),
-                                )
-                                .on_disabled_hover_text("Show a previous or next drawing first")
-                                .clicked()
-                            {
-                                s.begin_onion_alignment();
-                                ui.close();
-                            }
-                            if ui
-                                .add_enabled(onion_shifted(s), egui::Button::new("Reset alignment"))
-                                .clicked()
-                            {
-                                s.onion.alignment = Default::default();
-                            }
-                            if drawing_only {
-                                ui.separator();
-                                ui.checkbox(&mut s.light_table, "Light table")
-                                    .on_hover_text("Show the other layers' drawings faintly");
-                            }
-                        });
-                    if let Some((original, mut side)) = s.onion.alignment_edit {
-                        let enter = !ui.ctx().text_edit_focused()
-                            && ui.input_mut(|input| {
-                                input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
-                            });
-                        let escape = ui.input_mut(|input| {
-                            input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
-                        });
-                        ui.separator();
-                        ui.add_enabled_ui(s.onion.before > 0, |ui| {
-                            ui.selectable_value(&mut side, 0, "Previous")
-                        });
-                        ui.add_enabled_ui(s.onion.after > 0, |ui| {
-                            ui.selectable_value(&mut side, 1, "Next")
-                        });
-                        let done = ui
-                            .button("Done")
-                            .on_hover_text("Drag to move, Shift-drag to rotate. Enter to finish.");
-                        if escape {
-                            s.onion.alignment = original;
-                            s.onion.alignment_edit = None;
-                        } else if enter || done.clicked() {
-                            s.onion.alignment_edit = None;
-                        } else {
-                            s.onion.alignment_edit = Some((original, side));
-                        }
+                        art_layer_toolbar(ui, s, profile);
                     }
-                    ui.add_space(10.0);
+                    let mut display = |ui: &mut egui::Ui| {
+                        s.guides.menu(ui);
+                        if !drawing_only {
+                            bars_menu(ui, s);
+                            widgets::toggle_button(ui, render_effects, "Render effects")
+                                .on_hover_text("Preview Camera effects. Turn off to position the unprocessed artwork.");
+                        }
+                    };
+                    let display_room = if drawing_only { 100. } else { 285. };
+                    if !compact && ui.available_width() < display_room {
+                        ui.menu_button("More…", &mut display);
+                    } else {
+                        display(ui);
+                    }
+                };
+                if width < onion_room + art_room + 68. {
+                    ui.menu_button("View…", |ui| controls(ui, true));
+                } else {
+                    controls(ui, false);
                 }
-                art_layer_toolbar(ui, s, profile);
-                s.guides.menu(ui);
-                if !drawing_only {
-                    bars_menu(ui, s);
-                    widgets::toggle_button(ui, render_effects, "Render effects").on_hover_text(
-                        "Preview Camera effects. Turn off to position the unprocessed artwork.",
-                    );
-                }
-                if drawing_only {
+                if drawing_only && ui.available_width() > 222. {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         dense_label(ui, "Selected drawing only, without pegs");
                     });
                 }
             });
         });
+}
+
+fn onion_toolbar(ui: &mut egui::Ui, s: &mut Session, profile: Profile, drawing_only: bool) {
+    let tip = keymap::tooltip(profile, Action::ToggleOnionSkin);
+    if icons::button(ui, Icon::Onion, s.onion.on, true, &tip).clicked() {
+        s.toggle_onion();
+    }
+    // The details live in a small menu, so the bar keeps its
+    // room for view and drawing controls.
+    let summary = if s.onion.on {
+        format!(
+            "{} | {}{}",
+            s.onion.before,
+            s.onion.after,
+            if onion_shifted(s) { " · Adjusted" } else { "" }
+        )
+    } else {
+        "Off".to_owned()
+    };
+    let settings = ui
+        .button(egui::RichText::new(summary).font(theme::dense()))
+        .on_hover_text("Onion skin settings");
+    egui::Popup::menu(&settings)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_width(220.0);
+            let counts: [(&str, Action, Action, bool); 2] = [
+                (
+                    "Previous drawings",
+                    Action::OnionLessPrevious,
+                    Action::OnionMorePrevious,
+                    true,
+                ),
+                (
+                    "Next drawings",
+                    Action::OnionLessNext,
+                    Action::OnionMoreNext,
+                    false,
+                ),
+            ];
+            for (label, less, more, before) in counts {
+                ui.horizontal(|ui| {
+                    dense_label(ui, label);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let n = if before {
+                            s.onion.before
+                        } else {
+                            s.onion.after
+                        };
+                        if icons::button(
+                            ui,
+                            Icon::Plus,
+                            false,
+                            n < 9,
+                            &keymap::tooltip(profile, more),
+                        )
+                        .clicked()
+                        {
+                            s.onion_step(before, 1);
+                        }
+                        dense_label(ui, n.to_string());
+                        if icons::button(
+                            ui,
+                            Icon::Minus,
+                            false,
+                            n > 0,
+                            &keymap::tooltip(profile, less),
+                        )
+                        .clicked()
+                        {
+                            s.onion_step(before, -1);
+                        }
+                    });
+                });
+            }
+            let mut percent = s.onion.opacity * 100.0;
+            if symphony_ui::widgets::precise_slider(
+                ui,
+                egui::Slider::new(&mut percent, 5.0..=100.0)
+                    .step_by(1.0)
+                    .suffix("%")
+                    .text("Opacity"),
+            )
+            .changed()
+            {
+                s.onion.opacity = percent / 100.0;
+            }
+            ui.separator();
+            if ui
+                .add_enabled(
+                    s.onion.before + s.onion.after > 0,
+                    egui::Button::new("Align onion skins"),
+                )
+                .on_disabled_hover_text("Show a previous or next drawing first")
+                .clicked()
+            {
+                s.begin_onion_alignment();
+                ui.close();
+            }
+            if ui
+                .add_enabled(onion_shifted(s), egui::Button::new("Reset alignment"))
+                .clicked()
+            {
+                s.onion.alignment = Default::default();
+            }
+            if drawing_only {
+                ui.separator();
+                ui.checkbox(&mut s.light_table, "Light table")
+                    .on_hover_text("Show the other layers' drawings faintly");
+            }
+        });
+    if let Some((original, mut side)) = s.onion.alignment_edit {
+        let enter = !ui.ctx().text_edit_focused()
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        let escape =
+            ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        ui.separator();
+        ui.add_enabled_ui(s.onion.before > 0, |ui| {
+            ui.selectable_value(&mut side, 0, "Previous")
+        });
+        ui.add_enabled_ui(s.onion.after > 0, |ui| {
+            ui.selectable_value(&mut side, 1, "Next")
+        });
+        let done = ui
+            .button("Done")
+            .on_hover_text("Drag to move, Shift-drag to rotate. Enter to finish.");
+        if escape {
+            s.onion.alignment = original;
+            s.onion.alignment_edit = None;
+        } else if enter || done.clicked() {
+            s.onion.alignment_edit = None;
+        } else {
+            s.onion.alignment_edit = Some((original, side));
+        }
+    }
+    ui.add_space(10.0);
 }
 
 /// Black bars over the camera frame: rounded edges or a cinematic shape.
@@ -1592,7 +1612,7 @@ fn bottom_toolbar(ui: &mut egui::Ui, state: &mut CanvasState, profile: Profile) 
         .inner_margin(egui::Margin::symmetric(theme::CARD_PAD, 4))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
+                theme::secondary_toolbar(ui);
                 let mut zoom = state.zoom;
                 egui::ComboBox::from_id_salt(ui.scope_id().with("zoom"))
                     .width(72.0)
@@ -3424,5 +3444,28 @@ mod zoom_key_tests {
             !std::sync::Arc::ptr_eq(&edited, &tilted),
             "an edit rebuilds it"
         );
+    }
+}
+
+#[test]
+fn camera_toolbar_keeps_effects_reachable_at_three_widths() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    for (width, menu) in [(240., Some("View…")), (420., Some("More…")), (780., None)] {
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(width, 600.))
+            .build_ui_state(
+                |ui, (session, effects)| {
+                    top_toolbar(ui, session, Profile::Symphony, false, effects, false)
+                },
+                (Session::new_scene(), true),
+            );
+        h.run_steps(3);
+        if let Some(label) = menu {
+            h.get_by_label(label).click();
+            h.run_steps(4);
+        }
+        h.get_by_label("Render effects").click();
+        h.run_steps(3);
+        assert!(!h.state().1, "width {width}");
     }
 }

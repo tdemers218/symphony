@@ -331,6 +331,15 @@ apply as you make them.
 | Devices | Phones and tablets as extra panels: start, pair, forget (see [Phones and tablets](#phones-and-tablets)) |
 | Extra tools | Browse, download and remove plugins and tools made for Symphony (see [Extra tools](#extra-tools)) |
 
+**Follow Mac display settings** is on by default under Interface. Reduce Motion
+stops interface transitions, Reduce Transparency makes workspace panels and
+floating backdrops opaque, and Increase Contrast strengthens standard control
+edges. Turn off following to use Symphony’s own settings. Your saved choices
+survive either change. The artwork and exported frames stay the same.
+
+When the Camera or Drawing toolbar runs short of space, open **More…** for
+display options. In the narrowest docks, open **View…** for the whole toolbar.
+
 ## Extra tools
 
 **Preferences → Extra tools** is a browser for plugins and tools made for

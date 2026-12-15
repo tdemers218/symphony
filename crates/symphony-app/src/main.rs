@@ -11,6 +11,7 @@ mod brush_import;
 mod code_cli;
 mod codec;
 mod crash;
+mod display_preferences;
 mod extras;
 mod guide_search;
 mod import;
@@ -188,6 +189,8 @@ struct Saved {
     /// Blur, glass and shadows (off on slower computers).
     #[serde(default = "yes")]
     interface_effects: bool,
+    #[serde(default = "yes")]
+    follow_display: bool,
     workspace: Workspace,
     #[serde(default)]
     layers_view: bool,
@@ -436,6 +439,9 @@ struct SymphonyApp {
     interface_animations: bool,
     /// Blur, glass and shadows; off also turns animations off.
     interface_effects: bool,
+    follow_display: bool,
+    display: display_preferences::Display,
+    next_display_check: std::time::Instant,
     s: Session,
     /// Brush and Pencil presets, kept in preferences like Harmony's.
     presets: presets::Presets,
@@ -948,8 +954,9 @@ impl SymphonyApp {
         };
         let interface_animations = saved.as_ref().is_none_or(|s| s.interface_animations);
         let interface_effects = saved.as_ref().is_none_or(|s| s.interface_effects);
-        theme::set_effects(&cc.egui_ctx, interface_effects);
-        theme::set_motion(&cc.egui_ctx, interface_animations && interface_effects);
+        let follow_display = saved.as_ref().is_none_or(|s| s.follow_display);
+        let display = display_preferences::Display::system(follow_display);
+        display.apply(&cc.egui_ctx, interface_effects, interface_animations);
         let brush_size_cursor = saved.as_ref().is_none_or(|s| s.brush_size_cursor);
         let apply_mode = saved.as_ref().map(|s| s.apply_mode).unwrap_or_default();
         let overlay_underlay = saved.as_ref().is_some_and(|s| s.overlay_underlay);
@@ -1602,6 +1609,9 @@ impl SymphonyApp {
             wallpaper: wallpaper::Wallpaper::new(&cc.egui_ctx, wallpaper_choice, wallpaper_blur),
             interface_animations,
             interface_effects,
+            follow_display,
+            display,
+            next_display_check: std::time::Instant::now(),
             s,
             workspace,
             layouts,
@@ -3139,7 +3149,7 @@ impl SymphonyApp {
     /// offers the same docking choices for keyboard and pen users.
     fn tools_strip(&mut self, ui: &mut egui::Ui, horizontal: bool, workspace: egui::Rect) {
         let frame = egui::Frame::new()
-            .fill(theme::GLASS_PANEL)
+            .fill(theme::panel_surface())
             .corner_radius(theme::GLASS_RADIUS)
             .inner_margin(egui::Margin::same(theme::GLASS_TOOL_INSET))
             .show(ui, |ui| {
@@ -4811,7 +4821,7 @@ impl SymphonyApp {
                 Command::OpenPreferences,
                 "prefs",
             )
-            .words("settings options"),
+            .words("settings options accessibility reduce motion transparency increase contrast follow mac display"),
         );
         // Tool size and layer visibility.
         out.push(
@@ -5069,12 +5079,13 @@ impl SymphonyApp {
                     ),
                     Setting::InterfaceEffects => {
                         self.interface_effects = !self.interface_effects;
-                        theme::set_effects(ctx, self.interface_effects);
-                        theme::set_motion(ctx, self.interface_animations && self.interface_effects);
+                        self.display
+                            .apply(ctx, self.interface_effects, self.interface_animations);
                     }
                     Setting::InterfaceAnimations => {
                         self.interface_animations = !self.interface_animations;
-                        theme::set_motion(ctx, self.interface_animations && self.interface_effects);
+                        self.display
+                            .apply(ctx, self.interface_effects, self.interface_animations);
                     }
                     Setting::UseNoAi => self.use_no_ai = !self.use_no_ai,
                     Setting::ProfileHarmony => self.profile = Profile::Harmony,
@@ -6212,6 +6223,16 @@ fn perf_log(spent: std::time::Duration) {
 
 impl eframe::App for SymphonyApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // Poll only on existing UI frames. Never wake an idle editor.
+        let now = std::time::Instant::now();
+        if self.follow_display && now >= self.next_display_check {
+            self.next_display_check = now + std::time::Duration::from_secs(1);
+            let current = display_preferences::Display::system(true);
+            if current != self.display {
+                self.display = current;
+                current.apply(ui.ctx(), self.interface_effects, self.interface_animations);
+            }
+        }
         if std::env::var_os("SYMPHONY_PERF").is_some() {
             if let Some(gap) = eframe::egui_wgpu::perf_since_paint_end() {
                 perf_gap(gap);
@@ -6262,6 +6283,7 @@ impl eframe::App for SymphonyApp {
             wallpaper_blur: self.wallpaper.blur,
             interface_animations: self.interface_animations,
             interface_effects: self.interface_effects,
+            follow_display: self.follow_display,
             workspace: self.workspace,
             layers_view: self.node_view.layers_view,
             layouts: self.layouts.clone(),
@@ -6692,10 +6714,15 @@ impl SymphonyApp {
                 });
             if let Some(window) = window {
                 let rect = window.response.rect;
-                glass.set(
-                    background,
-                    egui::Shape::Vec(backdrop::glass(&ctx, rect, f32::from(theme::WINDOW_RADIUS))),
-                );
+                glass.set(background, {
+                    let mut surface = backdrop::glass(&ctx, rect, f32::from(theme::WINDOW_RADIUS));
+                    surface.push(egui::Shape::rect_filled(
+                        rect,
+                        theme::WINDOW_RADIUS,
+                        theme::BG_INPUT.gamma_multiply(0.60),
+                    ));
+                    egui::Shape::Vec(surface)
+                });
                 theme::glass_rim_rounded(&glass, rect, theme::WINDOW_RADIUS);
             }
         }
@@ -6747,9 +6774,10 @@ impl SymphonyApp {
                     // Pages, like Harmony's Preferences tabs.
                     ui.vertical(|ui| {
                         ui.set_width(184.0);
+                        ui.spacing_mut().item_spacing.y = 2.;
                         for page in PrefsPage::ALL {
                             if ui
-                                .selectable_label(self.prefs_page == page, page.title())
+                                .add(egui::Button::selectable(self.prefs_page == page, page.title()).min_size(egui::vec2(184., theme::ROW)))
                                 .clicked()
                             {
                                 self.prefs_page = page;
@@ -6781,35 +6809,21 @@ impl SymphonyApp {
                                     PrefsPage::Interface => {
                                         symphony_ui::form::heading(ui, "Look");
                                         self.wallpaper.preferences(ui);
-                                        if symphony_ui::form::toggle(
-                                            ui,
-                                            &mut self.interface_effects,
-                                            "Interface effects",
-                                            Some("Blur, glass, shadows and animations. Turn off on slower computers."),
-                                        )
-                                        .changed()
-                                        {
-                                            theme::set_effects(&ctx, self.interface_effects);
-                                            theme::set_motion(
-                                                &ctx,
-                                                self.interface_animations && self.interface_effects,
-                                            );
-                                        }
+                                        let mut changed = symphony_ui::form::toggle(ui, &mut self.interface_effects,
+                                            "Interface effects", Some("Blur, glass, shadows and animations.")).changed();
                                         ui.add_enabled_ui(self.interface_effects, |ui| {
-                                            if symphony_ui::form::toggle(
-                                                ui,
-                                                &mut self.interface_animations,
-                                                "Animate interface transitions",
-                                                None,
-                                            )
-                                            .changed()
-                                            {
-                                                theme::set_motion(
-                                                    &ctx,
-                                                    self.interface_animations && self.interface_effects,
-                                                );
-                                            }
+                                            changed |= symphony_ui::form::toggle(ui,&mut self.interface_animations,
+                                                "Animate interface transitions",None).changed();
                                         });
+                                        #[cfg(target_os="macos")]
+                                        {
+                                            changed |= symphony_ui::form::toggle(ui,&mut self.follow_display,
+                                                "Follow Mac display settings",Some("Respect Reduce Motion, Reduce Transparency and Increase Contrast without changing your choices above.")).changed();
+                                        }
+                                        if changed {
+                                            self.display = display_preferences::Display::system(self.follow_display);
+                                            self.display.apply(&ctx,self.interface_effects,self.interface_animations);
+                                        }
                                         symphony_ui::form::heading(ui, "Search");
                                         symphony_ui::form::actions(ui, |ui| {
                                             if ui
@@ -6868,10 +6882,15 @@ impl SymphonyApp {
             });
         if let Some(window) = preferences {
             let rect = window.response.rect;
-            glass.set(
-                background,
-                egui::Shape::Vec(backdrop::glass(&ctx, rect, f32::from(theme::WINDOW_RADIUS))),
-            );
+            glass.set(background, {
+                let mut surface = backdrop::glass(&ctx, rect, f32::from(theme::WINDOW_RADIUS));
+                surface.push(egui::Shape::rect_filled(
+                    rect,
+                    theme::WINDOW_RADIUS,
+                    theme::BG_INPUT.gamma_multiply(0.60),
+                ));
+                egui::Shape::Vec(surface)
+            });
             theme::glass_rim_rounded(&glass, rect, theme::WINDOW_RADIUS);
         }
         self.show_preferences = open;
@@ -6941,7 +6960,7 @@ impl SymphonyApp {
                     let painter = ui.painter().clone();
                     let background = painter.add(egui::Shape::Noop);
                     let card = egui::Frame::new()
-                        .fill(theme::GLASS_PANEL)
+                        .fill(theme::panel_surface())
                         .corner_radius(theme::GLASS_RADIUS)
                         .outer_margin(egui::Margin::same(theme::GUTTER as i8))
                         .inner_margin(egui::Margin::same(4))
@@ -6998,7 +7017,7 @@ impl SymphonyApp {
                             fills.push(egui::Shape::rect_filled(
                                 rect,
                                 theme::GLASS_RADIUS,
-                                theme::GLASS_PANEL,
+                                theme::panel_surface(),
                             ));
                             theme::glass_rim(&painter, rect);
                         }

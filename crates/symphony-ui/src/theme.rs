@@ -207,6 +207,32 @@ pub fn set_effects(ctx: &egui::Context, on: bool) {
     ctx.all_styles_mut(|style| shadows(&mut style.visuals, on));
 }
 
+pub fn panel_surface() -> Color32 {
+    if effects() {
+        GLASS_PANEL
+    } else {
+        BG_PANEL
+    }
+}
+
+/// Limit contrast overrides to UI chrome. Never change the artwork palette.
+pub fn set_contrast(ctx: &egui::Context, high: bool) {
+    ctx.all_styles_mut(|style| {
+        let v = &mut style.visuals;
+        v.widgets.inactive.bg_stroke = if high {
+            Stroke::new(1., LINE_CONTROL)
+        } else {
+            Stroke::NONE
+        };
+        v.widgets.noninteractive.bg_stroke =
+            Stroke::new(1., if high { LINE_CONTROL } else { LINE_SUBTLE });
+        v.window_stroke = Stroke::new(1., if high { LINE_CONTROL } else { GLASS_EDGE });
+        let text = if high { ON_ACCENT } else { TEXT_PRIMARY };
+        v.widgets.inactive.fg_stroke.color = text;
+        v.widgets.noninteractive.fg_stroke.color = text;
+    });
+}
+
 fn shadows(v: &mut egui::Visuals, on: bool) {
     if on {
         v.window_shadow = egui::epaint::Shadow {
@@ -337,6 +363,16 @@ pub(crate) fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
             Stroke::new(1.0, ACCENT_SELECT),
             egui::StrokeKind::Inside,
         );
+    }
+}
+
+/// Scope to the toolbar row. Preserve hover, selection and high-contrast borders.
+pub fn secondary_toolbar(ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing.x = 3.;
+    let rest = &mut ui.visuals_mut().widgets.inactive;
+    if rest.bg_stroke == Stroke::NONE {
+        rest.weak_bg_fill = BG_RAISED.gamma_multiply(0.48);
+        rest.fg_stroke.color = TEXT_SECONDARY;
     }
 }
 

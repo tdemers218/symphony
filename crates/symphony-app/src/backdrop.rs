@@ -16,7 +16,7 @@ const OVER_BLUR: Color32 = Color32::from_rgba_premultiplied(24, 25, 28, 184);
 /// The shapes to put under a floating surface's contents.
 pub fn glass(ctx: &egui::Context, rect: Rect, radius: f32) -> Vec<Shape> {
     if !theme::effects() || !rect.is_positive() {
-        return vec![Shape::rect_filled(rect, radius, theme::GLASS_FLOATING)];
+        return vec![Shape::rect_filled(rect, radius, theme::BG_PANEL)];
     }
     let mut shapes = vec![Shape::Callback(egui::PaintCallback {
         rect,
