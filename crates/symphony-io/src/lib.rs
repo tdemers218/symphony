@@ -98,6 +98,70 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+fn backup_stamp(path: &Path, prefix: &str) -> Option<u128> {
+    let stamp = path
+        .file_name()?
+        .to_str()?
+        .strip_prefix(prefix)?
+        .strip_suffix(".json")?;
+    (stamp.len() == 24 && stamp.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| stamp.parse().ok())
+        .flatten()
+}
+
+/// An archived scene, identified by the exact save rather than a changing list index.
+#[derive(Clone, Debug)]
+pub struct PreviousVersion {
+    stamp: u128,
+    pub bytes: u64,
+}
+
+impl PreviousVersion {
+    pub fn archived_at(&self) -> u64 {
+        (self.stamp / 1_000_000_000) as u64
+    }
+}
+
+/// List metadata only. Deserialize just the chosen scene on demand.
+pub fn previous_versions(project: &Path) -> Result<Vec<PreviousVersion>, IoError> {
+    let dir = project.join(".backups");
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(err("list backups", &dir, e)),
+    };
+    let mut versions = vec![];
+    for entry in entries {
+        let file = entry.map_err(|e| err("list backups", &dir, e))?;
+        let Some(stamp) = backup_stamp(&file.path(), "scene-") else {
+            continue;
+        };
+        let meta = file
+            .metadata()
+            .map_err(|e| err("read backup", &file.path(), e))?;
+        if meta.is_file() {
+            versions.push(PreviousVersion {
+                stamp,
+                bytes: meta.len(),
+            });
+        }
+    }
+    versions.sort_by_key(|v| std::cmp::Reverse(v.stamp));
+    versions.truncate(KEEP_BACKUPS);
+    Ok(versions)
+}
+
+pub fn open_previous(project: &Path, version: &PreviousVersion) -> Result<Scene, IoError> {
+    let file = project
+        .join(".backups")
+        .join(format!("scene-{:024}.json", version.stamp));
+    let mut scene = read_scene(project, &file)?;
+    scene.media_dirs = vec![project.join("media")];
+    // A restored copy must never append to the original recording.
+    scene.timelapse = None;
+    Ok(scene)
+}
+
 /// Copy the current file into `.backups/` and keep only the newest few (E7.4).
 fn backup(project: &Path, file: &Path) {
     if !file.exists() {
@@ -115,7 +179,14 @@ fn backup(project: &Path, file: &Path) {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    if fs::copy(file, dir.join(format!("{stem}-{stamp:024}.json"))).is_err() {
+    // A truncated copy must never become selectable or evict a good save.
+    let published = dir.join(format!("{stem}-{stamp:024}.json"));
+    let pending = published.with_extension("partial");
+    if fs::copy(file, &pending)
+        .and_then(|_| fs::rename(&pending, &published))
+        .is_err()
+    {
+        let _ = fs::remove_file(pending);
         return;
     }
     let prefix = format!("{stem}-");
@@ -123,15 +194,7 @@ fn backup(project: &Path, file: &Path) {
         .map(|r| {
             r.flatten()
                 .map(|e| e.path())
-                .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .and_then(|n| n.strip_prefix(&prefix))
-                        .and_then(|n| n.strip_suffix(".json"))
-                        .is_some_and(|stamp| {
-                            stamp.len() == 24 && stamp.bytes().all(|c| c.is_ascii_digit())
-                        })
-                })
+                .filter(|p| backup_stamp(p, &prefix).is_some())
                 .collect()
         })
         .unwrap_or_default();
@@ -282,12 +345,20 @@ impl Recovery {
         struct Rec<'a> {
             format_version: u32,
             origin: Option<&'a Path>,
+            media_source: Option<&'a Path>,
             saved_at: u64,
             scene: &'a Scene,
         }
         let rec = Rec {
             format_version: FORMAT_VERSION,
             origin,
+            // An unsaved version copy reads the source media but must never
+            // acquire the source project as its own Save destination.
+            media_source: scene
+                .media_dirs
+                .iter()
+                .find(|dir| dir.ends_with("media"))
+                .and_then(|dir| dir.parent()),
             saved_at: now_secs(),
             scene,
         };
@@ -315,6 +386,8 @@ impl Recovery {
             saved_at: u64,
             format_version: u32,
             origin: Option<PathBuf>,
+            #[serde(default)]
+            media_source: Option<PathBuf>,
             scene: Scene,
         }
         let Ok(entries) = fs::read_dir(&self.dir) else {
@@ -332,7 +405,7 @@ impl Recovery {
                 (rec.format_version <= FORMAT_VERSION).then_some(())?;
                 let mut scene = validate(rec.scene).ok()?;
                 // media_dirs is intentionally skipped by serialization.
-                if let Some(project) = &rec.origin {
+                if let Some(project) = rec.origin.as_ref().or(rec.media_source.as_ref()) {
                     scene.media_dirs.push(project.join("media"));
                 }
                 Some((key, rec.origin, scene, rec.saved_at))
@@ -485,6 +558,40 @@ mod tests {
         assert_eq!(back.textures.get(&7), Some(&good));
         assert!(!back.textures.contains_key(&8));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn previous_versions_open_as_independent_scenes() {
+        let dir = temp("previous-versions");
+        let path = dir.join("Walk.symphony");
+        let mut scene = sample();
+        for n in 1..=7 {
+            scene.settings.length = n * 100;
+            save(&scene, &path).unwrap();
+        }
+        fs::write(
+            path.join(".backups/scene-999999999999999999999999.partial"),
+            b"incomplete",
+        )
+        .unwrap();
+        let list = previous_versions(&path).unwrap();
+        assert_eq!(list.len(), 5);
+        for (i, v) in list.iter().enumerate() {
+            let past = open_previous(&path, v).unwrap();
+            assert_eq!(past.settings.length, 600 - i as u32 * 100);
+            assert_eq!(past.media_dirs, [path.join("media")]);
+        }
+        let copy = open_previous(&path, &list[0]).unwrap();
+        let recovery = Recovery::new(dir.join("recovery"));
+        recovery.write("copy", &copy, None).unwrap();
+        let (_, origin, back) = recovery.pending().pop().unwrap();
+        assert!(origin.is_none());
+        assert_eq!(back.media_dirs, copy.media_dirs);
+        save(&copy, &dir.join("Copy.symphony")).unwrap();
+        assert_eq!(open(&path).unwrap().settings.length, 700);
+        save(&scene, &path).unwrap();
+        assert!(open_previous(&path, &list[4]).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

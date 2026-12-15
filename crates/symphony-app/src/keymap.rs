@@ -38,6 +38,7 @@ impl Profile {
 pub enum Action {
     NewScene,
     Open,
+    PreviousVersion,
     Save,
     SaveAs,
     /// Import anything: images, sequences, sound, video, brushes, scenes.
@@ -147,9 +148,10 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 112] = [
+    pub const ALL: [Action; 113] = [
         Action::NewScene,
         Action::Open,
+        Action::PreviousVersion,
         Action::Save,
         Action::SaveAs,
         Action::Import,
@@ -267,6 +269,7 @@ impl Action {
         match self {
             Action::NewScene => "file.new",
             Action::Open => "file.open",
+            Action::PreviousVersion => "file.previous_version",
             Action::Save => "file.save",
             Action::SaveAs => "file.save_as",
             Action::Import => "file.import",
@@ -375,6 +378,7 @@ impl Action {
         match self {
             Action::NewScene => "New scene",
             Action::Open => "Open",
+            Action::PreviousVersion => "Open previous version",
             Action::Save => "Save",
             Action::SaveAs => "Save as",
             Action::Import => "Import…",
@@ -507,6 +511,7 @@ const ALT_SHIFT: Modifiers = Modifiers::ALT.plus(Modifiers::SHIFT);
 fn harmony(action: Action) -> Option<Binding> {
     match action {
         Action::NewScene => b(Key::N, CMD),
+        Action::PreviousVersion => None,
         Action::Open => b(Key::O, CMD),
         Action::Save => b(Key::S, CMD),
         Action::SaveAs => None, // Harmony's Ctrl+Shift+S is Advanced Save

@@ -47,6 +47,35 @@ const PRESETS: [(&str, u32, u32, f32, f32); 6] = [
 /// The column the logo, title and panel share.
 const COLUMN: f32 = 560.0;
 
+/// Show the shortest folder suffix that distinguishes repeated shot names.
+/// Only inspect the stored paths so offline volumes never delay startup.
+fn recent_label(path: &Path, recent: &[PathBuf]) -> String {
+    let name = symphony_io::project_name(path);
+    let Some(parent) = path.parent() else {
+        return name;
+    };
+    let mut suffix = PathBuf::new();
+    for component in parent.components().rev() {
+        suffix = if suffix.as_os_str().is_empty() {
+            PathBuf::from(component.as_os_str())
+        } else {
+            Path::new(component.as_os_str()).join(suffix)
+        };
+        if !recent.iter().take(5).any(|other| {
+            other != path
+                && other.file_name() == path.file_name()
+                && other.parent().is_some_and(|p| p.ends_with(&suffix))
+        }) {
+            break;
+        }
+    }
+    if suffix.as_os_str().is_empty() {
+        name
+    } else {
+        format!("{name}   •   {}", suffix.display())
+    }
+}
+
 impl Welcome {
     pub fn new(can_cancel: bool) -> Self {
         Self {
@@ -222,14 +251,7 @@ impl Welcome {
                                 );
                                 ui.add_enabled_ui(!busy, |ui| {
                                     for path in recent.iter().take(5) {
-                                        let name = symphony_io::project_name(path);
-                                        let folder = path.parent().and_then(Path::file_name);
-                                        let text = folder.map_or_else(
-                                            || name.clone(),
-                                            |folder| {
-                                                format!("{name}   •   {}", folder.to_string_lossy())
-                                            },
-                                        );
+                                        let text = recent_label(path, recent);
                                         let row = egui::Button::new(text)
                                             .min_size(Vec2::new(ui.available_width(), theme::ROW))
                                             .wrap_mode(egui::TextWrapMode::Truncate);
@@ -479,6 +501,18 @@ fn save_new(path: &Path, settings: Settings) -> Result<Scene, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_shot_names_show_the_distinguishing_folder() {
+        let recent = [
+            PathBuf::from("Film/Episode 1/Scene/Walk.symphony"),
+            PathBuf::from("Film/Episode 2/Scene/Walk.symphony"),
+            PathBuf::from("Film/Episode 2/Scene/Run.symphony"),
+        ];
+        assert!(recent_label(&recent[0], &recent)
+            .ends_with(&Path::new("Episode 1").join("Scene").display().to_string()));
+        assert_eq!(recent_label(&recent[2], &recent), "Run   •   Scene");
+    }
 
     #[test]
     fn aspect_ratios_read_naturally() {

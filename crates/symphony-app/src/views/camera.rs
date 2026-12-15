@@ -1607,19 +1607,26 @@ fn bottom_toolbar(ui: &mut egui::Ui, state: &mut CanvasState, profile: Profile) 
                     .widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Zoom"));
                 state.zoom = zoom;
                 ui.add_space(8.0);
-                for (label, action) in [
-                    ("Reset zoom", Action::ResetZoom),
-                    ("Reset rotation", Action::ResetRotation),
-                    ("Reset pan", Action::ResetPan),
-                ] {
-                    if ui
-                        .small_button(label)
-                        .on_hover_text(keymap::tooltip(profile, action))
-                        .clicked()
-                    {
-                        state.apply(action);
+                ui.menu_button("Reset", |ui| {
+                    for (label, action) in [
+                        ("Reset zoom", Action::ResetZoom),
+                        ("Reset rotation", Action::ResetRotation),
+                        ("Reset pan", Action::ResetPan),
+                    ] {
+                        if ui
+                            .add(
+                                egui::Button::new(label)
+                                    .shortcut_text(keymap::label(profile, action)),
+                            )
+                            .clicked()
+                        {
+                            state.apply(action);
+                            ui.close();
+                        }
                     }
-                }
+                })
+                .response
+                .on_hover_text("Reset zoom, rotation or pan separately");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     if icons::button(

@@ -37,10 +37,16 @@ then replaces the previous file in one step.
 
 ## Go back to an earlier save
 
-Each save puts the previous version of the scene in the project's
-`.backups/` folder, which keeps the last five. To go back to one, close
-Symphony, then copy a backup over `scenes/main/scene.json` (keep a copy of
-the current file first).
+Choose **File → Open previous version…** in a saved project, or press
+`Tab` and search for **backup**. Each save keeps the version it replaces,
+up to five. The newest backup appears first. The time shown is when
+Symphony archived that version.
+
+Select a version and choose **Open copy**. Save any current changes you
+want to keep when prompted. The copy starts unsaved, reads media from the
+original project and has its own time-lapse. Save under a new name to
+keep both projects. Cancelling before opening leaves the current scene
+in place.
 
 ## Autosave and recovery
 

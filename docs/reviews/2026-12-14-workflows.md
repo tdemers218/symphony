@@ -22,7 +22,14 @@ systems, disk exhaustion and long production shots still need hands-on checks.
 | Colour sampling | Pick the front visible art layer in the selected drawing. Skip hidden art, invisible strokes and fully transparent swatches. Sampling a locked layer does not edit it. | Dropper UI test. This picks swatch identity, not final composited pixel colour. |
 | Selection and erase | Locked layers reject destructive selection commands, reduction, new drawings and creation of Colour Art. Erase All skips locked targets and avoids sorting drawing names. Empty Copy preserves the clipboard. | locked_art, erase_all_layers and erase_all_frames UI tests. Linked drawings still share content. |
 
-## Next reviews, in artist impact order
+## Follow-up · previous versions and compact workspaces
+
+- **1 and 21 implemented.** Open previous version is in File and Search. Backup selection reads only file metadata until Open copy. A restored copy has no save destination and retains its source media lookup through crash recovery. Welcome adds only enough folder names to distinguish duplicate recent shots.
+- **7 partly implemented.** Only a complete backup is renamed into the selectable list. A disk failure warning and failure injection still need work.
+- **19 and 20 partly implemented.** The paired properties tabs use short labels in narrow docks, with full names on hover. The bottom toolbar groups the three partial resets. The Fit action stays directly accessible. Check other tab arrangements, large text, keyboard cycling and the top bar separately.
+- Captured macOS screenshots of the compact and wide workspace, Search, the previous saves picker and recovery. The compact workspace is 1024 × 640. The wide capture uses 1440 × 680 at 18% camera zoom.
+
+## Review backlog, in artist impact order
 
 These are proposed improvements and test cases. Verify each against the
 current branch before implementation. Preserve existing action IDs,
@@ -65,11 +72,11 @@ shortcuts, theme and workspace locations.
 27. **Keep keyboard focus predictable.** Test Escape while a text field, popup and canvas gesture coexist. Only the topmost active interaction should cancel. Returning to the canvas must not replay the last keystroke.
 28. **Check reduced motion end to end.** Disable interface effects while a tab or search result animates. Verify immediate final positions without changing hit targets or artwork playback.
 
-## Style decisions awaiting artist approval
+## Approved style decisions
 
-- Compact tabs could use short paired labels **Tool** and **Node** only when the full titles cannot fit. Another option is to keep full names and reveal overflow with a faded edge. Test both against the adjacent Node editor tab.
-- The compact toolbar gives three reset labels nearly as much space as the zoom and orientation controls. Compare the existing labels with a single **Reset** menu alongside the existing Fit button before moving any controls.
-- The recovery card sits over visible artwork. Check the existing glass against a busy high-contrast shot before deciding whether a more opaque modal surface is warranted.
+- Compact tabs use **Tool** and **Node** when docked together in a narrow pane. Keep the full titles when the Node editor shares that tab strip.
+- A **Reset** menu beside zoom groups the individual actions. Fit stays in its original position.
+- Project dialogs use denser glass for readability over artwork. The existing rim, corner radius and spacing are unchanged.
 
 ## Criteria for work already in progress
 

@@ -35,6 +35,7 @@ mod tool_hold;
 mod ui_tests;
 mod update;
 mod vector_import;
+mod versions;
 mod video;
 mod views;
 mod wallpaper;
@@ -284,6 +285,7 @@ enum Pending {
     Quit,
     New,
     Open,
+    Versions,
 }
 
 enum CodecMsg {
@@ -300,6 +302,7 @@ struct CodecDownload {
 
 /// A project being read in the background (DESIGN D17.1).
 struct Opening {
+    previous: bool,
     harmony: bool,
     path: PathBuf,
     started: f64,
@@ -483,6 +486,7 @@ struct SymphonyApp {
     show_licences: bool,
     /// A crash report from last time, offered once (path, text).
     crash_report: Option<(PathBuf, String)>,
+    versions: Option<versions::Versions>,
     opening: Option<Opening>,
     notice_seen: Option<(String, f64)>,
 }
@@ -1643,6 +1647,13 @@ impl SymphonyApp {
             shot_imported: false,
             show_licences: false,
             crash_report: crash_offer,
+            versions: if shot_recover {
+                None
+            } else {
+                std::env::var_os("SYMPHONY_SHOT_VERSIONS")
+                    .filter(|_| std::env::var_os("SYMPHONY_SCREENSHOT").is_some())
+                    .map(|path| versions::Versions::new(&cc.egui_ctx, path.into()))
+            },
             opening: None,
             notice_seen: None,
         }
@@ -1729,6 +1740,11 @@ impl SymphonyApp {
             }
             Pending::New => self.welcome = Some(welcome::Welcome::new(true)),
             Pending::Open => self.open_dialog(ctx),
+            Pending::Versions => {
+                if let Some(path) = self.s.path.clone() {
+                    self.versions = Some(versions::Versions::new(ctx, path));
+                }
+            }
         }
     }
 
@@ -1776,12 +1792,25 @@ impl SymphonyApp {
     }
 
     fn open_path(&mut self, path: PathBuf, harmony: bool, ctx: &egui::Context) {
+        self.read_project(path, harmony, None, ctx);
+    }
+
+    fn read_project(
+        &mut self,
+        path: PathBuf,
+        harmony: bool,
+        version: Option<symphony_io::PreviousVersion>,
+        ctx: &egui::Context,
+    ) {
+        let previous = version.is_some();
         // Read in the background; a loading dialog shows meanwhile (D17.1).
         let (tx, rx) = channel();
         let p = path.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = if harmony {
+            let result = if let Some(v) = version {
+                symphony_io::open_previous(&p, &v).map_err(|e| e.0)
+            } else if harmony {
                 symphony_io::harmony::import(&p)
             } else {
                 symphony_io::open(&p).map_err(|e| e.0)
@@ -1790,6 +1819,7 @@ impl SymphonyApp {
             ctx.request_repaint();
         });
         self.opening = Some(Opening {
+            previous,
             harmony,
             path,
             started: self.last_time.unwrap_or(0.0),
@@ -1822,13 +1852,21 @@ impl SymphonyApp {
         match o.rx.try_recv() {
             Ok(Ok(doc)) => {
                 let harmony = o.harmony;
-                let path = (!harmony).then(|| o.path.clone());
+                let previous = o.previous;
+                let path = (!harmony && !previous).then(|| o.path.clone());
                 self.opening = None;
                 if let Some(path) = &path {
                     self.remember_project(path);
                 }
                 self.welcome = None;
                 self.replace_session(Session::from_doc(doc, path));
+                if previous {
+                    self.s.saved_version = self.s.doc.version.wrapping_sub(1);
+                    self.autosaved_version = self.s.saved_version;
+                    self.s
+                        .note("Opened a previous version. Save to keep a separate copy.");
+                    return;
+                }
                 if harmony {
                     self.s.doc.version += 1;
                     self.show_view(View::NodeLibrary);
@@ -2132,6 +2170,14 @@ impl SymphonyApp {
         match action {
             Action::NewScene => self.guard(ctx, Pending::New),
             Action::Open => self.guard(ctx, Pending::Open),
+            Action::PreviousVersion => {
+                if self.s.path.is_some() {
+                    self.guard(ctx, Pending::Versions);
+                } else {
+                    self.s
+                        .note("Open a saved project to browse its previous versions.");
+                }
+            }
             Action::Save => self.save(ctx, false),
             Action::SaveAs => self.save(ctx, true),
             Action::Import => self.import_dialog(ctx),
@@ -2569,7 +2615,14 @@ impl SymphonyApp {
     /// Menu item that shows its shortcut (D8.7).
     fn menu_item(&mut self, ui: &mut egui::Ui, action: Action, label: String) {
         let btn = egui::Button::new(label).shortcut_text(keymap::label(self.profile, action));
-        if ui.add(btn).clicked() {
+        if ui
+            .add_enabled(
+                action != Action::PreviousVersion || self.s.path.is_some(),
+                btn,
+            )
+            .on_disabled_hover_text("Open a saved project first")
+            .clicked()
+        {
             let ctx = ui.ctx().clone();
             ui.close();
             self.run(&ctx, action);
@@ -4320,6 +4373,7 @@ impl SymphonyApp {
             };
             // Harmony's names for the same job, so its users find it.
             let harmony = match a {
+                Action::PreviousVersion => " restore backup recover earlier save history",
                 Action::ToolLineEditor => {
                     " contour editor pencil editor centerline editor smooth editor reshape \
                      points thickness width"
@@ -5422,6 +5476,12 @@ impl SymphonyApp {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(choice) = self.versions.as_mut().and_then(|v| v.show(ctx)) {
+            self.versions = None;
+            if let versions::Choice::Open(path, v) = choice {
+                self.read_project(path, false, Some(v), ctx);
+            }
+        }
         if let Some(o) = &self.opening {
             let name = symphony_io::project_name(&o.path);
             let elapsed = self.last_time.unwrap_or(0.0) - o.started;
@@ -5702,6 +5762,7 @@ struct Viewer<'a> {
     /// For tab animations: the context, and each leaf's open tab.
     ctx: egui::Context,
     active: Vec<View>,
+    compact_properties: bool,
     tab_locations: Vec<(egui_dock::NodePath, View)>,
     tab_request: Option<(egui_dock::NodePath, View)>,
 }
@@ -5776,7 +5837,17 @@ impl egui_dock::TabViewer for Viewer<'_> {
     }
 
     fn title(&mut self, tab: &mut View) -> egui::WidgetText {
-        tab.title().into()
+        match (*tab, self.compact_properties) {
+            (View::ToolProperties, true) => "Tool".into(),
+            (View::LayerProperties, true) => "Node".into(),
+            _ => tab.title().into(),
+        }
+    }
+
+    fn on_tab_button(&mut self, tab: &mut View, response: &egui::Response) {
+        if self.compact_properties && matches!(tab, View::ToolProperties | View::LayerProperties) {
+            response.clone().on_hover_text(tab.title());
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut View) {
@@ -6297,6 +6368,7 @@ impl SymphonyApp {
         if self.shot.is_none() && ctx.input(|i| i.viewport().close_requested()) && !self.allow_close
         {
             if self.save_dialog.is_some()
+                || self.versions.is_some()
                 || self
                     .welcome
                     .as_ref()
@@ -6636,7 +6708,14 @@ impl SymphonyApp {
         layout.translations.tab_context_menu.close_button = "Remove".into();
         self.hovered_view = None;
         let perf_dock = std::time::Instant::now();
+        let compact_properties = layout.iter_leaves().any(|(_, leaf)| {
+            leaf.tabs.contains(&View::ToolProperties)
+                && leaf.tabs.contains(&View::LayerProperties)
+                && !leaf.tabs.contains(&View::Node)
+                && leaf.rect().width() < 256.
+        });
         let mut viewer = Viewer {
+            compact_properties,
             ctx: ctx.clone(),
             active,
             tab_locations,
@@ -7042,6 +7121,7 @@ impl SymphonyApp {
         }
         if !editing_text
             && self.pending.is_none()
+            && self.versions.is_none()
             && self.save_dialog.is_none()
             && self.recovered.is_empty()
             && self.error.is_none()

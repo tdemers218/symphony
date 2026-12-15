@@ -3,6 +3,11 @@
 The window is made of **views**: panels you can dock, stack as tabs, or
 float. A **workspace** is a saved arrangement of views.
 
+In a narrow shared dock, **Tool Properties** and **Node Properties** use
+the short labels **Tool** and **Node**. Widen the dock to see both full
+names. In Camera and Drawing, **Reset** beside the zoom percentage resets
+zoom, rotation or pan separately. The Fit button resets the whole view.
+
 ## Menus
 
 Each menu holds one kind of thing, so you can tell where a command is by

@@ -42,6 +42,7 @@ In the Symphony profile, hold one of these letters over the Drawing or Camera vi
 | --- | --- | --- |
 | New scene | `Ctrl+N` | `Ctrl+N` |
 | Open | `Ctrl+O` | `Ctrl+O` |
+| Open previous version | – | – |
 | Save | `Ctrl+S` | `Ctrl+S` |
 | Save as | – | – |
 | Import… | – | – |

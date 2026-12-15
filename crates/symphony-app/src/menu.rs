@@ -59,6 +59,7 @@ pub const BAR: &[(&str, &[Item])] = &[
         &[
             Do(Action::NewScene),
             Do(Action::Open),
+            Do(Action::PreviousVersion),
             Sep,
             Do(Action::Save),
             Do(Action::SaveAs),
@@ -305,7 +306,7 @@ pub const BAR: &[(&str, &[Item])] = &[
 /// with one ellipsis character (D3.21).
 pub fn label(action: Action) -> String {
     match action {
-        Action::Open | Action::SaveAs => format!("{}…", action.name()),
+        Action::Open | Action::PreviousVersion | Action::SaveAs => format!("{}…", action.name()),
         _ => action.name().to_owned(),
     }
 }
