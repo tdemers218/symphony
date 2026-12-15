@@ -101,7 +101,10 @@ scene has a chart.
   appears when the graph is bigger than the view. **Reset Node view**
   (`R`, or the button at the bottom right, where the zoom level shows)
   brings everything back into view.
-- Selecting a node highlights its cables and ports.
+- Selecting a node highlights its cables and ports. Where two cables cross,
+  the upper cable bends toward a right angle when space allows. A narrow
+  outline helps separate close cables. This works in manual layouts too.
+  Click the visible bend to pick the cable.
 
 ## Node settings
 

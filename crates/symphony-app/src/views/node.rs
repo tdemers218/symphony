@@ -65,6 +65,7 @@ pub struct NodeViewState {
     /// Links and their ends as last drawn, to animate connections that
     /// appear (drawn out from the output) and disappear (fade).
     drawn_links: Vec<(Link, Pos2, Pos2)>,
+    routes: crossings::Routes,
     drawn_scene: String,
     link_anims: Vec<LinkAnim>,
     /// Where (and when) a dragged cable was last let go, so the cable's
@@ -1997,12 +1998,14 @@ impl AutoWire {
     }
 }
 
-fn near_cable(point: Pos2, from: Pos2, to: Pos2) -> f32 {
+fn near_cable(point: Pos2, from: Pos2, to: Pos2, path: Option<&[Pos2]>) -> f32 {
     let cable = Cable::new(from, to).shape_for_ports(1.0);
     let mut previous = from.to_vec2();
     let mut best = f32::INFINITY;
-    for step in 1..=20 {
-        let next = cable.prefix(step as f32 / 20.0).end.to_vec2();
+    for step in 1..=path.map_or(20, |p| p.len() - 1) {
+        let next = path
+            .map_or_else(|| cable.prefix(step as f32 / 20.0).end, |p| p[step])
+            .to_vec2();
         let edge = next - previous;
         let along =
             ((point.to_vec2() - previous).dot(edge) / edge.length_sq().max(0.0001)).clamp(0.0, 1.0);
@@ -2013,6 +2016,7 @@ fn near_cable(point: Pos2, from: Pos2, to: Pos2) -> f32 {
 }
 
 fn nearby_wiring(
+    routes: &crossings::Routes,
     graph: &symphony_core::graph::Graph,
     moving: NodeId,
     card: Rect,
@@ -2040,7 +2044,8 @@ fn nearby_wiring(
                     if point.y <= from.y || point.y >= to.y {
                         return None;
                     }
-                    let distance = near_cable(point, from, to);
+                    let distance =
+                        near_cable(point, from, to, routes.path((old.to, old.port), from, to));
                     (distance <= REACH
                         && graph.can_connect_to(old.from, moving, *port)
                         && graph.can_connect_to(moving, old.to, old.port))
@@ -5833,6 +5838,7 @@ fn free_spot_with(
     [p.x, p.y]
 }
 
+mod crossings;
 mod layout;
 
 /// The first row a node can occupy. Connections can push it later, so
@@ -6650,7 +6656,18 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
             None => near(None, 40.0 * zoom.clamp(0.6, 1.0)),
         }
     };
-    let wire_at = |graph: &symphony_core::graph::Graph, point: Pos2| {
+    state
+        .routes
+        .update(s.doc.graph.links().iter().filter_map(|link| {
+            let key = (link.to, link.port);
+            let from = if s.doc.graph.bone(link.from).is_some() {
+                s.doc.graph.rig_root(link.from)
+            } else {
+                link.from
+            };
+            Some((key, *outputs.get(&from)?, *inputs.get(&key)?))
+        }));
+    let wire_at = |routes: &crossings::Routes, graph: &symphony_core::graph::Graph, point: Pos2| {
         if let Some(input) = input_at(point) {
             return graph.input(input.0, input.1).map(|from| Link {
                 from,
@@ -6672,7 +6689,8 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
             .filter_map(|&link| {
                 let from = *outputs.get(&link.from)?;
                 let to = *inputs.get(&(link.to, link.port))?;
-                let distance = near_cable(point, from, to);
+                let distance =
+                    near_cable(point, from, to, routes.path((link.to, link.port), from, to));
                 (distance <= 8.0).then_some((distance, link))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -6687,8 +6705,8 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         if let Some(point) = ui.input(|i| i.pointer.press_origin()) {
             state.drag = if space || middle {
                 Some(Drag::Pan)
-            } else if let Some(link) =
-                wire_at(&s.doc.graph, point).filter(|link| outputs.contains_key(&link.from))
+            } else if let Some(link) = wire_at(&state.routes, &s.doc.graph, point)
+                .filter(|link| outputs.contains_key(&link.from))
             {
                 Some(Drag::Cable {
                     source: link.from,
@@ -6759,9 +6777,9 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         Some(Drag::Node(id, delta))
             if alt && state.selection.len() <= 1 && delta.length_sq() > 0.0 =>
         {
-            cards
-                .get(&id)
-                .and_then(|(card, _)| nearby_wiring(&s.doc.graph, id, *card, &inputs, &outputs))
+            cards.get(&id).and_then(|(card, _)| {
+                nearby_wiring(&state.routes, &s.doc.graph, id, *card, &inputs, &outputs)
+            })
         }
         _ => None,
     };
@@ -6942,7 +6960,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
     let cut = if alt && state.drag.is_none() {
         resp.interact_pointer_pos()
             .or_else(|| resp.hover_pos())
-            .and_then(|point| wire_at(&s.doc.graph, point))
+            .and_then(|point| wire_at(&state.routes, &s.doc.graph, point))
     } else {
         None
     };
@@ -7156,7 +7174,17 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         }
         let removing =
             cut == Some(link) || detach.is_some_and(|id| link.from == id || link.to == id);
-        curve(&painter, from, to, cable_style(link, removing));
+        let style = cable_style(link, removing);
+        let border = Stroke::new(style.width + 4., theme::BG_BASE);
+        if let Some(path) = state.routes.path(input, from, to) {
+            painter.add(egui::Shape::line(path.to_vec(), border));
+            painter.add(egui::Shape::line(path.to_vec(), style));
+        } else {
+            if state.routes.outlined.contains(&input) {
+                curve(&painter, from, to, border);
+            }
+            curve(&painter, from, to, style);
+        }
     }
     if let Some(Drag::Cable { source, old_input }) = state.drag {
         if let (Some(&from), Some(pointer)) =
@@ -7406,7 +7434,7 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
             .interact_pointer_pos()
             .map(|point| {
                 (
-                    wire_at(&s.doc.graph, point)
+                    wire_at(&state.routes, &s.doc.graph, point)
                         .map(|link| (link.to, link.port))
                         .or_else(|| input_at(point)),
                     node_at(point),

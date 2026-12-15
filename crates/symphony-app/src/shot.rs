@@ -197,4 +197,14 @@ pub(super) fn branch_scene(
     g.connect(s.doc.layers[2].node, combine, 2);
     s.select_graph_node(soft, true);
     crate::views::node::arrange(s, view);
+    if std::env::var_os("SYMPHONY_SHOT_CROSSINGS").is_some() {
+        let positions = &mut s.doc.node_positions;
+        let left = s.doc.layers[1].peg;
+        let right = s.doc.layers[2].peg;
+        // Hand-placed example with clear space between the two rows.
+        positions.insert(left, [455., 145.]);
+        positions.insert(right, [225., 145.]);
+        positions.insert(s.doc.layers[1].node, [225., 298.]);
+        positions.insert(s.doc.layers[2].node, [455., 298.]);
+    }
 }
