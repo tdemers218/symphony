@@ -305,7 +305,10 @@ nearest line ends with an invisible stroke, and the area can be painted.
 ## Pick a colour
 
 - **Dropper** (`D` [`Alt+D`]): click a line or painted area to make its
-  swatch the current colour.
+  swatch the current colour. It reads the selected drawing, even on a
+  locked layer. Where art overlaps it checks the frontmost visible art
+  layer first. To sample the rendered picture including effects, use the
+  screen picker.
 - **Pick colour from screen** (macOS, in the Dropper's Tool Properties)
   opens the system colour sampler. Symphony selects the matching swatch,
   or adds one.

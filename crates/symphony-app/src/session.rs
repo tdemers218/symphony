@@ -1134,10 +1134,25 @@ impl Session {
 
     // ---- Undo ------------------------------------------------------------
 
+    pub fn toggle_onion(&mut self) {
+        self.onion.on = !self.onion.on;
+        if !self.onion.on {
+            self.onion.alignment_edit = None;
+        }
+    }
+
     pub fn begin_onion_alignment(&mut self) {
+        if self.onion.before == 0 && self.onion.after == 0 {
+            self.note("Show a previous or next drawing to align onion skins.");
+            return;
+        }
         self.onion.on = true;
-        self.onion.alignment_edit =
-            Some((self.onion.alignment, usize::from(self.onion.before == 0)));
+        // Reopening Align through Search must preserve Escape's original snapshot.
+        if self.onion.alignment_edit.is_none() {
+            let (prev, next) = self.onion_drawings();
+            let side = usize::from(self.onion.before == 0 || (prev.is_empty() && !next.is_empty()));
+            self.onion.alignment_edit = Some((self.onion.alignment, side));
+        }
     }
 
     pub fn undo(&mut self) {
@@ -1904,7 +1919,7 @@ impl Session {
 
     /// Harmony's Create Empty Drawing: a new drawing in the current cell.
     pub fn new_drawing(&mut self) {
-        let Some(col) = self.doc.layers.get(self.selected).map(|l| l.column) else {
+        let Some(col) = self.open_column(self.selected) else {
             return;
         };
         let before = self.doc.exposed(self.selected, self.frame);
@@ -2189,30 +2204,46 @@ impl Session {
         self.note("Gap closed");
     }
 
-    /// The Dropper: pick up the swatch under the point (a zone or a line).
-    pub fn pick_colour(&mut self, layer: usize, frame: u32, x: f32, y: f32, cell: f32) {
+    pub fn shows_art(&self, art: ArtLayer, drawing_only: bool) -> bool {
+        !drawing_only || self.art_preview || art == self.art || art == ArtLayer::Sketch
+    }
+
+    /// Hit-test the selected drawing in reverse paint order. A later sketch
+    /// line must never steal the colour of a fill drawn on top of it.
+    pub fn pick_colour(&mut self, drawing_only: bool, x: f32, y: f32, cell: f32) {
         let Some(d) = self
             .doc
-            .exposed(layer, frame)
+            .exposed(self.selected, self.frame)
             .and_then(|d| self.doc.drawings.get(&d))
         else {
             return;
         };
-        let line = d
-            .strokes
-            .iter()
+        let visible = |id| self.doc.palette.get(id).is_some_and(|sw| sw.opacity > 0);
+        let picked = ArtLayer::STACK
+            .into_iter()
             .rev()
-            .find(|st| {
-                st.kind != StrokeKind::Invisible && symphony_vector::hits(st, x, y, cell * 2.0)
-            })
-            .map(|st| st.swatch);
-        let zone = d
-            .fills
-            .iter()
-            .rev()
-            .find(|f| f.contains(x, y))
-            .map(|f| f.swatch);
-        if let Some(sw) = line.or(zone) {
+            .filter(|&art| self.shows_art(art, drawing_only))
+            .find_map(|art| {
+                d.strokes
+                    .iter()
+                    .rev()
+                    .find(|st| {
+                        st.art == art
+                            && st.kind != StrokeKind::Invisible
+                            && visible(st.swatch)
+                            && st.texture.as_ref().is_none_or(|t| t.opacity > 0.0)
+                            && symphony_vector::hits(st, x, y, cell * 2.0)
+                    })
+                    .map(|st| st.swatch)
+                    .or_else(|| {
+                        d.fills
+                            .iter()
+                            .rev()
+                            .find(|f| f.art == art && visible(f.swatch) && f.contains(x, y))
+                            .map(|f| f.swatch)
+                    })
+            });
+        if let Some(sw) = picked {
             self.swatch = sw;
             let name = self
                 .doc
@@ -2379,6 +2410,9 @@ impl Session {
 
     /// Apply `m` (drawing-local) to the selected strokes as one undo step.
     pub fn transform_selection(&mut self, m: Affine, name: &str) {
+        if self.open_column(self.selected).is_none() {
+            return;
+        }
         let Some(drawing) = self.selection.drawing else {
             return;
         };
@@ -2482,6 +2516,9 @@ impl Session {
 
     /// Apply the active swatch to selected lines and closed regions they enclose.
     pub fn fill_selection(&mut self) {
+        if self.open_column(self.selected).is_none() {
+            return;
+        }
         let Some(drawing) = self.selection.drawing else {
             return;
         };
@@ -2554,6 +2591,9 @@ impl Session {
     }
 
     pub fn delete_selection(&mut self) {
+        if self.open_column(self.selected).is_none() {
+            return;
+        }
         let Some(drawing) = self.selection.drawing else {
             return;
         };
@@ -2785,8 +2825,14 @@ impl Session {
     }
 
     pub fn copy_selection(&mut self) {
-        self.clipboard = self.selected_strokes().into_iter().cloned().collect();
-        self.clipboard_fills = self.selected_fills().into_iter().cloned().collect();
+        let strokes = self.selected_strokes();
+        let fills = self.selected_fills();
+        if strokes.is_empty() && fills.is_empty() {
+            return;
+        }
+        let lines = strokes.into_iter().cloned().collect();
+        self.clipboard_fills = fills.into_iter().cloned().collect();
+        self.clipboard = lines;
         let (n, z) = (self.clipboard.len(), self.clipboard_fills.len());
         let plural = |k: usize| if k == 1 { "" } else { "s" };
         match (n, z) {
@@ -2802,6 +2848,9 @@ impl Session {
     }
 
     pub fn cut_selection(&mut self) {
+        if self.open_column(self.selected).is_none() {
+            return;
+        }
         self.copy_selection();
         self.delete_selection();
     }
@@ -2812,7 +2861,7 @@ impl Session {
         if self.clipboard.is_empty() && self.clipboard_fills.is_empty() {
             return;
         }
-        let Some(col) = self.doc.layers.get(self.selected).map(|l| l.column) else {
+        let Some(col) = self.open_column(self.selected) else {
             return;
         };
         let mut edits = Vec::new();
@@ -4219,6 +4268,9 @@ impl Session {
         let current = col.get(self.frame);
         let walk = |frames: &mut dyn Iterator<Item = u32>, n: u32| {
             let mut out: Vec<Id> = Vec::new();
+            if n == 0 {
+                return out;
+            }
             for f in frames {
                 if let Some(d) = col.get(f) {
                     if Some(d) != current && !out.contains(&d) {
@@ -4231,20 +4283,23 @@ impl Session {
             }
             out
         };
-        let before = walk(&mut (1..self.frame).rev(), self.onion.before);
-        let after = walk(&mut (self.frame + 1..=self.length()), self.onion.after);
+        let end = col.len().min(self.length());
+        let before = walk(
+            &mut (1..=end.min(self.frame.saturating_sub(1))).rev(),
+            self.onion.before,
+        );
+        let after = walk(&mut (self.frame.saturating_add(1)..=end), self.onion.after);
         (before, after)
     }
 
     /// Add or remove one earlier (`before`) or later drawing from onion skin.
     pub fn onion_step(&mut self, before: bool, delta: i32) {
         let n = if before {
-            &mut self.onion.before
+            self.onion.before
         } else {
-            &mut self.onion.after
+            self.onion.after
         };
-        *n = (*n as i32 + delta).clamp(0, 9) as u32;
-        self.onion.on = true;
+        self.onion_set(before, n.saturating_add_signed(delta).min(9));
     }
 
     /// Harmony's "Onion Skin: N Previous/Next" shortcuts set a count and show it.
@@ -4253,6 +4308,13 @@ impl Session {
             self.onion.before = n;
         } else {
             self.onion.after = n;
+        }
+        if let Some((_, side)) = &mut self.onion.alignment_edit {
+            if self.onion.before == 0 && self.onion.after == 0 {
+                self.onion.alignment_edit = None;
+            } else if n == 0 {
+                *side = usize::from(before);
+            }
         }
         self.onion.on = true;
     }
@@ -4922,6 +4984,9 @@ impl Session {
     /// Line Art lines, or all of them, into Colour Art as invisible strokes
     /// that close paint zones there. One undo step.
     pub fn create_colour_art(&mut self, layer: usize, frame: u32) {
+        if self.open_column(layer).is_none() {
+            return;
+        }
         let Some(drawing) = self.doc.exposed(layer, frame) else {
             self.note("There's no drawing here");
             return;
@@ -5209,6 +5274,9 @@ impl Session {
     }
 
     fn reduction_target(&self) -> Option<(Id, Vec<Id>)> {
+        if self.doc.column(self.selected)?.locked {
+            return None;
+        }
         if self.tool == Tool::LineEditor && !self.line_points.is_empty() {
             let drawing = self.doc.exposed(self.selected, self.frame)?;
             return Some((
@@ -5227,6 +5295,9 @@ impl Session {
     }
 
     pub fn cut_area(&mut self, drawing: Id, polygon: Vec<[f32; 2]>, add: bool, remove: bool) {
+        if self.open_column(self.selected).is_none() {
+            return;
+        }
         use symphony_vector::shape;
         let Some(doc) = self.doc.drawings.get(&drawing) else {
             return;

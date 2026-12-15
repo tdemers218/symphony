@@ -42,9 +42,7 @@ mod welcome;
 mod workspace;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::mpsc::{channel, Receiver};
 
 use eframe::egui;
 use egui_dock::{DockArea, DockState};
@@ -311,10 +309,74 @@ struct Opening {
 /// Confirmations clear after this many seconds (D17.6).
 const NOTICE_SECONDS: f64 = 4.0;
 
-/// Background save results: (version saved, path, result).
-type SaveResult = (u64, PathBuf, Result<(), String>);
+/// At most one disk writer and one coalesced, explicit Save snapshot.
+/// A second Save during Save As follows the new path only after success.
+struct Saving {
+    version: u64,
+    path: PathBuf,
+    result: Receiver<Result<(), String>>,
+    queued: Option<Box<Scene>>,
+    next: Option<Pending>,
+    save_as: bool,
+}
 
-type RecoveredScene = (String, Option<PathBuf>, Scene);
+impl Saving {
+    fn start(
+        ctx: &egui::Context,
+        doc: Scene,
+        path: PathBuf,
+        create: bool,
+        next: Option<Pending>,
+    ) -> Self {
+        let (tx, result) = channel();
+        let version = doc.version;
+        let dest = path.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(save_project(&doc, &dest, create));
+            ctx.request_repaint();
+        });
+        Self {
+            version,
+            path,
+            result,
+            queued: None,
+            save_as: false,
+            next,
+        }
+    }
+
+    fn queue(&mut self, doc: &Scene) {
+        if self.queued.as_ref().map_or(self.version, |d| d.version) != doc.version {
+            self.queued = Some(Box::new(doc.clone()));
+        }
+    }
+}
+
+struct Autosave {
+    key: String,
+    version: u64,
+    result: Receiver<Result<(), String>>,
+}
+
+type RecoveredScene = (String, Option<PathBuf>, Scene, u64);
+
+fn recovery_age(stamp: u64) -> String {
+    if stamp == 0 {
+        return "Time unknown".into();
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let mins = now.saturating_sub(stamp) / 60;
+    match mins {
+        0 => "Just now".into(),
+        1..=59 => format!("{mins} min ago"),
+        60..=1439 => format!("{} h {} min ago", mins / 60, mins % 60),
+        _ => format!("{} d {} h ago", mins / 1440, mins % 1440 / 60),
+    }
+}
 
 struct SymphonyApp {
     /// SYMPHONY_PERF_SECONDS: a timed performance run.
@@ -329,8 +391,6 @@ struct SymphonyApp {
     /// The status notice on show and when it appeared, so notices fade in,
     /// hold a moment and fade out instead of staying forever.
     notice_shown: Option<(String, f64)>,
-    /// Autosave was running last frame (to say "Autosaved" when it ends).
-    was_autosaving: bool,
     /// Last frame's tool and size, and the hint shown beside the cursor
     /// when either changes over the canvas: text and when it appeared.
     last_tool_state: (Tool, f32),
@@ -396,13 +456,11 @@ struct SymphonyApp {
     pending: Option<Pending>,
     allow_close: bool,
     error: Option<String>,
-    save_tx: Sender<SaveResult>,
-    save_rx: Receiver<SaveResult>,
+    saving: Option<Saving>,
     autosave_at: f64,
     autosaved_version: u64,
-    autosaving: Arc<AtomicBool>,
+    autosaving: Option<Autosave>,
     title: String,
-    saving_jobs: u32,
     use_openh264: bool,
     codec_download: Option<CodecDownload>,
     /// Records the artwork after each change (File > Time-lapse).
@@ -1462,12 +1520,11 @@ impl SymphonyApp {
             let (tx, rx) = channel();
             let ctx = cc.egui_ctx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Recovery::new(dir).pending());
+                let _ = tx.send(Recovery::new(dir).pending_with_times());
                 ctx.request_repaint();
             });
             rx
         });
-        let (save_tx, save_rx) = channel();
         let version = s.doc.version;
         // SYMPHONY_SHOT_FOLD=<node name>: that Timeline row folded.
         let mut timing = timing::TimingState::default();
@@ -1554,27 +1611,24 @@ impl SymphonyApp {
             last_time: None,
             frame_clock: 0.0,
             notice_shown: None,
-            was_autosaving: false,
             last_tool_state: (Tool::Brush, 0.0),
             cursor_hint: None,
             shot,
             recovery,
             // SYMPHONY_SHOT_RECOVER: show the recovery dialog, for review.
             recovered: if shot_recover {
-                vec![(String::new(), None, Scene::new(Default::default()))]
+                vec![(String::new(), None, Scene::new(Default::default()), 0)]
             } else {
                 Vec::new()
             },
             pending: None,
             allow_close: false,
             error: None,
-            save_tx,
-            save_rx,
+            saving: None,
             autosave_at: 0.0,
             autosaved_version: version,
-            autosaving: Arc::new(AtomicBool::new(false)),
+            autosaving: None,
             title: String::new(),
-            saving_jobs: 0,
             use_openh264,
             presets,
             codec_download: None,
@@ -1654,7 +1708,9 @@ impl SymphonyApp {
     /// Run `p` now, or ask to save unsaved work first. Losing work can't be
     /// undone, so this is one of the few confirmations (D8.4).
     fn guard(&mut self, ctx: &egui::Context, p: Pending) {
-        if self.s.dirty() {
+        if let Some(job) = &mut self.saving {
+            job.next = Some(p);
+        } else if self.s.dirty() {
             self.pending = Some(p);
         } else {
             self.proceed(ctx, p);
@@ -1786,7 +1842,12 @@ impl SymphonyApp {
                 self.opening = None;
                 self.error = Some(e);
             }
-            Err(_) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.opening = None;
+                self.error =
+                    Some("Opening stopped unexpectedly. Your current scene is still open.".into());
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
     }
 
@@ -1797,63 +1858,67 @@ impl SymphonyApp {
         ));
     }
 
-    fn save(&mut self, save_as: bool) {
-        if let Some(path) = self.s.path.clone().filter(|_| !save_as) {
-            self.save_to(path, false);
+    fn save(&mut self, ctx: &egui::Context, save_as: bool) {
+        if let Some(job) = &mut self.saving {
+            if save_as {
+                job.save_as = true;
+            } else {
+                job.queue(&self.s.doc);
+            }
+        } else if let Some(path) = self.s.path.clone().filter(|_| !save_as) {
+            self.save_to(ctx, path, false, None);
         } else {
             self.show_save_dialog(None);
         }
     }
 
-    fn save_to(&mut self, path: PathBuf, create: bool) {
-        // Saving as another project: it gets its own time-lapse.
+    fn save_to(&mut self, ctx: &egui::Context, path: PathBuf, create: bool, next: Option<Pending>) {
         self.recorder.fork(&mut self.s, &path);
-        // Snapshot, then write in the background (E5.3, E6).
-        let (doc, version, tx) = (self.s.doc.clone(), self.s.doc.version, self.save_tx.clone());
-        std::thread::spawn(move || {
-            let r = save_project(&doc, &path, create);
-            let _ = tx.send((version, path, r));
-        });
-        self.saving_jobs += 1;
+        self.saving = Some(Saving::start(ctx, self.s.doc.clone(), path, create, next));
     }
 
-    /// Save synchronously. Only used right before quitting or replacing the scene.
-    fn save_now(&mut self, path: PathBuf, create: bool) -> bool {
-        self.recorder.fork(&mut self.s, &path);
-        match save_project(&self.s.doc, &path, create) {
-            Ok(()) => {
-                self.s.saved_version = self.s.doc.version;
-                self.remember_project(&path);
-                self.s.path = Some(path);
-                if let Some(r) = &self.recovery {
-                    r.clear(&self.s.key);
-                }
-                true
+    fn poll_saves(&mut self, ctx: &egui::Context) {
+        use std::sync::mpsc::TryRecvError;
+        let Some(job) = &self.saving else { return };
+        let result = match job.result.try_recv() {
+            Ok(r) => r,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                Err("Saving stopped unexpectedly. Please save again.".into())
             }
-            Err(e) => {
-                self.error = Some(e);
-                false
+        };
+        let Some(job) = self.saving.take() else {
+            return;
+        };
+        if let Err(e) = result {
+            self.error = Some(e);
+            return;
+        }
+        self.s.saved_version = job.version;
+        self.remember_project(&job.path);
+        if self.s.path.as_ref() != Some(&job.path) {
+            let media = job.path.join("media");
+            self.s.doc.media_dirs.retain(|dir| dir != &media);
+            self.s.doc.media_dirs.insert(0, media);
+        }
+        self.s.path = Some(job.path.clone());
+        if let Some(doc) = job.queued {
+            let mut following = Saving::start(ctx, *doc, job.path, false, job.next);
+            following.save_as = job.save_as;
+            self.saving = Some(following);
+            return;
+        }
+        self.s.notice = Some(format!("Saved {}", self.s.name()));
+        if !self.s.dirty() {
+            if let Some(r) = &self.recovery {
+                r.clear(&self.s.key);
             }
         }
-    }
-
-    fn poll_saves(&mut self) {
-        while let Ok((version, path, result)) = self.save_rx.try_recv() {
-            self.saving_jobs = self.saving_jobs.saturating_sub(1);
-            match result {
-                Ok(()) => {
-                    self.s.saved_version = version;
-                    self.remember_project(&path);
-                    self.s.path = Some(path);
-                    self.s.notice = Some(format!("Saved {}", self.s.name()));
-                    if !self.s.dirty() {
-                        if let Some(r) = &self.recovery {
-                            r.clear(&self.s.key);
-                        }
-                    }
-                }
-                Err(e) => self.error = Some(e),
-            }
+        // The artist may have kept drawing while the snapshot was written.
+        if job.save_as {
+            self.show_save_dialog(job.next);
+        } else if let Some(p) = job.next {
+            self.guard(ctx, p);
         }
     }
 
@@ -1983,29 +2048,53 @@ impl SymphonyApp {
     }
 
     fn autosave(&mut self, now: f64) {
+        if let Some(job) = &self.autosaving {
+            use std::sync::mpsc::TryRecvError;
+            let result = match job.result.try_recv() {
+                Ok(r) => r,
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => Err("Worker stopped".into()),
+            };
+            if job.key != self.s.key || !self.s.dirty() {
+                if let Some(r) = &self.recovery {
+                    r.clear(&job.key);
+                }
+            } else {
+                match result {
+                    Ok(()) => {
+                        self.autosaved_version = job.version;
+                        self.s.note("Autosaved");
+                    }
+                    Err(e) => self
+                        .s
+                        .note(format!("Autosave failed ({e}). Save manually. Will retry.")),
+                }
+            }
+            self.autosaving = None;
+        }
         if now - self.autosave_at < AUTOSAVE_EVERY {
             return;
         }
         self.autosave_at = now;
-        let v = self.s.doc.version;
-        if !self.s.dirty() || v == self.autosaved_version || self.autosaving.load(Ordering::SeqCst)
-        {
+        let version = self.s.doc.version;
+        if !self.s.dirty() || version == self.autosaved_version {
             return;
         }
         let Some(dir) = recovery_dir() else { return };
-        self.autosaved_version = v;
-        self.autosaving.store(true, Ordering::SeqCst);
-        let (doc, key, origin, flag) = (
-            self.s.doc.clone(),
-            self.s.key.clone(),
-            self.s.path.clone(),
-            self.autosaving.clone(),
-        );
+        let (doc, key, origin) = (self.s.doc.clone(), self.s.key.clone(), self.s.path.clone());
+        let (tx, result) = channel();
+        self.autosaving = Some(Autosave {
+            key: key.clone(),
+            version,
+            result,
+        });
         std::thread::spawn(move || {
-            if let Err(e) = Recovery::new(dir).write(&key, &doc, origin.as_deref()) {
-                eprintln!("Autosave failed: {e}");
-            }
-            flag.store(false, Ordering::SeqCst);
+            symphony_render::paint::flush();
+            let _ = tx.send(
+                Recovery::new(dir)
+                    .write(&key, &doc, origin.as_deref())
+                    .map_err(|e| e.0),
+            );
         });
     }
 
@@ -2043,8 +2132,8 @@ impl SymphonyApp {
         match action {
             Action::NewScene => self.guard(ctx, Pending::New),
             Action::Open => self.guard(ctx, Pending::Open),
-            Action::Save => self.save(false),
-            Action::SaveAs => self.save(true),
+            Action::Save => self.save(ctx, false),
+            Action::SaveAs => self.save(ctx, true),
             Action::Import => self.import_dialog(ctx),
             Action::ZoomIn
             | Action::ZoomOut
@@ -2207,7 +2296,7 @@ impl SymphonyApp {
                     Action::DecreaseExposure => s.change_exposure(-1),
                     Action::CreateEmptyDrawing => s.new_drawing(),
                     Action::AddLayer => s.add_layer(),
-                    Action::ToggleOnionSkin => s.onion.on = !s.onion.on,
+                    Action::ToggleOnionSkin => s.toggle_onion(),
                     Action::ShowStrokes => s.show_strokes = !s.show_strokes,
                     Action::RespectProtectedColours => s.toggle_respect_protected(),
                     Action::SwitchLineColourArt => s.switch_line_colour_art(),
@@ -3731,10 +3820,10 @@ impl SymphonyApp {
                         None,
                     ));
                 }
-                if self.saving_jobs > 0 {
+                if self.saving.is_some() {
                     jobs.push(("Saving".into(), None));
                 }
-                if self.autosaving.load(Ordering::SeqCst) {
+                if self.autosaving.is_some() {
                     jobs.push(("Autosaving".into(), None));
                 }
                 for (label, frac) in jobs {
@@ -5044,7 +5133,7 @@ impl SymphonyApp {
                 3 | 4 => {
                     // Opening replaces the scene: never over unsaved work.
                     if let Some(p) = paths.into_iter().next() {
-                        if self.s.dirty() {
+                        if self.s.dirty() || self.saving.is_some() {
                             notes.push(format!(
                                 "Save or close this scene first, then import {} again.",
                                 name(&p)
@@ -5388,9 +5477,7 @@ impl SymphonyApp {
                 Some(0) => {
                     self.pending = None;
                     if let Some(path) = self.s.path.clone() {
-                        if self.save_now(path, false) {
-                            self.proceed(ctx, p);
-                        }
+                        self.save_to(ctx, path, false, Some(p));
                     } else {
                         self.show_save_dialog(Some(p));
                     }
@@ -5399,7 +5486,7 @@ impl SymphonyApp {
                     self.pending = None;
                     // Scene setup can be cancelled. Keep the previous scene
                     // dirty and recoverable until the replacement succeeds.
-                    if p != Pending::New {
+                    if p == Pending::Quit {
                         if let Some(r) = &self.recovery {
                             r.clear(&self.s.key);
                         }
@@ -5418,13 +5505,7 @@ impl SymphonyApp {
             match action {
                 Some(save_dialog::Action::Save { path, create }) => {
                     self.save_dialog = None;
-                    if let Some(next) = next {
-                        if self.save_now(path, create) {
-                            self.proceed(ctx, next);
-                        }
-                    } else {
-                        self.save_to(path, create);
-                    }
+                    self.save_to(ctx, path, create, next);
                 }
                 Some(save_dialog::Action::Cancel) => self.save_dialog = None,
                 None => {}
@@ -5432,27 +5513,63 @@ impl SymphonyApp {
         }
 
         if !self.recovered.is_empty() {
-            let n = self.recovered.len();
             let mut choice = None;
             theme::glass_modal(ctx, "symphony-recover").show(ctx, |ui| {
-                ui.set_max_width(400.0);
+                ui.set_max_width(440.0);
                 ui.heading("Recover unsaved work?");
-                ui.add_space(6.0);
-                let what = if n == 1 { "a scene".to_owned() } else { format!("{n} scenes") };
-                ui.label(format!("Symphony didn't close properly last time. It autosaved {what} you hadn't saved."));
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if symphony_ui::widgets::primary_button(ui, "Recover", true).clicked() {
-                        choice = Some(true);
-                    }
-                    if ui.button("Discard").clicked() {
-                        choice = Some(false);
-                    }
-                });
+                if self.recovered.len() > 1 {
+                    ui.label("Open one autosave now. The others will be available next launch.");
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        for (index, (key, origin, doc, stamp)) in self.recovered.iter().enumerate()
+                        {
+                            ui.push_id(key, |ui| {
+                                ui.separator();
+                                let name = origin
+                                    .as_deref()
+                                    .map(symphony_io::project_name)
+                                    .unwrap_or_else(|| "Untitled scene".into());
+                                ui.strong(format!("{name} · {}", recovery_age(*stamp)));
+                                if let Some(path) = origin {
+                                    ui.label(path.display().to_string());
+                                }
+                                ui.label(format!(
+                                    "{} frames · {} layers · {} drawings",
+                                    doc.settings.length,
+                                    doc.layers.len(),
+                                    doc.drawings.len()
+                                ));
+                                ui.horizontal(|ui| {
+                                    if symphony_ui::widgets::primary_button(ui, "Recover", true)
+                                        .clicked()
+                                    {
+                                        choice = Some((index, true));
+                                    }
+                                    ui.menu_button("Discard…", |ui| {
+                                        ui.label("Permanently delete this autosave?");
+                                        if ui.button("Delete autosave").clicked() {
+                                            choice = Some((index, false));
+                                            ui.close();
+                                        }
+                                        if ui.button("Cancel").clicked() {
+                                            ui.close();
+                                        }
+                                    });
+                                });
+                            });
+                        }
+                    });
+                if ui.button("Decide next launch").clicked() {
+                    self.recovered.clear();
+                }
             });
-            if let Some(recover) = choice {
+            if let Some((index, recover)) = choice {
+                let (key, origin, doc, _) = self.recovered.remove(index);
                 if recover {
-                    let (key, origin, doc) = self.recovered.remove(0);
+                    // Drop the other in-memory copies only. Their files stay on disk.
+                    self.recovered.clear();
                     let mut next = Session::from_doc(doc, origin);
                     next.key = key;
                     // Recovered work isn't saved yet, so it shows as edited.
@@ -5463,11 +5580,8 @@ impl SymphonyApp {
                         self.s.set_art(art);
                     }
                     self.autosaved_version = self.s.doc.version;
-                }
-                if let Some(r) = &self.recovery {
-                    for (k, _, _) in self.recovered.drain(..) {
-                        r.clear(&k);
-                    }
+                } else if let Some(r) = &self.recovery {
+                    r.clear(&key);
                 }
             }
         }
@@ -6189,16 +6303,16 @@ impl SymphonyApp {
                     .is_some_and(welcome::Welcome::creating)
             {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            } else if self.s.dirty() {
+            } else if self.s.dirty() || self.saving.is_some() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.pending = Some(Pending::Quit);
+                self.guard(&ctx, Pending::Quit);
             }
         }
 
         self.poll_startup();
         if self.welcome.is_some() {
             self.last_time = Some(ctx.input(|i| i.time));
-            self.poll_saves();
+            self.poll_saves(&ctx);
             self.poll_open();
             if let Some(welcome) = self.welcome.as_mut() {
                 self.wallpaper.paint(ui);
@@ -6234,7 +6348,7 @@ impl SymphonyApp {
         };
         let device = self.pen.as_ref().map(|p| p.device());
         let now = ctx.input(|i| i.time);
-        self.poll_saves();
+        self.poll_saves(&ctx);
         self.poll_open();
         self.poll_codec();
         self.recorder.tick(&mut self.s, &ctx);
@@ -6294,12 +6408,6 @@ impl SymphonyApp {
                 self.s.doc.media_dirs.push(cache);
             }
         }
-        // Autosave finishing says so; a faded notice is cleared.
-        let autosaving = self.autosaving.load(Ordering::SeqCst);
-        if self.was_autosaving && !autosaving {
-            self.s.notice = Some("Autosaved".into());
-        }
-        self.was_autosaving = autosaving;
         let now = ctx.input(|i| i.time);
         if let Some((shown, since)) = &self.notice_shown {
             if now - since > 4.0 && self.s.notice.as_deref() == Some(shown.as_str()) {
@@ -6952,7 +7060,7 @@ impl SymphonyApp {
         if pending || self.camera.busy() || self.drawing.busy() {
             ctx.request_repaint();
         }
-        if self.export.busy() {
+        if self.export.busy() || self.saving.is_some() || self.autosaving.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         // Keep autosave ticking even when idle.

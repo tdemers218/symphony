@@ -1,6 +1,6 @@
 # Symphony: where we are and where we're going
 
-[Feature direction and implementation audit](plans/feature-direction.md) · [Production modes](plans/production-workflow.md)
+[Feature direction and implementation audit](plans/feature-direction.md) · [Production modes](plans/production-workflow.md) · [Completed workflow review](reviews/2026-12-14-workflows.md)
 
 This is the master plan. It covers how the app works today, what's left,
 and the full feature list: every feature Harmony has that we plan to match
@@ -16,34 +16,29 @@ Status key: ✅ done · 🟡 started · ⬜ not started · ✖ deliberately left
 
 ## 1. How Symphony works so far
 
-Symphony is a Rust workspace with three crates. The engine never depends on
-UI code, so the front end can change without touching it.
-
-```
-symphony-core     scene model: xsheet, node graph, pegs, keyframes, evaluation
-symphony-pen      our own pen/tablet input, one backend per OS
-symphony-pentest  test window: draws with pressure, logs every sample
-```
+The Rust workspace separates the portable scene model (`symphony-core`)
+from the app and shared UI. Drawing, rendering, brushes, file I/O, tablet
+input, the launcher and the manual have their own crates. See
+[ENGINEERING.md](ENGINEERING.md) for the boundaries.
 
 ### Scene model (`symphony-core`) ✅
 - **Xsheet.** Columns of cells, where each cell names the drawing exposed on
   that frame ("1", "2", "a"…). Frames are 1-based, the way animators count.
   `expose("1", 1, 2)` means drawing 1 held for 2 frames (animating on twos).
-  An empty cell shows nothing. The scene length is the longest column.
+  An empty cell shows nothing. The scene settings specify playback length independently of the last occupied cell.
 - **Node graph.** Nodes connected by links. Each link goes from a node's
   output into a numbered input port on another node.
   - *Drawing* shows whatever its column exposes on the current frame.
   - *Peg* holds a transform (position, rotation, scale, pivot). A peg feeds
     a drawing or another peg, and chained pegs make a rig hierarchy.
-  - *Composite* stacks its inputs. Port 0 (leftmost) is in front.
-  - *Display* is what the camera shows. *Write* is the render output.
+  - *Combine* (also searchable as Composite) stacks its inputs. Port 0 (leftmost) is in front.
+  - *Camera* is the display output. *Write* is the render output.
 - **Animatable values.** A value is either constant or keyframed. It
-  interpolates linearly between keys and holds the first or last key
-  outside them. Bézier and ease curves come later.
-- **Evaluation.** For a given Display node and frame, the graph returns a
+  supports linear, Bézier and stop-motion segments and holds the nearest key outside the keyed range.
+- **Evaluation.** For a given Camera output and frame, the graph returns a
   back-to-front list of drawings, each with its full transform after all
   parent pegs are applied. Cycles are reported as errors instead of hanging.
-- 6 unit tests cover exposure on twos, empty cells, render order, peg
+- Core tests cover exposure on twos, empty cells, render order, peg
   interpolation, transform maths and cycle detection.
 
 ### Pen input (`symphony-pen`) ✅ on macOS
@@ -71,9 +66,9 @@ symphony-pentest  test window: draws with pressure, logs every sample
 
 ---
 
-## 2. What's left (big picture)
+## 2. Work areas
 
-See [ROADMAP.md](ROADMAP.md) for milestone order. In short:
+See [ROADMAP.md](ROADMAP.md) for milestone order. These areas include both shipped work and future extensions.
 
 1. **App shell**: a real window with dockable views and workspaces.
 2. **Drawing engine**: vector strokes, art layers, onion skin, undo.
@@ -125,17 +120,14 @@ checking against the docs or a video. This list will grow as research
 continues.
 
 ### 4.1 Workspace and interface
-- ⬜ Dockable, tabbable, floating views
-- ⬜ Saved workspaces (Drawing, Animation, Rigging, Compositing…) and fast switching
-- ⬜ Camera view (rendered scene, animate mode)
-- ⬜ Drawing view (one drawing at a time, no transforms)
-- ⬜ Timeline view
-- ⬜ Xsheet view
-- ⬜ Node view and Node Library
-- ⬜ Tool Properties view
-- 🟨 Colour view: scene palette and named solid swatches; multiple palettes pending
-- ⬜ Layer Properties view
-- 🟡 Function view (curve editor): peg functions as curves, select/drag keys, Linear/Bezier/Stop-motion segments, Bézier handles with Smooth/Straight/Corner continuity, add/delete keys, double-click to add. Still to do: Ease functions, zoom/pan of the graph, multiple key selection, Timeline keyframe editing, other node parameters.
+- ✅ Dockable, tabbable and floating views
+- ✅ Workspace switching and saved layouts. Rough, Clean, Colour and Drawing are presets. Storyboard and linked Production remain planned.
+- ✅ Camera and Drawing views
+- ✅ Timeline and Xsheet views over shared exposures
+- ✅ Node view and Node Library
+- ✅ Tool Properties and Node Properties (Layer Properties in Harmony)
+- 🟡 Colour view has scene swatches. Multiple palettes are pending.
+- 🟡 Function view (curve editor): peg functions as curves, select/drag keys, Linear/Bezier/Stop-motion segments, Bézier handles with Smooth/Straight/Corner continuity, add/delete keys, double-click to add. Still to do: Ease functions, zoom/pan of the graph, multiple key selection, other node parameters.
 - ⬜ Library view (templates and symbols)
 - ⬜ Top, Side and Perspective views (3D scene planning)
 - ⬜ Reference view (a second, frozen camera view), with Mirror mode (27)
@@ -146,11 +138,11 @@ continues.
 - ⬜ Customisable toolbars
 - 🟡 Keyboard shortcut sets: a Harmony-style set built from the published
   default list, plus custom sets (Harmony 27 defaults verified for every built action; custom sets later)
-- ⬜ [Contextual keybindings](plans/contextual-keybindings.md) with Symphony as the default, Harmony and Photoshop presets, and a choice of hover or interaction to activate a panel.
+- 🟡 [Contextual keybindings](plans/contextual-keybindings.md) with Symphony as the default, Harmony and Photoshop presets, and a choice of hover or interaction to activate a panel.
 - [Icon redesign inventory](plans/icon-inventory.md)
-- ⬜ Preferences dialog (all tabs)
-- 🟡 Rotate, flip and zoom the canvas. Reset view. (Harmony toolbars and resets done; flipping the view still to do)
-- ⬜ Field guide, grid, rulers, safe areas, guides (including perspective guides)
+- 🟡 Preferences dialog (all tabs)
+- ✅ Rotate, mirror and zoom the canvas. Reset view.
+- 🟡 Field guide, grid, rulers, safe areas, guides (including perspective guides)
 - ✅ Light table and Shift & Trace (Symphony: **Align onion skins**)
 
 ### 4.2 Drawing
@@ -222,9 +214,9 @@ continues.
   generative AI (see [AI-POLICY.md](AI-POLICY.md)).
 
 ### 4.4 Timing
-- ⬜ **Timeline**: layers, exposure bars, keyframes, layer parenting,
+- 🟡 **Timeline**: layers, exposure bars, keyframes, layer parenting,
   extend and reduce exposure, drag timing
-- ⬜ **Xsheet**: columns, cells with drawing names, Increase/Decrease
+- 🟡 **Xsheet**: columns, cells with drawing names, Increase/Decrease
   Exposure, Fill Empty Cells, Sequence Fill, holds, keyframe markers
 - ✅ Timeline and Xsheet editing the same data, live
 - 🟡 Drawing substitution: [ and ], Go to Next/Previous Drawing (G, F), Timeline Parameters field (drag or type) done. Still to do: the Drawing Picker and Library substitution panels, range selections.
@@ -292,7 +284,7 @@ continues.
   length. Resistance increases as it approaches either configured limit.
   Keep locked anchors planted and constrain a drag to the rig’s reachable
   range, including the stretch permitted on that chain.
-- ⬜ **Sticky Timeline ruler**. Keep frame numbers visible at the top while
+- ✅ **Sticky Timeline ruler**. Keep frame numbers visible at the top while
   the track rows scroll vertically.
 - ⬜ **Find Stroke Node**. Tap a stroke in Camera view to select its
   source Drawing node across visible layers. Reveal the node in Node View
@@ -302,9 +294,9 @@ continues.
   an Opacity node below 100% at the current frame, and effect overlays that
   can obscure a stroke. Skip the overlays for picking while keeping their
   rendered appearance and allowing the artist to target them explicitly.
-- 🟡 Pegs and peg hierarchy (core model ✅, no UI)
+- 🟡 Pegs and peg hierarchy (core model ✅, editable in Node view)
 - 🟡 Drawing nodes and Composite stacking order (core model ✅)
-- ⬜ Node view editing: add, connect, disconnect, reorder ports, groups,
+- 🟡 Node view editing: add, connect, disconnect, reorder ports, groups,
   enable/disable, colours, navigation
 - ⬜ Groups with multi-port in/out nodes, and nested groups
 - ⬜ **Attribute Controllers** (27): non-destructive pose offsets on rig
@@ -345,7 +337,7 @@ continues.
 - ⬜ Deformation on bitmap and textured drawings (with the quality caveats Harmony documents)
 
 ### 4.8 Camera and 3D scene
-- ⬜ Camera node, camera framing, multiple cameras, camera switching
+- 🟡 Camera node, camera framing, multiple cameras, camera switching
 - ⬜ Multiplane (Z depth), with Top and Side view editing
 - ⬜ 3D rotation of 2D layers
 - ⬜ Import 3D models (OBJ, FBX, Alembic, 3DS) *(verify list)*

@@ -139,12 +139,15 @@ size**.
   line. Brush lines and paint lose exactly the eraser's shape.
 - **Apply to all art layers** erases Line Art, Colour Art, Overlay and
   Underlay together.
-- **Erase all layers** erases through every visible layer under the
+- **Erase all layers** erases through every visible, unlocked layer under the
   eraser.
 - **Erase all frames** erases the same place in every drawing of the
   layer.
 
 ## Select
+
+You can select and copy locked artwork. Unlock its layer before moving,
+cutting, recolouring, deleting or pasting artwork there.
 
 With **Select**:
 
@@ -205,12 +208,13 @@ the lines to Colour Art for painting. **Preview All Art Layers** (`V`
 
 `O` [`Alt+O`] turns the onion skin on. The onion-skin button in the
 canvas toolbar sets how many **Previous drawings** and **Next drawings**
-to show. Their colours are in **Preferences → Canvas**.
+to show. Set either count to zero to hide that side. Their colours are in **Preferences → Canvas**.
 
 - **Light table** (Drawing view) shows the other layers' drawings
   faintly.
 - **Align onion skins** lets you move or rotate the previous or next
-  ghosts, to compare poses that moved across the screen. Drag to move,
+  ghosts, to compare poses that moved across the screen. If only the next
+  drawing is available, alignment starts there. Drag to move,
   `Shift`-drag to rotate, `Enter` or **Done** to finish, `Escape` to
   cancel. **Reset alignment** puts them back. Alignment changes only the
   ghosts, never the drawings.

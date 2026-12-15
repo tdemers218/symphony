@@ -3,6 +3,24 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use symphony_ui::{theme, widgets};
 
+/// Welcome and Save As must agree on valid project names and extensions.
+pub fn scene_path(folder: &Path, name: &str) -> Result<PathBuf, &'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Enter a scene name.");
+    }
+    if name.starts_with('.') || name.ends_with('.') {
+        return Err("A scene name can’t start or end with a period.");
+    }
+    if name
+        .chars()
+        .any(|ch| ch.is_control() || "/\\:*?\"<>|".contains(ch))
+    {
+        return Err("Remove slashes, control characters or filename punctuation from the name.");
+    }
+    Ok(symphony_io::with_extension(&folder.join(name)))
+}
+
 pub enum Action {
     Save { path: PathBuf, create: bool },
     Cancel,
@@ -34,6 +52,7 @@ impl SaveDialog {
             if let Some(path) = self.replace.clone() {
                 ui.heading("Replace existing project?");
                 ui.label(format!("Save over {}?", symphony_io::project_name(&path)));
+                ui.label(path.display().to_string());
                 ui.add_space(8.0);
                 return ui
                     .horizontal(|ui| {
@@ -58,7 +77,12 @@ impl SaveDialog {
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
                     ui.label("Name");
-                    ui.add_sized([250.0, 24.0], egui::TextEdit::singleline(&mut self.name));
+                    if ui
+                        .add_sized([250.0, 24.0], egui::TextEdit::singleline(&mut self.name))
+                        .changed()
+                    {
+                        self.error = None;
+                    }
                     ui.end_row();
                     ui.label("Save location");
                     ui.horizontal(|ui| {
@@ -70,6 +94,7 @@ impl SaveDialog {
                             }
                             if let Some(folder) = dialog.pick_folder() {
                                 self.folder = Some(folder);
+                                self.error = None;
                             }
                         }
                         if let Some(folder) = &self.folder {
@@ -106,18 +131,13 @@ impl SaveDialog {
 
     fn destination(&mut self, current: Option<&Path>) -> Option<Action> {
         let folder = self.folder.as_deref()?;
-        let name = self.name.trim();
-        if name.is_empty()
-            || name.starts_with('.')
-            || name.ends_with('.')
-            || name
-                .chars()
-                .any(|ch| ch.is_control() || "/\\:*?\"<>|".contains(ch))
-        {
-            self.error = Some("Enter a scene name without slashes or filename punctuation.".into());
-            return None;
-        }
-        let path = symphony_io::with_extension(&folder.join(name));
+        let path = match scene_path(folder, &self.name) {
+            Ok(path) => path,
+            Err(message) => {
+                self.error = Some(message.into());
+                return None;
+            }
+        };
         if current == Some(path.as_path()) {
             return Some(Action::Save {
                 path,
@@ -148,6 +168,20 @@ impl SaveDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_scene_names_keep_versions_and_reject_paths() {
+        let root = Path::new("scenes");
+        for name in ["", "   ", ".hidden", "name.", "../escape", "a:b", "a/b"] {
+            assert!(scene_path(root, name).is_err());
+        }
+        for name in ["  Shot.02 ", "Shot.02.symphony"] {
+            assert_eq!(
+                scene_path(root, name).unwrap(),
+                root.join("Shot.02.symphony")
+            );
+        }
+    }
 
     #[test]
     fn requests_confirmation_only_for_an_existing_project() {

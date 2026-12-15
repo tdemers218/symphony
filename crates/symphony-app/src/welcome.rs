@@ -292,7 +292,12 @@ impl Welcome {
             .spacing(Vec2::new(12.0, 8.0))
             .show(ui, |ui| {
                 ui.label("Name");
-                ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(290.0));
+                if ui
+                    .add(egui::TextEdit::singleline(&mut self.name).desired_width(290.0))
+                    .changed()
+                {
+                    self.error = None;
+                }
                 ui.end_row();
                 ui.label("Save location");
                 ui.horizontal(|ui| {
@@ -304,6 +309,7 @@ impl Welcome {
                         }
                         if let Some(folder) = dialog.pick_folder() {
                             self.folder = Some(folder);
+                            self.error = None;
                         }
                     }
                     if let Some(folder) = &self.folder {
@@ -389,19 +395,14 @@ impl Welcome {
     }
 
     fn create(&mut self, ctx: &egui::Context) {
-        let name = self.name.trim();
-        if name.is_empty()
-            || name.starts_with('.')
-            || name.ends_with('.')
-            || name
-                .chars()
-                .any(|ch| ch.is_control() || "/\\:*?\"<>|".contains(ch))
-        {
-            self.error = Some("Enter a scene name without slashes or filename punctuation.".into());
-            return;
-        }
         let Some(folder) = &self.folder else { return };
-        let path = symphony_io::with_extension(&folder.join(name));
+        let path = match crate::save_dialog::scene_path(folder, &self.name) {
+            Ok(path) => path,
+            Err(message) => {
+                self.error = Some(message.into());
+                return;
+            }
+        };
         let settings = self.settings.clone();
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);

@@ -37,9 +37,9 @@ struct Manifest {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct SceneFile {
+struct SceneFile<T = Scene> {
     format_version: u32,
-    scene: Scene,
+    scene: T,
 }
 
 /// Errors in plain words, ready for the user (DESIGN D10.3).
@@ -115,14 +115,22 @@ fn backup(project: &Path, file: &Path) {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let _ = fs::copy(file, dir.join(format!("{stem}-{stamp:024}.json")));
+    if fs::copy(file, dir.join(format!("{stem}-{stamp:024}.json"))).is_err() {
+        return;
+    }
+    let prefix = format!("{stem}-");
     let mut olds: Vec<PathBuf> = fs::read_dir(&dir)
         .map(|r| {
             r.flatten()
                 .map(|e| e.path())
                 .filter(|p| {
                     p.file_name()
-                        .is_some_and(|n| n.to_string_lossy().starts_with(&stem))
+                        .and_then(|n| n.to_str())
+                        .and_then(|n| n.strip_prefix(&prefix))
+                        .and_then(|n| n.strip_suffix(".json"))
+                        .is_some_and(|stamp| {
+                            stamp.len() == 24 && stamp.bytes().all(|c| c.is_ascii_digit())
+                        })
                 })
                 .collect()
         })
@@ -154,7 +162,7 @@ pub fn save(scene: &Scene, path: &Path) -> Result<(), IoError> {
     backup(&path, &scene_path);
     let file = SceneFile {
         format_version: FORMAT_VERSION,
-        scene: scene.clone(),
+        scene,
     };
     let bytes = serde_json::to_vec(&file).map_err(|e| err("save", &scene_path, e))?;
     write_atomic(&scene_path, &bytes)?;
@@ -293,8 +301,18 @@ impl Recovery {
 
     /// Autosaves left behind by a crash: (key, original path, scene).
     pub fn pending(&self) -> Vec<(String, Option<PathBuf>, Scene)> {
+        self.pending_with_times()
+            .into_iter()
+            .map(|(key, path, doc, _)| (key, path, doc))
+            .collect()
+    }
+
+    /// Most recent first. A legacy recovery without a timestamp sorts last.
+    pub fn pending_with_times(&self) -> Vec<(String, Option<PathBuf>, Scene, u64)> {
         #[derive(Deserialize)]
         struct Rec {
+            #[serde(default)]
+            saved_at: u64,
             format_version: u32,
             origin: Option<PathBuf>,
             scene: Scene,
@@ -302,7 +320,7 @@ impl Recovery {
         let Ok(entries) = fs::read_dir(&self.dir) else {
             return Vec::new();
         };
-        entries
+        let mut pending: Vec<_> = entries
             .flatten()
             .filter_map(|e| {
                 let p = e.path();
@@ -312,9 +330,16 @@ impl Recovery {
                 let key = p.file_stem()?.to_string_lossy().into_owned();
                 let rec: Rec = serde_json::from_slice(&fs::read(&p).ok()?).ok()?;
                 (rec.format_version <= FORMAT_VERSION).then_some(())?;
-                Some((key, rec.origin, validate(rec.scene).ok()?))
+                let mut scene = validate(rec.scene).ok()?;
+                // media_dirs is intentionally skipped by serialization.
+                if let Some(project) = &rec.origin {
+                    scene.media_dirs.push(project.join("media"));
+                }
+                Some((key, rec.origin, scene, rec.saved_at))
             })
-            .collect()
+            .collect();
+        pending.sort_by_key(|entry| std::cmp::Reverse(entry.3));
+        pending
     }
 }
 
@@ -426,6 +451,14 @@ mod tests {
             Some(project.join("media").join("abc.png"))
         );
         assert!(!back.media.contains_key(&8));
+        let recovery = Recovery::new(dir.join("recovery"));
+        recovery.write("autosave", &back, Some(&project)).unwrap();
+        fs::remove_dir_all(cache).unwrap();
+        let recovered = recovery.pending().pop().unwrap().2;
+        assert_eq!(recovered.media_path(7), back.media_path(7));
+        let copy = dir.join("Copy.symphony");
+        save(&recovered, &copy).unwrap();
+        assert_eq!(fs::read(copy.join("media/abc.png")).unwrap(), b"png bytes");
     }
 
     #[test]
@@ -459,11 +492,16 @@ mod tests {
         let dir = temp("backups");
         let path = dir.join("B.symphony");
         let s = sample();
+        let backups = path.join(".backups");
+        fs::create_dir_all(&backups).unwrap();
+        let keep = backups.join("scene-000-handpicked.json");
+        fs::write(&keep, b"artist copy").unwrap();
         for _ in 0..8 {
             save(&s, &path).unwrap();
         }
         let n = fs::read_dir(path.join(".backups")).unwrap().count();
-        assert_eq!(n, KEEP_BACKUPS);
+        assert_eq!(fs::read(keep).unwrap(), b"artist copy");
+        assert_eq!(n, KEEP_BACKUPS + 1);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -552,6 +590,14 @@ mod tests {
         let r = Recovery::new(dir.clone());
         r.write("abc", &sample(), None).unwrap();
         assert_eq!(r.pending().len(), 1);
+        r.write("newer", &sample(), None).unwrap();
+        let path = dir.join("abc.json");
+        let mut rec: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        rec.as_object_mut().unwrap().remove("saved_at");
+        fs::write(path, serde_json::to_vec(&rec).unwrap()).unwrap();
+        assert_eq!(r.pending_with_times()[0].0, "newer");
+        r.clear("newer");
+        assert_eq!(r.pending()[0].0, "abc");
         r.clear("abc");
         assert!(r.pending().is_empty());
         let _ = fs::remove_dir_all(&dir);

@@ -1357,7 +1357,7 @@ fn top_toolbar(
                 if !still_workspace {
                     let tip = keymap::tooltip(profile, Action::ToggleOnionSkin);
                     if icons::button(ui, Icon::Onion, s.onion.on, true, &tip).clicked() {
-                        s.onion.on = !s.onion.on;
+                        s.toggle_onion();
                     }
                     // The details live in a small menu, so the bar keeps its
                     // room for view and drawing controls.
@@ -1443,7 +1443,14 @@ fn top_toolbar(
                                 s.onion.opacity = percent / 100.0;
                             }
                             ui.separator();
-                            if ui.button("Align onion skins").clicked() {
+                            if ui
+                                .add_enabled(
+                                    s.onion.before + s.onion.after > 0,
+                                    egui::Button::new("Align onion skins"),
+                                )
+                                .on_disabled_hover_text("Show a previous or next drawing first")
+                                .clicked()
+                            {
                                 s.begin_onion_alignment();
                                 ui.close();
                             }
@@ -1908,7 +1915,11 @@ pub fn ui(
                             transform,
                         );
                     }
-                    for st in &dr.strokes {
+                    for st in dr
+                        .strokes
+                        .iter()
+                        .filter(|st| st.kind != StrokeKind::Invisible)
+                    {
                         paint_stroke(
                             &painter,
                             &mut state.strokes,
@@ -1949,7 +1960,11 @@ pub fn ui(
                         view.compose(rel),
                     );
                 }
-                for st in &dr.strokes {
+                for st in dr
+                    .strokes
+                    .iter()
+                    .filter(|st| st.kind != StrokeKind::Invisible)
+                {
                     paint_stroke(
                         &painter,
                         &mut state.strokes,
@@ -2080,7 +2095,7 @@ pub fn ui(
             // The sketch always shows (faint unless it's being drawn on).
             let sketch = s.sketch_opacity();
             for art in ArtLayer::STACK {
-                if drawing_only && !s.art_preview && art != s.art && art != ArtLayer::Sketch {
+                if !s.shows_art(art, drawing_only) {
                     continue;
                 }
                 let fade = if art == ArtLayer::Sketch { sketch } else { 1.0 };
@@ -2477,7 +2492,7 @@ pub fn ui(
         match sm.phase {
             Phase::Down
                 if draws
-                    && !locked
+                    && (!locked || (!erasing && s.tool == Tool::Dropper))
                     && (response.hovered() || response.contains_pointer())
                     && rect.contains(pos) =>
             {
@@ -2491,7 +2506,7 @@ pub fn ui(
                     continue;
                 }
                 if !erasing && s.tool == Tool::Dropper {
-                    s.pick_colour(s.selected, s.frame, lx, ly, local_px);
+                    s.pick_colour(drawing_only, lx, ly, local_px);
                     continue;
                 }
                 if !erasing && s.tool == Tool::LineEditor {
@@ -3027,19 +3042,25 @@ fn eraser_targets(s: &Session, items: &[select::Item], layer_world: Affine) -> V
     } else {
         vec![(s.selected, layer_world)]
     };
-    let mut out: Vec<(Id, Affine)> = Vec::new();
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for (layer, world) in layers {
+        let Some(column) = s.doc.column(layer).filter(|c| !c.locked) else {
+            continue;
+        };
         let Some(to_local) = world.inverse() else {
             continue;
         };
-        let drawings: Vec<Id> = if s.erase_all_frames {
-            s.element_drawings(layer).into_iter().map(|d| d.0).collect()
-        } else {
-            s.doc.exposed(layer, s.frame).into_iter().collect()
-        };
-        for d in drawings {
-            if !out.iter().any(|(o, _)| *o == d) {
-                out.push((d, to_local));
+        if s.erase_all_frames {
+            // The eraser needs each drawing once, without allocating or sorting names.
+            for d in s.doc.drawings.values().filter(|d| d.column == column.id) {
+                if seen.insert(d.id) {
+                    out.push((d.id, to_local));
+                }
+            }
+        } else if let Some(id) = column.get(s.frame) {
+            if !s.erase_all_layers || seen.insert(id) {
+                out.push((id, to_local));
             }
         }
     }

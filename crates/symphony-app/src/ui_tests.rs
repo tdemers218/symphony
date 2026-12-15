@@ -2752,6 +2752,7 @@ fn onion_alignment_moves_the_ghost_and_escape_restores_it() {
     harness.input_mut().events.push(button(end, false));
     harness.step();
     assert!(harness.state().s.onion.alignment[0].offset[0] > 0.0);
+    harness.state_mut().s.begin_onion_alignment();
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
     assert!(harness.state().s.onion.alignment_edit.is_none());
@@ -3624,4 +3625,131 @@ fn a_stroke_is_recorded_into_the_time_lapse_and_moves_with_the_project() {
     assert!(!timelapse::packed(&project));
     assert_eq!(Recording::open(&file).unwrap().len(), 2);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn onion_zero_omits_that_side_and_alignment_follows_the_visible_side() {
+    let mut s = Session::new_scene();
+    for frame in 1..=3 {
+        s.frame = frame;
+        s.new_drawing();
+    }
+    s.frame = 2;
+    s.onion_set(true, 0);
+    s.onion_set(false, 1);
+    let next = s.doc.exposed(0, 3).unwrap();
+    assert_eq!(s.onion_drawings(), (vec![], vec![next]));
+    s.begin_onion_alignment();
+    assert_eq!(s.onion.alignment_edit.unwrap().1, 1);
+    s.onion_step(true, 1);
+    s.onion_step(false, -1);
+    assert_eq!(s.onion.alignment_edit.unwrap().1, 0);
+    assert_eq!(
+        s.onion_drawings(),
+        (vec![s.doc.exposed(0, 1).unwrap()], vec![])
+    );
+    s.onion_step(true, -1);
+    assert!(s.onion.alignment_edit.is_none());
+    s.begin_onion_alignment();
+    assert!(s.onion.alignment_edit.is_none());
+    assert_eq!(s.onion_drawings(), (vec![], vec![]));
+    s.onion_set(false, 1);
+    s.onion_set(true, 1);
+    s.frame = 1;
+    s.begin_onion_alignment();
+    assert_eq!(s.onion.alignment_edit.unwrap().1, 1);
+    s.toggle_onion();
+    assert!(s.onion.alignment_edit.is_none());
+}
+
+#[test]
+fn repeated_save_keeps_the_latest_requested_snapshot_including_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Pose.symphony");
+    let mut s = Session::new_scene();
+    let ctx = egui::Context::default();
+    let mut job = crate::Saving::start(&ctx, s.doc.clone(), path.clone(), true, None);
+    job.queue(&s.doc);
+    assert!(job.queued.is_none());
+    s.new_drawing();
+    job.queue(&s.doc);
+    s.frame = 2;
+    s.new_drawing();
+    job.queue(&s.doc);
+    s.undo();
+    job.queue(&s.doc);
+    s.redo();
+    let timeout = std::time::Duration::from_secs(15);
+    job.result.recv_timeout(timeout).unwrap().unwrap();
+    assert!(symphony_io::open(&path).unwrap().exposed(0, 1).is_none());
+    let latest = crate::Saving::start(&ctx, *job.queued.unwrap(), path.clone(), false, None);
+    latest.result.recv_timeout(timeout).unwrap().unwrap();
+    let saved = symphony_io::open(&path).unwrap();
+    assert!(saved.exposed(0, 1).is_some());
+    assert!(saved.exposed(0, 2).is_none());
+    assert!(s.doc.exposed(0, 2).is_some());
+}
+
+#[test]
+fn dropper_obeys_art_visibility_and_can_read_a_locked_layer() {
+    let mut h = rig();
+    let line_colour = h.state().s.swatch;
+    brush_line(&mut h, (-100., 0.), (100., 0.));
+    let s = &mut h.state_mut().s;
+    let sketch = s.doc.palette.swatches[1].id;
+    s.set_art(ArtLayer::Sketch);
+    s.swatch = sketch;
+    brush_line(&mut h, (-100., 0.), (100., 0.));
+    let s = &mut h.state_mut().s;
+    s.art_preview = false;
+    s.swatch = line_colour;
+    s.pick_colour(true, 0., 0., 1.);
+    assert_eq!(s.swatch, sketch);
+    let col = s.doc.layers[0].column;
+    s.doc.xsheet.column_mut(col).unwrap().locked = true;
+    s.tool = Tool::Dropper;
+    let version = s.doc.version;
+    click(&mut h, 0., 0.);
+    assert_eq!(h.state().s.swatch, line_colour);
+    assert_eq!(h.state().s.doc.version, version);
+}
+
+#[test]
+fn locked_art_survives_selection_commands_and_erase_through_layers() {
+    let mut h = rig();
+    brush_line(&mut h, (-150., 0.), (150., 0.));
+    let s = &mut h.state_mut().s;
+    let col = s.doc.layers[0].column;
+    s.select_all();
+    s.doc.xsheet.column_mut(col).unwrap().locked = true;
+    let version = s.doc.version;
+    let ids = s.selection.strokes.clone();
+    assert!(!ids.is_empty());
+    s.swatch = s.doc.palette.swatches[1].id;
+    s.fill_selection();
+    s.flip_selection(true);
+    s.create_colour_art(0, 1);
+    s.delete_selection();
+    s.cut_selection();
+    s.new_drawing();
+    s.copy_selection();
+    s.paste();
+    assert_eq!(s.doc.version, version);
+    assert_eq!(s.selection.strokes, ids);
+    s.deselect();
+    s.copy_selection();
+    s.add_layer();
+    let top = s.selected;
+    s.paste();
+    assert_eq!(strokes(&h, top).len(), 1);
+    let bottom = 1 - top;
+    h.state_mut().s.erase_all_layers = true;
+    h.state_mut().s.erase_all_frames = true;
+    erase_line(&mut h, (0., -60.), (0., 60.));
+    assert_eq!(strokes(&h, top).len(), 2);
+    assert_eq!(strokes(&h, bottom).len(), 1);
+    h.state_mut().s.undo();
+    assert_eq!(strokes(&h, top).len(), 1);
+    h.state_mut().s.redo();
+    assert_eq!(strokes(&h, bottom).len(), 1);
 }

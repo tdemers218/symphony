@@ -27,9 +27,13 @@ Symphony versions upgrade older projects as they open them.
 - "(edited)" next to the scene name in the top bar means there are
   unsaved changes.
 
-Saving never damages the previous save, even if the computer crashes
-partway: Symphony writes a temporary file, flushes it to disk, then
-replaces the old file in one step.
+You can keep drawing during a save. Save again to include newer edits.
+If a save is already running, Symphony keeps the latest requested copy
+in line. Open, New and Quit wait for the write to finish. If you edited
+again after pressing Save, Symphony asks about those changes first.
+
+Symphony writes each file to a temporary location, flushes it to disk,
+then replaces the previous file in one step.
 
 ## Go back to an earlier save
 
@@ -45,8 +49,11 @@ to a recovery folder. It doesn't overwrite your project; only **Save**
 does that.
 
 If Symphony closes without you saving (a crash, a power cut), the next
-time it opens it asks **Recover unsaved work?** **Recover** opens what it
-autosaved; **Discard** throws it away.
+time it opens it asks **Recover unsaved work?** Choose **Recover** beside
+the scene you want. Check its folder and autosave age if names repeat.
+Save the recovered scene to keep your changes. Other autosaves stay
+available next launch. **Decide next launch** keeps all remaining copies.
+**Discard…** asks before permanently deleting just that autosave.
 
 ## Undo
 
