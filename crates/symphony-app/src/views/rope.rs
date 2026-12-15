@@ -83,21 +83,30 @@ impl Cable {
         .with_offset(sideways * wiggle)
     }
 
-    /// Add two small alternating bends to a moving cable, with fixed ends.
-    pub fn paint_moving(self, painter: &egui::Painter, stroke: Stroke, flex: f32) {
-        if flex.abs() < 0.1 {
+    /// A single impulse travels back from the tip. The small trailing
+    /// undershoot follows the motion of the hand and dies out at the plug.
+    fn recoil(t: f32, phase: f32) -> f32 {
+        if t <= 0. || t >= 1. || phase <= 0. || phase >= 1. {
+            return 0.;
+        }
+        let x = (t - (1. - phase)) * 3.;
+        let bell = |v: f32| (1. - v * v).max(0.).powi(2);
+        let envelope = 4. * t * (1. - t) * phase.min(0.2) * 5. * (1. - phase);
+        (bell(x) - 0.32 * bell(x - 1.)) * envelope
+    }
+
+    pub fn paint_moving(self, painter: &egui::Painter, stroke: Stroke, phase: f32, kick: f32) {
+        let span = self.end - self.from;
+        let normal = Vec2::new(-span.y, span.x).normalized();
+        let kick = kick.clamp(-span.length() * 0.075, span.length() * 0.075);
+        if phase <= 0. || phase >= 1. || kick.abs() < 0.1 {
             self.paint(painter, stroke);
             return;
         }
-        let span = self.end - self.from;
-        let normal = Vec2::new(-span.y, span.x).normalized();
-        let flex = flex.clamp(-span.length() * 0.1, span.length() * 0.1);
-        let points = (0..=24)
-            .map(|step| {
-                let t = step as f32 / 24.0;
-                let envelope = (std::f32::consts::PI * t).sin().powi(2);
-                self.prefix(t).end
-                    + normal * (flex * envelope * (std::f32::consts::TAU * 2.0 * t).sin())
+        let points = (0..=32)
+            .map(|i| {
+                let t = i as f32 / 32.;
+                self.prefix(t).end + normal * (kick * Self::recoil(t, phase))
             })
             .collect();
         painter.add(egui::Shape::line(points, stroke));
@@ -116,6 +125,20 @@ impl Cable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recoil_moves_from_tip_to_source_without_unseating_either_end() {
+        for i in 0..=60 {
+            let t = i as f32 / 60.;
+            assert_eq!(Cable::recoil(0., t), 0.);
+            assert_eq!(Cable::recoil(1., t), 0.);
+            assert_eq!(Cable::recoil(t, 0.), 0.);
+            assert_eq!(Cable::recoil(t, 1.), 0.);
+            assert!(Cable::recoil(t, 0.5).abs() <= 1.);
+        }
+        assert!(Cable::recoil(0.75, 0.25) > Cable::recoil(0.25, 0.25));
+        assert!(Cable::recoil(0.25, 0.75) > Cable::recoil(0.75, 0.75));
+    }
 
     #[test]
     fn a_drag_can_add_a_shallow_second_bend() {

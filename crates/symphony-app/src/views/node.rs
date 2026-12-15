@@ -7132,7 +7132,8 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
                 a.curve.retract(from, progress).paint_moving(
                     &painter,
                     Stroke::new(CABLE_WIDTH, ink.gamma_multiply(1.0 - 0.5 * progress)),
-                    (progress * std::f32::consts::TAU).sin() * (1.0 - progress) * 13.0,
+                    progress,
+                    -8.,
                 );
             }
             CableMotion::Connect { .. } | CableMotion::Move { .. } => {
@@ -7148,19 +7149,51 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
                     CableMotion::Connect { from_end } => from_end,
                     CableMotion::Retract { .. } => None,
                 };
-                let remaining = (1.0 - progress).powi(3);
-                let routed = progress * progress * (3.0 - 2.0 * progress);
+                // Seat the tip first, then let the slack settle behind it.
+                let travel = if start.is_some_and(|p| p.distance(to) < 8.) {
+                    0.
+                } else {
+                    0.48
+                };
+                let remaining = if travel == 0. {
+                    0.
+                } else {
+                    (1. - progress / travel).max(0.).powi(3)
+                };
+                let phase = ((progress - travel) / (1. - travel)).clamp(0., 1.);
+                let settle = (progress / 0.86).min(1.);
+                let routed = settle * settle * (3. - 2. * settle);
                 let cable = if let Some(start) = start {
                     Cable::new(from, to.lerp(start, remaining))
                         .shape_for_ports(routed)
-                        .with_offset(a.curve.offset() * remaining)
+                        .with_offset(a.curve.offset() * (1. - progress).powi(3))
                 } else {
                     Cable::new(from, to)
                         .shape_for_ports(1.0)
                         .prefix(1.0 - remaining)
                 };
-                let flex = (progress * std::f32::consts::TAU).sin() * (1.0 - progress) * 9.0;
-                cable.paint_moving(&painter, cable_style(link, false), flex);
+                let span = to - from;
+                let side = Vec2::new(-span.y, span.x).normalized();
+                let momentum = a.curve.offset().dot(side);
+                let kick = if momentum.abs() > 2. {
+                    momentum.signum() * (7. + momentum.abs() * 0.3).min(13.)
+                } else if span.x < 0. {
+                    -9.
+                } else {
+                    9.
+                };
+                let style = cable_style(link, false);
+                cable.paint_moving(&painter, style, phase, kick);
+                // One soft contact accent in the cable's own colour.
+                let contact = (phase * 1.8).min(1.);
+                if contact > 0. && contact < 1. {
+                    let strength = (1. - contact).powi(2) * (contact * 7.).min(1.);
+                    painter.circle_filled(
+                        to,
+                        (6. + 6. * contact) * zoom.min(1.2),
+                        style.color.gamma_multiply(0.34 * strength),
+                    );
+                }
             }
         }
     }
