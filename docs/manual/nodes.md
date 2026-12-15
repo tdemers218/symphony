@@ -102,7 +102,7 @@ scene has a chart.
   (`R`, or the button at the bottom right, where the zoom level shows)
   brings everything back into view.
 - Selecting a node highlights its cables and ports. Where two cables cross,
-  the upper cable bends toward a right angle when space allows. A narrow
+  both cables share the turn toward a right angle when space allows. A narrow
   outline helps separate close cables. This works in manual layouts too.
   Click the visible bend to pick the cable.
 

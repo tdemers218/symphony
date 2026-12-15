@@ -7213,7 +7213,9 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
         state.routes.paint_shadow(&painter, input);
         let border = Stroke::new(style.width + 4., theme::BG_BASE);
         if let Some(path) = state.routes.path(input, from, to) {
-            painter.add(egui::Shape::line(path.to_vec(), border));
+            if state.routes.outlined.contains(&input) {
+                painter.add(egui::Shape::line(path.to_vec(), border));
+            }
             painter.add(egui::Shape::line(path.to_vec(), style));
         } else {
             if state.routes.outlined.contains(&input) {

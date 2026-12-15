@@ -212,40 +212,48 @@ impl Routes {
                 if dir.dot(normal) > 0.97 {
                     continue;
                 }
-                let path = self.paths.entry(key).or_insert_with(|| {
-                    // Subdivide only routed wires for a round crossover at low zoom.
-                    let mut fine = vec![from];
-                    for pair in self.samples[b.wire].windows(2) {
-                        fine.extend((1..=4).map(|i| pair[0].lerp(pair[1], i as f32 / 4.)));
+                // Split the angular correction evenly. Each tangent bisects
+                // its original direction and the other wire's nearest normal.
+                let u = (a.b - a.a).normalized();
+                let sign = Vec2::new(-u.y, u.x).dot(normal).signum();
+                let other = Vec2::new(dir.y, -dir.x) * sign;
+                for (seg, dir, target) in [(a, u, other), (b, dir, normal)] {
+                    let (key, from, _) = self.ends[seg.wire];
+                    let tangent = (dir + target).normalized();
+                    let path = self.paths.entry(key).or_insert_with(|| {
+                        // Subdivide only routed wires for a round crossover at low zoom.
+                        let mut fine = vec![from];
+                        for pair in self.samples[seg.wire].windows(2) {
+                            fine.extend((1..=4).map(|i| pair[0].lerp(pair[1], i as f32 / 4.)));
+                        }
+                        fine
+                    });
+                    // Keep the crossing fixed and leave both socket tangents alone.
+                    for (j, p) in path
+                        .iter_mut()
+                        .enumerate()
+                        .skip(1)
+                        .take((self.samples[seg.wire].len() - 1) * 4 - 1)
+                    {
+                        let d = p.distance(center);
+                        if d >= radius {
+                            continue;
+                        }
+                        // Preserve some forward motion through shallow crossings.
+                        // A full right turn here would produce a tiny S-shaped hook.
+                        let f = 1. - d / radius;
+                        let side = if j / 4 == seg.index {
+                            (*p - center).dot(dir).signum()
+                        } else if j / 4 < seg.index {
+                            -1.
+                        } else {
+                            1.
+                        };
+                        *p = p.lerp(
+                            center + tangent * (side * d * 0.76),
+                            0.78 * f * f * (3. - 2. * f),
+                        );
                     }
-                    fine
-                });
-                // Smoothly blend the upper cable into the lower cable's normal.
-                // Keep the crossing fixed and leave both socket tangents alone.
-                for (j, p) in path
-                    .iter_mut()
-                    .enumerate()
-                    .skip(1)
-                    .take((self.samples[b.wire].len() - 1) * 4 - 1)
-                {
-                    let d = p.distance(center);
-                    if d >= radius {
-                        continue;
-                    }
-                    // Preserve some forward motion through shallow crossings.
-                    // A full right turn here would produce a tiny S-shaped hook.
-                    let f = 1. - d / radius;
-                    let side = if j / 4 == b.index {
-                        (*p - center).dot(dir).signum()
-                    } else if j / 4 < b.index {
-                        -1.
-                    } else {
-                        1.
-                    };
-                    *p = p.lerp(
-                        center + normal * (side * d * 0.65),
-                        0.78 * f * f * (3. - 2. * f),
-                    );
                 }
                 occupied[a.wire].push(center);
                 occupied[b.wire].push(center);
@@ -258,25 +266,39 @@ impl Routes {
 mod tests {
     use super::*;
     #[test]
-    fn crossing_bends_only_the_upper_cable_and_updates_picking() {
+    fn crossing_shares_the_bend_and_preserves_picking() {
         let mut routes = Routes::default();
         let a = ((NodeId(1), 0), Pos2::new(0., 0.), Pos2::new(240., 100.));
         let b = ((NodeId(2), 0), Pos2::new(240., 0.), Pos2::new(0., 100.));
         routes.update([a, b].into_iter());
-        assert!(routes.path(a.0, a.1, a.2).is_none());
+        let lower = routes.path(a.0, a.1, a.2).unwrap();
         assert_eq!(routes.shadows.len(), 1);
         assert_eq!(routes.shadows[&b.0].vertices.len(), 17);
         let path = routes.path(b.0, b.1, b.2).unwrap();
         let center = Pos2::new(120., 50.);
-        let nearest = path
-            .windows(2)
-            .min_by(|p, q| p[0].distance(center).total_cmp(&q[0].distance(center)))
-            .unwrap();
-        let dir = (nearest[1] - nearest[0]).normalized();
-        assert!(dir.y > 0.82, "{dir:?}");
-        for &p in path {
-            assert!(near_cable(p, b.1, b.2, Some(path)) < 0.01);
+        let tangent = |points: &[Pos2]| {
+            let i = points
+                .iter()
+                .enumerate()
+                .min_by(|(_, p), (_, q)| p.distance(center).total_cmp(&q.distance(center)))
+                .unwrap()
+                .0;
+            (points[i + 1] - points[i - 1]).normalized()
+        };
+        let (u, v) = (tangent(lower), tangent(path));
+        assert!(
+            (u.y - v.y).abs() < 0.02 && u.y > 0.5 && u.y < 0.75,
+            "{u:?} {v:?}"
+        );
+        assert!(u.dot(v).abs() < 0.5);
+        for ((_, from, to), points) in [(a, lower), (b, path)] {
+            for &p in points {
+                assert!(near_cable(p, from, to, Some(points)) < 0.01);
+            }
         }
+        let before = routes.paths.clone();
+        routes.update([b, a].into_iter());
+        assert_eq!(before, routes.paths);
         routes.update([a, (b.0, b.1, Pos2::new(480., 100.))].into_iter());
         assert!(routes.paths.is_empty());
         assert!(routes.shadows.is_empty());
