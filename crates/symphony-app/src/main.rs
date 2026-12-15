@@ -1046,6 +1046,11 @@ impl SymphonyApp {
             }
         }
         let shot = shot::Shot::from_env();
+        let layers_view = if shot.is_some() {
+            std::env::var("SYMPHONY_SHOT_PANELS").map_or(layers_view, |v| v == "Layers")
+        } else {
+            layers_view
+        };
         // Screenshot runs never show a crash prompt.
         let crash_offer = shot.is_none().then(crash::pending).flatten();
         let shot_recover = shot.is_some() && std::env::var_os("SYMPHONY_SHOT_RECOVER").is_some();
@@ -1101,6 +1106,11 @@ impl SymphonyApp {
                     for (_, dock) in layouts.iter_mut() {
                         if let Some(found) = dock.find_tab(&view) {
                             let _ = dock.set_active_tab(found);
+                            if std::env::var_os("SYMPHONY_SHOT_PANELS").is_some() {
+                                if let Some(props) = dock.find_tab(&View::LayerProperties) {
+                                    let _ = dock.set_active_tab(props);
+                                }
+                            }
                         }
                     }
                 }

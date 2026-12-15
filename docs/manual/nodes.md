@@ -5,6 +5,27 @@ The **Node** view shows how the picture is built. Each drawing layer is a
 composites to the **Camera** node, which is what the Camera view and
 exports show.
 
+## Layers and Nodes
+
+Use **Layers** to see the same graph as a list. The order follows the
+Timeline. Drawing branches open by default. Use the disclosure arrow beside
+a drawing to inspect its effects. Filtering shows matches with their parents.
+Clear the filter to return to your previous folds.
+
+Select a row to use **Inputs** and **Outputs** at the bottom of the panel.
+In a narrow dock, open **Links**. The eye toggles drawing visibility.
+The trash button acts on the selected visible row. A protected node, such as
+the scene Camera, cannot be deleted. Double-click a drawing to rename it or
+choose **Properties** to edit it.
+
+Switch to **Nodes** to see the cables, shared inputs and branches together.
+Small graphs fit the available space on first open when labels can stay
+readable. Resizing the panel preserves your zoom and pan.
+
+In **Node Properties**, the diamond with a plus sets a key on the displayed
+frame. A minus removes the existing key. **Update key** replaces its values.
+Each node remembers its scroll position while you work.
+
 ## Add nodes
 
 Click **Add node** in the Node view, use the **Insert** menu, or press
@@ -180,7 +201,7 @@ pixels.
 A code node is a full node: its settings animate, its panel is laid out
 the way the code asks, and settings can be handles on the picture.
 
-- **Keys**: settings key like any node's. **Set Keyframe** in Node
+- **Keys**: settings key like any node's. The diamond with a plus in Node
   Properties keys every setting on the current frame; in Animate mode,
   changing one keys it. Keys show on the node's Timeline row, and with
   the node selected, the **Function view** shows each setting (each part

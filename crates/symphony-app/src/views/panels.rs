@@ -833,6 +833,15 @@ pub fn undo_history(ui: &mut egui::Ui, s: &mut Session) {
                 ui.label("No edits in this session.");
                 return;
             }
+            let revision = s.history.revision();
+            let key = ui.scope_id().with(("history-reveal", &s.key));
+            let reveal = ui.data_mut(|d| {
+                if d.get_temp::<u64>(key) == Some(revision) {
+                    return false;
+                }
+                d.insert_temp(key, revision);
+                true
+            });
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -840,7 +849,14 @@ pub fn undo_history(ui: &mut egui::Ui, s: &mut Session) {
                         .chain(s.history.entries())
                         .enumerate()
                     {
-                        if ui.selectable_label(index == current, name).clicked() {
+                        let entry = ui.add(
+                            egui::Button::selectable(index == current, name)
+                                .min_size(egui::vec2(ui.available_width(), theme::TOOLBAR_BUTTON)),
+                        );
+                        if reveal && index == current {
+                            entry.scroll_to_me(None);
+                        }
+                        if entry.clicked() {
                             target = Some(index);
                         }
                     }
@@ -946,7 +962,7 @@ pub fn tool_properties(
     // Long tool settings scroll instead of being cut off, and a soft fade
     // at an edge says there's more that way.
     let out = egui::ScrollArea::vertical()
-        .id_salt("tool-properties")
+        .id_salt(("tool-properties", title))
         .auto_shrink([false, false])
         .show(ui, |ui| tool_properties_body(ui, s, presets));
     let view = out.inner_rect;

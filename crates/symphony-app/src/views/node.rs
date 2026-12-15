@@ -44,6 +44,7 @@ pub struct NodeViewState {
     pub layers_view: bool,
     layer_drag: Option<NodeId>,
     layer_filter: String,
+    layer_last_selection: Option<NodeId>,
     layer_folds: BTreeMap<NodeId, bool>,
     layer_rename: Option<(NodeId, String)>,
     layer_thumb_scene: String,
@@ -931,6 +932,7 @@ pub fn show_camera_properties(s: &mut Session, state: &mut NodeViewState) {
 pub fn reset_view(state: &mut NodeViewState) {
     state.pan = Vec2::ZERO;
     state.zoom = None;
+    state.anchor_x = None;
 }
 
 pub fn show_render_preview(state: &mut NodeViewState) {
@@ -976,25 +978,34 @@ fn inspector_content(
     draft: &mut PropertyDraft,
     bones: &[NodeId],
 ) {
+    let pinned = ui.available_height() >= 172.;
+    let batch = bones.len() > 1;
+    if pinned {
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(theme::CARD_PAD, 6))
+            .show(ui, |ui| {
+                ui.push_id(("name", draft.id), |ui| property_identity(ui, draft, bones));
+            });
+    }
     egui::ScrollArea::vertical()
+        .id_salt(("inspector", &s.key, draft.id.0, batch))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            egui::Frame::new()
-                .inner_margin(theme::CARD_PAD)
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    if bones.len() > 1 {
-                        ui.label(
-                            egui::RichText::new(format!("{} bones selected", bones.len()))
-                                .size(theme::SIZE_HEADING)
-                                .strong(),
-                        );
-                        ui.add_space(8.0);
-                        bone_batch_form(ui, s, bones);
-                    } else {
-                        ui.push_id(draft.id, |ui| property_form(ui, s, draft));
-                    }
-                });
+            let mut margin = egui::Margin::same(theme::CARD_PAD);
+            if pinned {
+                margin.top = 0;
+            }
+            egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.;
+                if !pinned {
+                    ui.push_id(("name", draft.id), |ui| property_identity(ui, draft, bones));
+                }
+                if batch {
+                    bone_batch_form(ui, s, bones);
+                } else {
+                    ui.push_id(draft.id, |ui| property_form(ui, s, draft));
+                }
+            });
         });
 }
 
@@ -2095,6 +2106,8 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
     }
     let mut add = None;
     ui.horizontal_wrapped(|ui| {
+        theme::secondary_toolbar(ui);
+        ui.spacing_mut().interact_size.y = theme::TOOLBAR_BUTTON;
         widgets::segmented(
             ui,
             "node-presentation",
@@ -2104,37 +2117,30 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
         );
         // The same list as Insert and the Node Library, in the same
         // groups (D3.22).
-        ui.menu_button(
-            if state.layers_view {
-                "Add effect or node"
-            } else {
-                "Add node"
-            },
-            |ui| {
-                if ui.button("Drawing").clicked() {
-                    s.add_layer();
-                    if let Some(layer) = s.doc.layers.get(s.selected) {
-                        s.select_graph_node(layer.node, true);
-                    }
-                    ui.close();
+        ui.menu_button("Add node", |ui| {
+            if ui.button("Drawing").clicked() {
+                s.add_layer();
+                if let Some(layer) = s.doc.layers.get(s.selected) {
+                    s.select_graph_node(layer.node, true);
                 }
-                ui.separator();
-                for group in LIBRARY_GROUPS {
-                    let kinds = insertable(group);
-                    if kinds.is_empty() {
-                        continue;
-                    }
-                    ui.menu_button(group, |ui| {
-                        for kind in kinds {
-                            if ui.button(kind_label(&kind)).clicked() {
-                                add = Some(fit_to_stage(s, kind));
-                                ui.close();
-                            }
+                ui.close();
+            }
+            ui.separator();
+            for group in LIBRARY_GROUPS {
+                let kinds = insertable(group);
+                if kinds.is_empty() {
+                    continue;
+                }
+                ui.menu_button(group, |ui| {
+                    for kind in kinds {
+                        if ui.button(kind_label(&kind)).clicked() {
+                            add = Some(fit_to_stage(s, kind));
+                            ui.close();
                         }
-                    });
-                }
-            },
-        );
+                    }
+                });
+            }
+        });
         if !state.layers_view
             && ui
                 .button("Arrange")
@@ -2192,16 +2198,29 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
     use symphony_ui::icons::{self, Icon};
     let released = ui.input(|input| input.pointer.primary_released());
     let pointer = ui.ctx().pointer_hover_pos();
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut state.layer_filter)
-                .desired_width((ui.available_width() - 30.0).max(48.0))
-                .hint_text("Filter layers and nodes"),
-        );
-        if !state.layer_filter.is_empty() && ui.button("Clear").clicked() {
-            state.layer_filter.clear();
-        }
-    });
+    // Reserve the list actions in the header. Resolve the target after the
+    // hierarchy pass so a filtered-out or folded row cannot be deleted.
+    let header = ui
+        .allocate_space(Vec2::new(ui.available_width(), theme::TOOLBAR_BUTTON))
+        .1;
+    let mut controls = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(header)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    let actions = controls
+        .allocate_space(Vec2::new(
+            2. * theme::TOOLBAR_BUTTON + controls.spacing().item_spacing.x,
+            theme::TOOLBAR_BUTTON,
+        ))
+        .1;
+    if !state.layer_filter.is_empty() && controls.button("Clear").clicked() {
+        state.layer_filter.clear();
+    }
+    controls.add_sized(
+        [controls.available_width().max(32.), theme::TOOLBAR_BUTTON],
+        egui::TextEdit::singleline(&mut state.layer_filter).hint_text("Filter layers and nodes"),
+    );
     let filter = state.layer_filter.trim().to_lowercase();
     let can_restack = !s.doc.custom_wiring && filter.is_empty();
     let mut move_to = None;
@@ -2211,17 +2230,22 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
         state.layer_thumb_scene.clone_from(&s.key);
         state.layer_thumbs.clear();
         state.layer_folds.clear();
+        state.layer_last_selection = None;
         state.layer_rename = None;
         state.layer_drag = None;
     }
     let mut thumbnail_budget = !s.playing && !ui.input(|i| i.pointer.any_down());
+    let mut visible_selection = None;
     let stack_height = (ui.available_height() - 34.0).max(0.0);
+    let compact = stack_height < 300.;
+    let drawing_height = if compact { 28. } else { 42. };
+    let thumb_size = if compact { 24. } else { 32. };
     egui::ScrollArea::vertical()
         .id_salt("scene-layer-stack")
         .max_height(stack_height)
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.spacing_mut().item_spacing = Vec2::new(3., 1.);
             use super::timing::{self, Slot};
             let drawing_ids: BTreeSet<_> = s.doc.layers.iter().map(|layer| layer.node).collect();
             let tracks: Vec<_> = s
@@ -2233,8 +2257,12 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                 .collect();
             let rows = timing::hierarchy_rows(s, &tracks, 0);
             let mut visible_path = vec![false; rows.len()];
-            let mut selected_path = vec![false; rows.len()];
+            let mut drawing_branch = vec![false; rows.len()];
             let selected_id = selected_node(s);
+            let reveal = selected_id != state.layer_last_selection && filter.is_empty();
+            if filter.is_empty() {
+                state.layer_last_selection = selected_id;
+            }
             for (at, row) in rows.iter().enumerate().rev() {
                 let Some(id) = row.key else { continue };
                 let Some(node) = s.doc.graph.node(id) else {
@@ -2244,11 +2272,21 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                     Slot::Layer(index) => (s.layer_name(index), "Drawing layer"),
                     _ => (node_name(node), kind_label(&node.kind)),
                 };
-                visible_path[at] |= layer_matches(&filter, name, kind, &layer_group_path(s, id));
-                selected_path[at] |= selected_id == Some(id);
+                visible_path[at] |= filter.is_empty()
+                    || layer_matches(&filter, name, kind, &layer_group_path(s, id));
+                if reveal && selected_id == Some(id) {
+                    let mut ancestor = row.parent;
+                    while let Some(index) = ancestor {
+                        if let Some(parent) = rows[index].key {
+                            state.layer_folds.insert(parent, false);
+                        }
+                        ancestor = rows[index].parent;
+                    }
+                }
                 if let Some(parent) = row.parent {
                     visible_path[parent] |= visible_path[at];
-                    selected_path[parent] |= selected_path[at];
+                    drawing_branch[parent] |=
+                        matches!(row.slot, Slot::Layer(_)) || drawing_branch[at];
                 }
             }
             let mut blocked = vec![false; rows.len()];
@@ -2263,15 +2301,19 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                     continue;
                 }
                 shown += 1;
+                if selected_id == Some(node) {
+                    visible_selection = Some(node);
+                }
                 let folded = filter.is_empty()
                     && row.has_children
                     && state
                         .layer_folds
                         .get(&node)
                         .copied()
-                        .unwrap_or(!selected_path[at] || selected_id == Some(node));
+                        .unwrap_or(!drawing_branch[at]);
                 let mut fold = None;
-                let row_indent = row.depth.min(8) as f32 * 12.0;
+                let row_indent =
+                    (row.depth as f32 * 15.).min((ui.available_width() - 150.).max(0.));
                 let Slot::Layer(index) = row.slot else {
                     if let Slot::Node(j) = row.slot {
                         let id = tracks[j];
@@ -2279,7 +2321,7 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                             let name = node_name(n).to_owned();
                             let kind = kind_label(&n.kind);
                             ui.horizontal(|ui| {
-                                ui.add_space(row_indent);
+                                ui.add_space(theme::TOOLBAR_BUTTON + 3. + row_indent);
                                 if layer_fold_button(
                                     ui,
                                     id,
@@ -2290,7 +2332,7 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                                     fold = Some(!folded);
                                 }
                                 ui.vertical(|ui| {
-                                    layer_scene_node_row(ui, s, state, id, &name, kind)
+                                    layer_scene_node_row(ui, s, state, id, &name, kind, compact)
                                 });
                             });
                         }
@@ -2307,16 +2349,6 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                 ui.push_id(node.0, |ui| {
                     let row = ui
                         .horizontal(|ui| {
-                            ui.add_space(row_indent);
-                            if layer_fold_button(
-                                ui,
-                                node,
-                                row.has_children,
-                                folded,
-                                filter.is_empty(),
-                            ) {
-                                fold = Some(!folded);
-                            }
                             if icons::button(
                                 ui,
                                 if visible { Icon::Eye } else { Icon::EyeOff },
@@ -2328,11 +2360,21 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                             {
                                 s.toggle_visible(index);
                             }
+                            ui.add_space(row_indent);
+                            if layer_fold_button(
+                                ui,
+                                node,
+                                row.has_children,
+                                folded,
+                                filter.is_empty(),
+                            ) {
+                                fold = Some(!folded);
+                            }
                             if let Some((_, text)) =
                                 state.layer_rename.as_mut().filter(|(id, _)| *id == node)
                             {
                                 let field = ui.add_sized(
-                                    [ui.available_width(), 42.0],
+                                    [ui.available_width(), drawing_height],
                                     egui::TextEdit::singleline(text),
                                 );
                                 let focus = field.id.with("rename-focus");
@@ -2357,7 +2399,7 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                             }
                             let name = s.layer_name(index);
                             let (rect, label) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), 42.0),
+                                Vec2::new(ui.available_width(), drawing_height),
                                 Sense::click_and_drag(),
                             );
                             label.widget_info(|| {
@@ -2377,8 +2419,8 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                                     );
                                 }
                                 let thumb = Rect::from_center_size(
-                                    rect.left_center() + Vec2::new(21.0, 0.0),
-                                    Vec2::splat(32.0),
+                                    rect.left_center() + Vec2::new(thumb_size / 2. + 4., 0.0),
+                                    Vec2::splat(thumb_size),
                                 );
                                 let drawing = s.doc.exposed(index, s.frame);
                                 painter.rect_filled(thumb, 4.0, theme::BG_RAISED);
@@ -2444,8 +2486,10 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                                     Stroke::new(1.0, theme::LINE_SUBTLE),
                                     StrokeKind::Inside,
                                 );
-                                painter.text(
-                                    rect.left_center() + Vec2::new(46.0, 0.0),
+                                widgets::fit_text(
+                                    ui,
+                                    &painter,
+                                    rect.left_center() + Vec2::new(thumb_size + 12., 0.0),
                                     Align2::LEFT_CENTER,
                                     name,
                                     theme::body(),
@@ -2454,6 +2498,7 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                                     } else {
                                         theme::TEXT_SECONDARY
                                     },
+                                    (rect.width() - thumb_size - 18.).max(1.),
                                 );
                             }
                             let label = label.on_hover_text(name);
@@ -2539,9 +2584,6 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                             move_to = Some((source, index));
                         }
                     }
-                    if selected {
-                        layer_relationships(ui, s, state, node);
-                    }
                 });
                 if let Some(next) = fold {
                     state.layer_folds.insert(node, next);
@@ -2562,7 +2604,13 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
             select_nodes(state, &[node]);
         }
     }
-    ui.horizontal(|ui| {
+    let target = visible_selection.filter(|id| Some(*id) == selected_node(s));
+    {
+        let ui = &mut ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(actions)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
         if icons::button(ui, Icon::Plus, false, true, "New drawing layer").clicked() {
             s.add_layer();
             if let Some(node) = s.doc.layers.get(s.selected).map(|layer| layer.node) {
@@ -2570,18 +2618,36 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                 select_nodes(state, &[node]);
             }
         }
-        if icons::button(
+        // An effect or peg can be selected while s.selected still points to
+        // its drawing. Only act on the highlighted, visible row.
+        let reason = target.and_then(|id| undeletable(s, id));
+        let trash = icons::button(
             ui,
             Icon::Trash,
             false,
-            s.layer_count() > 1,
-            "Delete selected layer",
+            target.is_some() && reason.is_none(),
+            "Delete selected node",
         )
-        .clicked()
-        {
-            remove = Some(s.selected);
+        .on_disabled_hover_text(reason.unwrap_or("Select a visible row first"));
+        if let Some(id) = target {
+            if trash.clicked() {
+                if let Some(index) = s.doc.layers.iter().position(|layer| layer.node == id) {
+                    remove = Some(index);
+                } else {
+                    delete_nodes(s, &[id]);
+                }
+            }
         }
-    });
+    }
+    if let Some(id) = target.filter(|id| Some(*id) == selected_node(s)) {
+        ui.horizontal(|ui| {
+            if ui.available_width() >= 146. {
+                layer_relationships(ui, s, state, id);
+            } else {
+                ui.menu_button("Links", |ui| layer_relationships(ui, s, state, id));
+            }
+        });
+    }
     if let Some((index, name)) = rename {
         s.rename_layer(index, &name);
     }
@@ -2671,11 +2737,14 @@ fn layer_scene_node_row(
     id: NodeId,
     name: &str,
     kind: &str,
+    compact: bool,
 ) {
     ui.push_id(id.0, |ui| {
         let selected = s.selected_node == Some(id);
-        let (rect, row) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::click());
+        let (rect, row) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), if compact { 24. } else { 30. }),
+            Sense::click(),
+        );
         row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
         if selected || row.hovered() {
             ui.painter().rect_filled(
@@ -2689,34 +2758,47 @@ fn layer_scene_node_row(
             );
         }
         let painter = ui.painter().with_clip_rect(rect);
-        let kind = painter.layout_no_wrap(kind.to_owned(), theme::dense(), theme::TEXT_SECONDARY);
-        let left = rect.left() + 8.0;
-        let right = rect.right() - 8.0;
-        let name_end = if rect.width() > 150.0 {
-            painter.galley(
-                Pos2::new(right - kind.size().x, rect.center().y - kind.size().y * 0.5),
-                kind.clone(),
-                theme::TEXT_SECONDARY,
-            );
-            right - kind.size().x - 8.0
-        } else {
-            right
-        };
-        if name_end > left {
-            painter
-                .with_clip_rect(Rect::from_min_max(
-                    Pos2::new(left, rect.top()),
-                    Pos2::new(name_end, rect.bottom()),
-                ))
-                .text(
-                    Pos2::new(left, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    name,
-                    theme::body(),
-                    theme::TEXT_PRIMARY,
+        let colour = s
+            .doc
+            .graph
+            .node(id)
+            .map(|n| kind_colour(&n.kind))
+            .unwrap_or(theme::TEXT_SECONDARY);
+        painter.rect_filled(
+            Rect::from_center_size(rect.left_center() + Vec2::new(8., 0.), Vec2::new(4., 16.)),
+            2.,
+            colour,
+        );
+        let left = rect.left() + 17.;
+        let mut end = rect.right() - 6.;
+        if name != kind {
+            let tag =
+                painter.layout_no_wrap(kind.to_owned(), theme::dense(), theme::TEXT_SECONDARY);
+            if end - left - tag.size().x > 90. {
+                end -= tag.size().x;
+                painter.galley(
+                    Pos2::new(end, rect.center().y - tag.size().y / 2.),
+                    tag,
+                    theme::TEXT_SECONDARY,
                 );
+                end -= 8.;
+            }
         }
-        let row = row.on_hover_text(name);
+        widgets::fit_text(
+            ui,
+            &painter,
+            Pos2::new(left, rect.center().y),
+            Align2::LEFT_CENTER,
+            name,
+            theme::body(),
+            theme::TEXT_PRIMARY,
+            (end - left).max(1.),
+        );
+        let row = row.on_hover_text(if name == kind {
+            name.to_owned()
+        } else {
+            format!("{name} · {kind}")
+        });
         if row.clicked() || row.secondary_clicked() || row.double_clicked() {
             s.select_graph_node(id, true);
             select_nodes(state, &[id]);
@@ -2743,38 +2825,31 @@ fn layer_scene_node_row(
                 ui.close();
             }
         });
-        if selected {
-            layer_relationships(ui, s, state, id);
-        }
     });
 }
 
 fn layer_relationships(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, id: NodeId) {
-    ui.indent("layer-relationships", |ui| {
-        ui.horizontal_wrapped(|ui| {
-            layer_connections_menu(ui, s, id);
-            let outputs: Vec<_> = s
-                .doc
-                .graph
-                .links()
-                .iter()
-                .filter(|link| link.from == id)
-                .filter_map(|link| {
-                    Some((link.to, node_name(s.doc.graph.node(link.to)?).to_owned()))
-                })
-                .collect();
-            if !outputs.is_empty() {
-                ui.menu_button("Outputs", |ui| {
-                    for (target, name) in outputs {
-                        if ui.button(name).clicked() {
-                            s.select_graph_node(target, true);
-                            select_nodes(state, &[target]);
-                            ui.close();
-                        }
+    ui.push_id(("layer-relationships", id.0), |ui| {
+        layer_connections_menu(ui, s, id);
+        let outputs: Vec<_> = s
+            .doc
+            .graph
+            .links()
+            .iter()
+            .filter(|link| link.from == id)
+            .filter_map(|link| Some((link.to, node_name(s.doc.graph.node(link.to)?).to_owned())))
+            .collect();
+        if !outputs.is_empty() {
+            ui.menu_button("Outputs", |ui| {
+                for (target, name) in outputs {
+                    if ui.button(name).clicked() {
+                        s.select_graph_node(target, true);
+                        select_nodes(state, &[target]);
+                        ui.close();
                     }
-                });
-            }
-        });
+                }
+            });
+        }
     });
 }
 
@@ -3785,8 +3860,15 @@ fn combine_properties(ui: &mut egui::Ui, s: &mut Session, id: NodeId) {
     layer_connections_menu(ui, s, id);
 }
 
-fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) {
-    let mut build_mesh_now = false;
+fn property_identity(ui: &mut egui::Ui, draft: &mut PropertyDraft, bones: &[NodeId]) {
+    if bones.len() > 1 {
+        ui.label(
+            egui::RichText::new(format!("{} bones selected", bones.len()))
+                .size(theme::SIZE_HEADING)
+                .strong(),
+        );
+        return;
+    }
     ui.add_sized(
         [ui.available_width(), 28.0],
         egui::TextEdit::singleline(&mut draft.node.name)
@@ -3794,6 +3876,10 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
             .hint_text("Node name"),
     )
     .on_hover_text("Node name");
+}
+
+fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) {
+    let mut build_mesh_now = false;
     ui.horizontal_wrapped(|ui| {
         ui.label(
             egui::RichText::new(kind_label(&draft.node.kind))
@@ -3803,7 +3889,7 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             // The manual on this kind of node (D3.25).
             if ui
-                .small_button("?")
+                .add(egui::Button::new("?").min_size(Vec2::splat(theme::TOOLBAR_BUTTON)))
                 .on_hover_text(format!(
                     "Open the manual at {}",
                     kind_label(&draft.node.kind)
@@ -3816,7 +3902,7 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
             widgets::checkbox(ui, &mut draft.node.enabled, "Enabled");
         });
     });
-    ui.add_space(8.0);
+
     let skeleton_anchored = matches!(draft.node.kind, NodeKind::Skeleton(_))
         && s.doc.graph.rig_has_anchors(draft.id, s.frame);
     match &mut draft.node.kind {
@@ -4534,22 +4620,41 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
         if !keyable {
             return;
         }
-        if ui
-            .add_enabled(
-                !draft.node.name.trim().is_empty(),
-                egui::Button::new("Set Keyframe"),
-            )
-            .on_hover_text(format!("Frame {}", s.frame))
-            .clicked()
+        use symphony_ui::icons::{self, Icon};
+        if icons::button(
+            ui,
+            if keyed {
+                Icon::RemoveKeyframe
+            } else {
+                Icon::AddKeyframe
+            },
+            false,
+            keyed || !draft.node.name.trim().is_empty(),
+            &format!(
+                "{} keyframe at frame {}",
+                if keyed { "Delete" } else { "Set" },
+                s.frame
+            ),
+        )
+        .clicked()
+        {
+            apply_properties(s, draft, !keyed, keyed);
+        }
+        if keyed
+            && ui
+                .add_enabled(
+                    !draft.node.name.trim().is_empty(),
+                    egui::Button::new("Update key"),
+                )
+                .clicked()
         {
             apply_properties(s, draft, true, false);
         }
-        if ui
-            .add_enabled(keyed, egui::Button::new("Delete Keyframe"))
-            .clicked()
-        {
-            apply_properties(s, draft, false, true);
-        }
+        ui.label(
+            egui::RichText::new(format!("Frame {}", s.frame))
+                .font(theme::dense())
+                .color(theme::TEXT_SECONDARY),
+        );
     });
     ui.data_mut(|d| d.insert_temp(live_id, live_open));
     if s.apply_mode == ApplyMode::Button && changed {
@@ -6229,6 +6334,19 @@ fn canvas(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState, add: Op
     let room = ui.available_size() - Vec2::new(0.0, theme::TAB_ROW);
     let (resp, painter) = ui.allocate_painter(room, Sense::click_and_drag());
     let viewport = resp.rect;
+    // Only frame a small, clipped graph on entry or explicit Reset.
+    // A resize must never change the world point under the user's hand.
+    if state.anchor_x.is_none() && state.fit_next.is_none() && state.zoom.is_none() {
+        let origin = Vec2::new(viewport.width() / 2., 0.);
+        state.fit_next = level_bounds(s, level).filter(|bounds| {
+            let room = viewport.size() - Vec2::splat(36.);
+            let readable = room.x >= bounds.width() * 0.65 && room.y >= bounds.height() * 0.65;
+            readable
+                && !Rect::from_min_size(Pos2::ZERO, viewport.size())
+                    .shrink(8.)
+                    .contains_rect(bounds.translate(origin))
+        });
+    }
     let anchor =
         viewport.left_top() + Vec2::X * *state.anchor_x.get_or_insert(viewport.width() / 2.0);
     let mut zoom = state.zoom.unwrap_or(1.0);
@@ -8053,28 +8171,42 @@ pub fn library(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
     egui::Frame::new()
         .inner_margin(egui::Margin::same(theme::CARD_PAD))
         .show(ui, |ui| {
-            ui.add(egui::TextEdit::singleline(&mut state.library_search).hint_text("Find a node"));
+            ui.add_sized(
+                [ui.available_width(), theme::ROW],
+                egui::TextEdit::singleline(&mut state.library_search).hint_text("Find a node"),
+            );
             let query = state.library_search.trim().to_lowercase();
             let drawing = NodeKind::Drawing {
                 column: symphony_core::id::Id(0),
             };
             egui::ScrollArea::vertical().show(ui, |ui| {
-                for group in LIBRARY_GROUPS {
-                    let items: Vec<_> = std::iter::once(drawing.clone())
-                        .chain(addable_nodes())
-                        .chain([smart_chart()])
-                        .chain([NodeKind::Display])
-                        .filter(|kind| {
-                            let (category, description) = library_details(kind);
-                            category == group
-                                && [kind_label(kind), category, description]
-                                    .iter()
-                                    .any(|text| text.to_lowercase().contains(&query))
-                        })
-                        .collect();
-                    if items.is_empty() {
-                        continue;
+                // Build each template once. Several include mesh or code data.
+                let mut groups = BTreeMap::<_, Vec<_>>::new();
+                for kind in std::iter::once(drawing)
+                    .chain(addable_nodes())
+                    .chain([smart_chart(), NodeKind::Display])
+                {
+                    let (category, description) = library_details(&kind);
+                    let alias = if matches!(kind, NodeKind::Composite) {
+                        "composite"
+                    } else {
+                        ""
+                    };
+                    if query.is_empty()
+                        || [kind_label(&kind), category, description, alias]
+                            .iter()
+                            .any(|t| t.to_lowercase().contains(&query))
+                    {
+                        groups.entry(category).or_default().push(kind);
                     }
+                }
+                if groups.is_empty() {
+                    ui.label("No matching Symphony nodes");
+                }
+                for group in LIBRARY_GROUPS {
+                    let Some(items) = groups.remove(group) else {
+                        continue;
+                    };
                     ui.heading(group);
                     for kind in items {
                         let title = kind_label(&kind);
@@ -8085,21 +8217,37 @@ pub fn library(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                             _ => Some(LibraryItem::Node(Box::new(kind))),
                         };
                         ui.horizontal(|ui| {
-                            let sense = if item.is_some() {
-                                Sense::drag()
-                            } else {
-                                Sense::hover()
-                            };
-                            let name = ui.add(egui::Label::new(title).sense(sense));
                             if let Some(item) = item {
-                                name.dnd_set_drag_payload(item.clone());
-                                if ui
-                                    .small_button("Add")
-                                    .on_hover_text(format!("Add {title}"))
-                                    .clicked()
-                                {
-                                    add = Some(item);
-                                }
+                                let width = (ui.available_width() - 52.).max(28.);
+                                let label = ui.add_sized(
+                                    [width, theme::TOOLBAR_BUTTON],
+                                    egui::Label::new(title)
+                                        .halign(egui::Align::Min)
+                                        .wrap()
+                                        .sense(Sense::drag()),
+                                );
+                                label.dnd_set_drag_payload(item.clone());
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let button = ui.add(
+                                            egui::Button::new("Add")
+                                                .min_size(Vec2::new(40., theme::TOOLBAR_BUTTON)),
+                                        );
+                                        button.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                egui::Role::Button,
+                                                true,
+                                                format!("Add {title}"),
+                                            )
+                                        });
+                                        if button.on_hover_text(format!("Add {title}")).clicked() {
+                                            add = Some(item);
+                                        }
+                                    },
+                                );
+                            } else {
+                                ui.label(title);
                             }
                         });
                         ui.label(egui::RichText::new(description).color(theme::TEXT_SECONDARY));
@@ -9148,6 +9296,46 @@ mod tests {
     use egui_kittest::Harness;
 
     #[test]
+    fn library_finds_combine_by_legacy_name_in_narrow_dock() {
+        use egui_kittest::kittest::Queryable;
+        let state = NodeViewState {
+            library_search: "composite".into(),
+            ..Default::default()
+        };
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(205., 500.))
+            .build_ui_state(
+                |ui, (s, state)| library(ui, s, state),
+                (Session::new_scene(), state),
+            );
+        h.run_steps(3);
+        assert!(h.get_by_label("Add Combine").rect().right() <= 205.);
+    }
+
+    #[test]
+    fn inspector_toggles_keyframes_in_place() {
+        use egui_kittest::kittest::Queryable;
+        let mut s = Session::new_scene();
+        s.select_graph_node(s.doc.layers[0].node, true);
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(205., 420.))
+            .build_ui_state(
+                |ui, (s, state)| inspector(ui, s, state),
+                (s, NodeViewState::default()),
+            );
+        h.run_steps(3);
+        let key = h.get_by_label("Set keyframe at frame 1");
+        let pos = key.rect().center();
+        key.click();
+        h.run_steps(3);
+        let delete = h.get_by_label("Delete keyframe at frame 1");
+        assert_eq!(pos, delete.rect().center());
+        delete.click();
+        h.run_steps(3);
+        assert!(!selected_has_key(&h.state().0));
+    }
+
+    #[test]
     fn layers_view_folds_effects_under_their_drawing() {
         use egui_kittest::kittest::Queryable;
         let mut session = Session::new_scene();
@@ -9171,6 +9359,49 @@ mod tests {
         harness.get_by_label("Expand branch").click();
         harness.run_steps(2);
         assert!(harness.query_by_label("Layer blur").is_some());
+    }
+
+    #[test]
+    fn layers_view_preserves_positions_and_deletes_only_the_visible_selection() {
+        use egui_kittest::kittest::Queryable;
+        let mut session = Session::new_scene();
+        session.add_layer();
+        let first = session.layer_name(0).to_owned();
+        let second = session.layer_name(1).to_owned();
+        let loose = session.doc.graph.add(
+            "Loose blur",
+            NodeKind::Effect(Effect::Blur {
+                radius: 8.,
+                mode: BlurMode::default(),
+            }),
+        );
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(330., 650.))
+            .build_ui_state(
+                |ui, (s, state)| layer_stack(ui, s, state),
+                (session, NodeViewState::default()),
+            );
+        h.run_steps(3);
+        let pos = h.get_by_label(&second).rect();
+        h.get_by_label(&first).click();
+        h.run_steps(3);
+        assert_eq!(pos, h.get_by_label(&second).rect());
+        h.get_by_label("Loose blur").click();
+        h.run_steps(3);
+        assert_eq!(pos, h.get_by_label(&second).rect());
+        h.state_mut().1.layer_filter = "Camera".into();
+        h.run_steps(3);
+        h.get_by_label("Delete selected node").click();
+        h.run_steps(3);
+        assert!(h.state().0.doc.graph.node(loose).is_some());
+        h.state_mut().1.layer_filter.clear();
+        h.run_steps(3);
+        h.get_by_label("Delete selected node").click();
+        h.run_steps(3);
+        assert!(h.state().0.doc.graph.node(loose).is_none());
+        assert_eq!(h.state().0.layer_count(), 2);
+        h.state_mut().0.undo();
+        assert!(h.state().0.doc.graph.node(loose).is_some());
     }
 
     #[test]
@@ -9199,6 +9430,23 @@ mod tests {
         harness.run_steps(2);
         assert_eq!(harness.state().0.selected_node, Some(loose));
         assert!(harness.state().1.selection.contains(&loose));
+    }
+
+    #[test]
+    fn compact_node_view_frames_the_camera_once() {
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(680., 290.))
+            .build_ui_state(
+                |ui, (s, state)| canvas(ui, s, state, None),
+                (Session::new_scene(), NodeViewState::default()),
+            );
+        h.run_steps(3);
+        let zoom = h.state().1.zoom.unwrap();
+        assert!((0.65..1.).contains(&zoom));
+        let pan = h.state().1.pan;
+        h.set_size(Vec2::new(820., 560.)).run_steps(2);
+        assert_eq!(h.state().1.zoom, Some(zoom));
+        assert_eq!(h.state().1.pan, pan);
     }
 
     #[test]
