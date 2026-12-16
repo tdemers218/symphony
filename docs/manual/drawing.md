@@ -202,7 +202,9 @@ Each drawing has separate art layers, so lines and colour stay apart:
 Choose the art layer with the buttons in the canvas toolbar.
 `Shift+L` [`L`] switches between Line Art and Colour Art. **Drawing →
 Create Colour Art from Line Art** (`*` in the Harmony profile) copies
-the lines to Colour Art for painting. **Preview All Art Layers** (`V`
+the lines as invisible strokes if you need independent boundaries. The
+bucket reads Line Art directly. For freehand paint see
+[Colour inside lines](colour.md#colour-inside-lines). **Preview All Art Layers** (`V`
 [`P`]) shows the other art layers as reference.
 
 ## Onion skin

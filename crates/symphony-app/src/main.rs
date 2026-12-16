@@ -4793,7 +4793,8 @@ impl SymphonyApp {
             );
         }
         // Settings.
-        let settings: [(&str, Setting, &str); 11] = [
+        let settings: [(&str, Setting, &str); 12] = [
+            ("Colour inside lines", Setting::ColourInsideLines, "color inside the lines stay within ink boundaries walls brush pencil colour art"),
             (
                 "Brush size cursor",
                 Setting::BrushSizeCursor,
@@ -5121,6 +5122,11 @@ impl SymphonyApp {
                 };
                 let notice = &mut self.s.notice;
                 match s {
+                    Setting::ColourInsideLines => flip(
+                        &mut self.s.colour_inside_lines,
+                        "Colour inside lines (Colour Art)",
+                        notice,
+                    ),
                     Setting::BrushSizeCursor => {
                         flip(&mut self.s.brush_size_cursor, "Brush size cursor", notice)
                     }

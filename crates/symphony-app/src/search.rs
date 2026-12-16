@@ -95,6 +95,7 @@ impl Command {
 /// Settings that search can flip directly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
+    ColourInsideLines,
     BrushSizeCursor,
     SizeFollowsZoom,
     OverlayUnderlay,

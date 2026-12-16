@@ -855,7 +855,12 @@ impl Live {
             }
         }
         if let Some(img) = &live.image {
-            img.draw(painter, px, ppp, colour);
+            if stroke.shape.is_empty() {
+                img.draw(painter, px, ppp, colour);
+            } else {
+                let mask = symphony_vector::fill::fill_mesh(&stroke.shape, Affine::IDENTITY);
+                img.draw_clipped(painter, &mask, m, colour);
+            }
         }
     }
 }

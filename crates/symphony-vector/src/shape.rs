@@ -338,6 +338,107 @@ pub fn split(shapes: &[Shape], clip: &Shape) -> Option<(Vec<Shape>, Vec<Shape>)>
     (!inside.is_empty()).then_some((inside, outside))
 }
 
+/// Gesture-local index. Only build a boundary when the brush gets near
+/// it, and never insert the growing brush outline in the eraser cache.
+#[derive(Default)]
+pub struct ColourWalls {
+    lines: Option<Vec<Wall>>,
+}
+struct Wall {
+    index: usize,
+    lo: [f32; 2],
+    hi: [f32; 2],
+    contours: Option<Shape>,
+}
+
+impl ColourWalls {
+    /// The brush footprint is the only area paint can travel through. Cut
+    /// it at the ink and keep the connected part under the initial dab.
+    /// None means untouched, an empty shape means no reachable paint.
+    pub fn clip(&mut self, stroke: &Stroke, lines: &[Stroke]) -> Option<Shape> {
+        use symphony_core::stroke::ArtLayer;
+        let seed = stroke.points.first()?;
+        let indexed = self.lines.get_or_insert_with(|| {
+            lines
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.art == ArtLayer::LineArt)
+                .filter_map(|(index, s)| {
+                    crate::bounds(s).map(|(lo, hi)| Wall {
+                        index,
+                        lo,
+                        hi,
+                        contours: None,
+                    })
+                })
+                .collect()
+        });
+        if indexed.is_empty() {
+            return None;
+        }
+        // Stamps can extend beyond their centreline (square tips and scatter).
+        // The envelope is just a clip, the stamper still paints the actual tip.
+        let mut wide;
+        let footprint = if let Some(tex) = stroke.texture {
+            wide = stroke.clone();
+            let factor = std::f32::consts::SQRT_2 * (1. + 2. * tex.dynamics.scatter.clamp(0., 10.));
+            for p in &mut wide.points {
+                p.width_offset = stroke.point_width(p) * factor;
+            }
+            wide.texture = None;
+            wide.min_width = 0.;
+            wide.max_width = 0.;
+            wide.tips = Default::default();
+            &wide
+        } else {
+            stroke
+        };
+        let (lo, hi) = crate::bounds(footprint)?;
+        let mut walls = Vec::new();
+        for wall in indexed {
+            if (0..2).any(|i| wall.hi[i] + 1. < lo[i] || wall.lo[i] - 1. > hi[i]) {
+                continue;
+            }
+            let Some(line) = lines.get(wall.index) else {
+                continue;
+            };
+            let contours = wall.contours.get_or_insert_with(|| {
+                // Clip a little way under the ink to avoid a white seam. Keep
+                // erased outlines exact and give invisible gap closers a wall.
+                if !line.shape.is_empty() {
+                    line.shape.clone()
+                } else {
+                    let mut thin = line.clone();
+                    thin.texture = None;
+                    thin.min_width = (line.min_width * 0.5).max(0.3);
+                    thin.max_width = (line.max_width * 0.5).max(0.3);
+                    for p in &mut thin.points {
+                        p.width_offset *= 0.5;
+                    }
+                    outline(&thin).into_iter().flatten().collect()
+                }
+            });
+            walls.extend(contours.iter().cloned());
+        }
+        if walls.is_empty() {
+            return None;
+        }
+        let brush = triangles_outline(footprint, OUTLINE_STEP);
+        let mut changed = false;
+        let mut reachable = None;
+        for part in brush {
+            let left = part.overlay(&walls, OverlayRule::Difference, FillRule::NonZero);
+            changed |= left.len() != 1 || (shape_area(&part) - shape_area(&left[0])).abs() > 1e-4;
+            for piece in left {
+                if hits_shape(&piece, seed.x, seed.y, 0.) {
+                    reachable = Some(piece);
+                }
+            }
+        }
+        changed.then(|| reachable.unwrap_or_default())
+    }
+}
+
 /// Is (`x`, `y`) inside the shape, or within `r` of its edge?
 pub fn hits_shape(shape: &Shape, x: f32, y: f32, r: f32) -> bool {
     let mut inside = false;
@@ -416,6 +517,85 @@ mod tests {
             })
             .collect();
         s
+    }
+
+    #[test]
+    fn colour_cannot_cross_ink_but_can_go_around_the_tip() {
+        let mut wall = line(&[(50., -40.), (50., 40.)]);
+        wall.max_width = 4.;
+        let mask = ColourWalls::default()
+            .clip(&bar(), std::slice::from_ref(&wall))
+            .unwrap();
+        assert!(hits_shape(&mask, 30., 0., 0.));
+        assert!(!hits_shape(&mask, 70., 0., 0.));
+        let mut around = line(&[
+            (0., 0.),
+            (48., 0.),
+            (38., -60.),
+            (65., -60.),
+            (65., 0.),
+            (95., 0.),
+        ]);
+        around.min_width = 12.;
+        around.max_width = 12.;
+        let mask = ColourWalls::default().clip(&around, &[wall]).unwrap();
+        assert!(hits_shape(&mask, 90., 0., 0.));
+        assert!(!hits_shape(&mask, 50., 0., 0.));
+    }
+
+    #[test]
+    fn closed_ink_stops_a_wide_brush_and_other_art_is_ignored() {
+        let mut wall = line(&[
+            (-30., -30.),
+            (30., -30.),
+            (30., 30.),
+            (-30., 30.),
+            (-30., -30.),
+        ]);
+        wall.min_width = 3.;
+        wall.max_width = 3.;
+        let mut brush = bar();
+        brush.max_width = 180.;
+        brush.min_width = 180.;
+        let mask = ColourWalls::default()
+            .clip(&brush, std::slice::from_ref(&wall))
+            .unwrap();
+        assert!(hits_shape(&mask, 0., 0., 0.));
+        assert!(!hits_shape(&mask, 60., 0., 0.));
+        wall.art = symphony_core::stroke::ArtLayer::Sketch;
+        assert!(ColourWalls::default().clip(&brush, &[wall]).is_none());
+    }
+
+    #[test]
+    fn textured_paint_coverage_stops_at_ink() {
+        let mut wall = line(&[(50., -40.), (50., 40.)]);
+        wall.max_width = 4.;
+        let mut brush = bar();
+        let tex = symphony_core::stroke::StrokeTexture {
+            spacing: 0.1,
+            ..Default::default()
+        };
+        brush.texture = Some(tex);
+        brush.shape = ColourWalls::default().clip(&brush, &[wall]).unwrap();
+        let coverage = crate::stamp::rasterize(
+            &brush,
+            &tex,
+            None,
+            None,
+            Affine::IDENTITY,
+            [-20, -20, 120, 20],
+        )
+        .unwrap();
+        let at = |x: i32| {
+            let dx = x - coverage.x;
+            if dx < 0 || dx >= coverage.width as i32 {
+                0
+            } else {
+                coverage.data[(dx - coverage.y * coverage.width as i32) as usize]
+            }
+        };
+        assert!(at(20) > 0);
+        assert_eq!(at(70), 0);
     }
 
     /// The coarser, fast outline covers what the finely sampled one does,

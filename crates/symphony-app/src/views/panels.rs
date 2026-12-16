@@ -623,6 +623,14 @@ fn brush_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, pen
         0.0..=0.95,
         true,
     );
+    if s.art == symphony_core::stroke::ArtLayer::ColourArt {
+        form::toggle(
+            ui,
+            &mut s.colour_inside_lines,
+            "Colour inside lines",
+            Some("Line Art stops the brush. Paint around an open end to reach the other side."),
+        );
+    }
     if pencil {
         s.pencil = b;
     } else {

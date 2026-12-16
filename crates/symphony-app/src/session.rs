@@ -620,6 +620,7 @@ pub struct Session {
     pub animate: bool,
     pub selection: Selection,
     pub paint_mode: PaintMode,
+    pub colour_inside_lines: bool,
     pub link_bucket_fills: bool,
     /// Harmony's Show Strokes (K): reveal invisible strokes.
     pub show_strokes: bool,
@@ -771,6 +772,7 @@ impl Session {
             last_pen: Tool::Brush,
             selection: Selection::default(),
             paint_mode: PaintMode::Paint,
+            colour_inside_lines: false,
             link_bucket_fills: true,
             show_strokes: false,
             respect_protected: true,
@@ -2092,6 +2094,15 @@ impl Session {
         let mode = self.paint_mode;
         let swatch = self.swatch;
         let art = self.art;
+        // Borrow the actual ink so linked fills follow the original lines.
+        let boundaries = || {
+            d.strokes
+                .iter()
+                .filter(|st| {
+                    st.art == art || (art == ArtLayer::ColourArt && st.art == ArtLayer::LineArt)
+                })
+                .collect::<Vec<_>>()
+        };
         // Topmost existing zone under the point, on the current art layer.
         let existing = d
             .fills
@@ -2116,7 +2127,7 @@ impl Session {
         // whole zone under it.
         let existing = match (mode, existing) {
             (PaintMode::Paint | PaintMode::PaintUnpainted, Some((index, fill))) => {
-                let strokes: Vec<&Stroke> = d.strokes.iter().filter(|st| st.art == art).collect();
+                let strokes: Vec<&Stroke> = boundaries();
                 let resolution = (cell * 0.5).clamp(0.5, 2.0);
                 let inner = symphony_vector::fill::find_zone(&strokes, x, y, resolution)
                     .ok()
@@ -2179,9 +2190,7 @@ impl Session {
                 // Harmony leaves these alone.
             }
             (PaintMode::Paint | PaintMode::PaintUnpainted, None) => {
-                // Zones are closed by the current art layer's own lines, as
-                // in Harmony (Colour Art uses strokes made from Line Art).
-                let strokes: Vec<&Stroke> = d.strokes.iter().filter(|st| st.art == art).collect();
+                let strokes: Vec<&Stroke> = boundaries();
                 let resolution = (cell * 0.5).clamp(0.5, 2.0);
                 match find_zone(&strokes, x, y, resolution) {
                     Ok(contours) => {
@@ -6933,6 +6942,73 @@ mod tests {
         s.commit_stroke(0, 1, st);
     }
 
+    #[test]
+    fn colour_bucket_borrows_line_art_without_copying_or_recolouring() {
+        let mut s = Session::new_scene();
+        square_drawing(&mut s);
+        let id = s.doc.exposed(0, 1).unwrap();
+        let original = s.doc.drawings[&id].strokes.clone();
+        s.set_art(ArtLayer::ColourArt);
+        s.paint_at(0, 1, 50., 50., 1.);
+        assert_eq!(fills(&s)[0].art, ArtLayer::ColourArt);
+        assert_eq!(
+            fills(&s)[0].linked.as_ref().unwrap().strokes,
+            vec![original[0].id]
+        );
+        assert_eq!(s.doc.drawings[&id].strokes, original);
+        s.undo();
+        assert!(fills(&s).is_empty());
+        s.redo();
+        assert!(fills(&s)[0].contains(50., 50.));
+    }
+
+    #[test]
+    fn colour_clip_survives_undo_and_reopen_and_linked_fill_follows_ink() {
+        let mut s = Session::new_scene();
+        square_drawing(&mut s);
+        let id = s.doc.exposed(0, 1).unwrap();
+        s.set_art(ArtLayer::ColourArt);
+        s.paint_at(0, 1, 50., 50., 1.);
+        let mut stroke = s.new_demo_stroke(12.);
+        stroke.art = ArtLayer::ColourArt;
+        stroke.points = vec![
+            Point {
+                x: 50.,
+                y: 50.,
+                pressure: 1.,
+                ..Default::default()
+            },
+            Point {
+                x: 140.,
+                y: 50.,
+                pressure: 1.,
+                ..Default::default()
+            },
+        ];
+        stroke.shape = symphony_vector::shape::ColourWalls::default()
+            .clip(&stroke, &s.doc.drawings[&id].strokes)
+            .unwrap();
+        s.commit_stroke(0, 1, stroke);
+        s.undo();
+        assert_eq!(s.doc.drawings[&id].strokes.len(), 1);
+        s.redo();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("colour.symphony");
+        symphony_io::save(&s.doc, &path).unwrap();
+        s.doc = symphony_io::open(&path).unwrap();
+        let strokes = &s.doc.drawings[&id].strokes;
+        assert!(symphony_vector::hits(&strokes[1], 60., 50., 0.));
+        assert!(!symphony_vector::hits(&strokes[1], 120., 50., 0.));
+        s.set_art(ArtLayer::LineArt);
+        s.selection = Selection {
+            drawing: Some(id),
+            strokes: vec![s.doc.drawings[&id].strokes[0].id],
+            ..Selection::default()
+        };
+        s.transform_selection(Affine::translate(100., 0.), "Move ink");
+        assert!(fills(&s)[0].contains(150., 50.));
+    }
+
     fn fills(s: &Session) -> Vec<symphony_core::stroke::Fill> {
         let d = s.doc.exposed(0, 1).unwrap();
         s.doc.drawings[&d].fills.clone()
@@ -7391,11 +7467,12 @@ mod tests {
         s.swatch = fill_swatch;
         s.paint_mode = PaintMode::Paint;
 
-        // Colour Art has no lines yet, so there's no zone to paint.
+        // Colour Art borrows the ink, even without invisible copies.
         s.switch_line_colour_art();
         assert_eq!(s.art, ArtLayer::ColourArt);
         s.paint_at(0, 1, 50.0, 50.0, 1.0);
-        assert!(fills(&s).is_empty());
+        assert_eq!(fills(&s).len(), 1);
+        s.undo();
 
         // Create Colour Art from Line Art, then paint: the fill is Colour Art.
         s.create_colour_art(0, 1);

@@ -169,6 +169,9 @@ struct Active {
     smoother: Smoother,
     min_step: f32,
     stroke: Stroke,
+    walls: Option<symphony_vector::shape::ColourWalls>,
+    clipped_points: usize,
+    blocked: bool,
     /// Pencil thickness stencil, if the preset has one.
     stencil: Option<Stencil>,
     /// Stamping state while a textured brush stroke is being drawn.
@@ -179,6 +182,45 @@ struct Active {
     /// Following a drawing guide: where the line started, in guide units,
     /// and the direction it settled on once it had moved far enough.
     guide: Option<GuideSnap>,
+}
+
+impl Active {
+    /// One clip per new batch of samples. On lift the simplified path can
+    /// change without changing its length, so always check that final path.
+    fn clip_colour(&mut self, s: &Session, finish: bool) {
+        let Some(walls) = self.walls.as_mut() else {
+            return;
+        };
+        if !finish && self.clipped_points == self.stroke.points.len() {
+            return;
+        }
+        self.clipped_points = self.stroke.points.len();
+        self.stroke.shape.clear();
+        self.blocked = false;
+        let Some(d) = s
+            .doc
+            .exposed(self.layer, self.frame)
+            .and_then(|id| s.doc.drawings.get(&id))
+        else {
+            return;
+        };
+        let Some(mut mask) = walls.clip(&self.stroke, &d.strokes) else {
+            return;
+        };
+        if finish && !mask.is_empty() {
+            // Solid vector tips render their stored outline directly. Keep
+            // the actual tip silhouette rather than replacing it by a ribbon.
+            if let Some(tex) = self.stroke.texture.filter(|tex| tex.vector) {
+                let tip = tex.tip.and_then(|key| s.doc.textures.get(&key));
+                let stamped = symphony_vector::stamped::shared_outline(&self.stroke, &tex, tip);
+                mask = symphony_vector::shape::split(&stamped, &mask)
+                    .map(|(inside, _)| inside.into_iter().flatten().collect())
+                    .unwrap_or_default();
+            }
+        }
+        self.blocked = mask.is_empty();
+        self.stroke.shape = mask;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -2484,10 +2526,13 @@ pub fn ui(
             ));
         }
     }
+    if let Some(a) = state.active.as_mut() {
+        a.clip_colour(s, false);
+    }
     if let Some(a) = state
         .active
         .as_mut()
-        .filter(|a| a.stroke.kind != StrokeKind::Invisible)
+        .filter(|a| !a.blocked && a.stroke.kind != StrokeKind::Invisible)
     {
         if let Some(back) = a.to_local.inverse() {
             let m = view.compose(back);
@@ -2711,6 +2756,12 @@ pub fn ui(
                     // follows zoom" they are screen points instead.
                     let k = size_unit(s, px) / scale_of(layer_world).max(1e-6);
                     state.active = Some(Active {
+                        walls: (s.colour_inside_lines
+                            && s.art == ArtLayer::ColourArt
+                            && matches!(s.tool, Tool::Brush | Tool::Pencil))
+                        .then(Default::default),
+                        clipped_points: 0,
+                        blocked: false,
                         layer: s.selected,
                         frame: s.frame,
                         to_local,
@@ -2889,7 +2940,10 @@ pub fn ui(
                             span,
                         );
                     }
-                    if a.stroke.kind == StrokeKind::Invisible {
+                    a.clip_colour(s, true);
+                    if a.blocked {
+                        s.note("Start on the side of the line you want to colour.");
+                    } else if a.stroke.kind == StrokeKind::Invisible {
                         // Close Gap: the rough stroke only says where; it isn't kept.
                         let reach = 40.0 * a.min_step / 0.5;
                         s.close_gap(a.layer, a.frame, &a.stroke.points, reach);
@@ -2899,7 +2953,7 @@ pub fn ui(
                     } else {
                         // The live image stands in until the committed
                         // stroke is stamped, so it never flickers.
-                        if let Some(live) = a.live.take() {
+                        if let Some(live) = a.live.take().filter(|_| a.stroke.shape.is_empty()) {
                             state.strokes.adopt(a.stroke.id, live);
                         }
                         s.commit_stroke(a.layer, a.frame, a.stroke);

@@ -289,9 +289,23 @@ To paint on top of paint, draw a closed shape inside a painted area (a
 shadow on a face) and paint inside it: it gets its own paint, over the
 paint around it. Painting it again recolours only that shape.
 
-Paint fills on the current art layer. Paint on **Colour Art** to keep
-fills separate from the ink on **Line Art**; see
-[Art layers](drawing.md#art-layers).
+On **Colour Art**, the bucket automatically uses **Line Art** in the same
+drawing as a boundary, along with lines on Colour Art itself. It leaves
+the ink alone. Linked fills follow edits to the original ink. There is no
+need to copy lines first. See [Art layers](drawing.md#art-layers).
+
+## Colour inside lines
+
+Switch to **Colour Art**, choose **Brush** or **Pencil**, then enable
+**Colour inside lines** in Tool Properties or search for it with `Tab`.
+Start on the side you want to paint. The brush paints only the part of
+its path connected to that starting point without crossing Line Art.
+Sweep around the end of an open line to colour the other side, or lift
+the pen and start again there. A wide tip can reach around a short line.
+
+This affects new freehand strokes only. Clipped vector marks keep an
+outline like erased strokes. Moving the ink later does not reshape them.
+Use linked bucket fills for areas you want to follow changes to the ink.
 
 ## Close gaps
 
