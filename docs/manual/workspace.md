@@ -118,6 +118,8 @@ Harmony. **Reset this workspace** puts it back to its preset.
 
 ## Arrange views
 
+- Drag along a tab strip to reorder views. Nearby tabs slide aside to show
+  the insertion point. Release to keep the new order.
 - Drag a tab over another view, including when returning a floating panel.
   Pause near an edge and the other view makes room. Drag away to restore
   it, or release to tile the views. For an immediate preview, point at a

@@ -15,7 +15,7 @@ use crate::{
     DockArea, Node, NodeIndex, Style, SurfaceIndex, TabAddAlign, TabIndex, TabStyle, TabViewer,
     dock_area::{
         drag_and_drop::{DragData, DragDropState, HoverData, TreeComponent},
-        state::State,
+        state::{State, glide},
     },
     utils::{fade_visuals, rect_set_size_centered, rect_stroke_box},
 };
@@ -53,10 +53,9 @@ impl<Tab> DockArea<'_, Tab> {
             let half = rect.size() * 0.5;
             for edge in [Split::Left, Split::Right, Split::Above, Split::Below] {
                 let target = if state.preview == Some((path, edge)) { 1.0 } else { 0.0 };
-                let t = ui.ctx().animate_value_with_time(
-                    self.id.with(("dock-room", path, edge)), target, time,
-                );
-                let t = t * t * (3.0 - 2.0 * t);
+                let t = glide(ui.ctx(), self.id.with(("dock-room", path, edge)), target, time * 1.6);
+                let span = if edge.is_left_right() { half.x } else { half.y };
+                let t = t.clamp(0., 1. + 5. / span.max(1.));
                 match edge {
                     Split::Left => rect.min.x += half.x * t,
                     Split::Right => rect.max.x -= half.x * t,
@@ -463,8 +462,33 @@ impl<Tab> DockArea<'_, Tab> {
 
             let show_close_button = self.show_close_buttons && closeable;
 
+            // Symphony: paint siblings into the opening without moving their
+            // hit boxes. Otherwise a stationary pointer can swap tabs forever.
+            let shift = if state.drag_start.is_some() || tabs_ui.input(|i| i.pointer.primary_released()) {
+                let mut direction = 0.;
+                if let Some((dst, slot)) = state.tab_slot
+                    && dst == path
+                    && let Some(DragDropState { drag: DragData { src: TreeComponent::Tab(src), .. }, .. }) = &state.dnd
+                {
+                    let i = tab_index.0;
+                    if src.node_path() != path {
+                        if i >= slot { direction = 1.; }
+                    } else if src.tab.0 < i && i <= slot {
+                        direction = -1.;
+                    } else if slot <= i && i < src.tab.0 {
+                        direction = 1.;
+                    }
+                }
+                let time = if state.drag_start.is_some() { tabs_ui.style().animation_time } else { 0. };
+                glide(tabs_ui.ctx(), id.with("slide"), direction * state.tab_width, time * 1.45)
+            } else { 0. };
+            let first = (!is_being_dragged && shift.abs() > 0.01).then(|| {
+                tabs_ui.ctx().graphics_mut(|g| g.entry(tabs_ui.layer_id()).next_idx())
+            });
             let (response, title_id) = if is_being_dragged {
                 let layer_id = LayerId::new(Order::Tooltip, id);
+                let painter = tabs_ui.ctx().layer_painter(layer_id);
+                let backing = painter.add(Shape::Noop);
                 let response = tabs_ui
                     .scope_builder(UiBuilder::new().layer_id(layer_id), |ui| {
                         self.tab_title(
@@ -487,9 +511,20 @@ impl<Tab> DockArea<'_, Tab> {
                     tabs_ui.interact(response.rect, id.with("dragged"), Sense::click_and_drag());
 
                 if let Some(delta) = self.try_initiate_tab_drag(tabs_ui, state, path, tab_index) {
-                    tabs_ui
-                        .ctx()
-                        .transform_layer_shapes(layer_id, TSTransform::new(delta, 1.0));
+                    let r = response.rect;
+                    if state.last_hover_pos.is_some_and(|p| r.contains(p)) {
+                        self.tab_hover_rect = Some((r, tab_index));
+                    }
+                    state.tab_width = r.width() + tab_style.spacing;
+                    let scale = 1.08;
+                    let transform = TSTransform::new(delta + r.center().to_vec2() * (1. - scale), scale);
+                    state.lifted = Some(transform * r);
+                    let visuals = tabs_ui.visuals();
+                    painter.set(backing, Shape::Rect(egui::epaint::RectShape::new(
+                        r.expand(2.), 8., visuals.window_fill(),
+                        Stroke::new(1., visuals.selection.stroke.color), StrokeKind::Inside,
+                    )));
+                    tabs_ui.ctx().transform_layer_shapes(layer_id, transform);
                 }
 
                 (response, title_id)
@@ -620,6 +655,19 @@ impl<Tab> DockArea<'_, Tab> {
             }
 
             tab_viewer.on_tab_button(tab, &response);
+            if let Some(first) = first {
+                let clip = tabs_ui.clip_rect();
+                tabs_ui.ctx().graphics_mut(|g| {
+                    let list = g.entry(tabs_ui.layer_id());
+                    for n in first.0..list.next_idx().0 {
+                        list.mutate_shape(egui::layers::ShapeIdx(n), |item| {
+                            let delta = vec2(shift, 0.);
+                            item.shape.translate(delta);
+                            item.clip_rect = item.clip_rect.translate(delta).intersect(clip);
+                        });
+                    }
+                });
+            }
 
             // Symphony: middle-click closes whether or not tabs show a ×.
             if tab_viewer.is_closeable(tab) && response.middle_clicked()
@@ -1039,9 +1087,9 @@ impl<Tab> DockArea<'_, Tab> {
         tab_index: TabIndex,
     ) -> Option<Vec2> {
         let pointer_pos = ui.ctx().pointer_interact_pos()?;
-        let start = *state.drag_start.get_or_insert(pointer_pos);
+        let start = *state.drag_start.get_or_insert_with(|| ui.input(|i| i.pointer.press_origin()).unwrap_or(pointer_pos));
         let delta = pointer_pos - start;
-        (delta.x.abs() > 30.0 || delta.y.abs() > 6.0).then(|| {
+        (state.lifted.is_some() || delta.x.abs() > 30.0 || delta.y.abs() > 6.0).then(|| {
             ui.memory_mut(|mem| {
                 mem.data.insert_temp(
                     self.id.with("drag_data"),

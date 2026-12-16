@@ -107,7 +107,20 @@ pub fn paint(ctx: &Context, ws: Workspace, layout: &egui_dock::DockState<View>) 
     let span = ctx
         .data(|d| d.get_temp::<PaintSpan>(id().with(landing.view)))
         .filter(|s| s.pass == pass);
-    let p = Motion::Appear.ease((t / 0.85).min(1.));
+    // Limit the follow-through on a large monitor without flattening the
+    // curve as the panel passes its destination.
+    let p = Motion::Settle.ease(t);
+    let travel = landing
+        .from
+        .min
+        .distance(to.min)
+        .max(landing.from.max.distance(to.max))
+        .max(1.);
+    let p = if p > 1. {
+        1. + 6. / travel * ((p - 1.) * travel / 6.).tanh()
+    } else {
+        p
+    };
     let rect = Rect::from_min_max(
         landing.from.min.lerp(to.min, p),
         landing.from.max.lerp(to.max, p),
@@ -184,6 +197,7 @@ mod tests {
     #[derive(Default)]
     struct Viewer {
         handle: Option<Rect>,
+        camera: Option<Rect>,
         moved: usize,
         landing: Option<(View, Rect)>,
     }
@@ -196,6 +210,9 @@ mod tests {
             v.title().into()
         }
         fn on_tab_button(&mut self, v: &mut View, r: &egui::Response) {
+            if *v == View::Camera {
+                self.camera = Some(r.rect);
+            }
             if *v == View::Colour {
                 self.handle = Some(r.rect);
             }
@@ -209,6 +226,47 @@ mod tests {
                 ui.label(v.title());
             });
         }
+    }
+
+    #[test]
+    fn tab_drag_reverses_before_committing() {
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(vec2(850., 450.))
+            .with_step_dt(1. / 60.)
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, (dock, viewer)| {
+                    DockArea::new(dock)
+                        .style(theme::dock_style(ui.style()))
+                        .show_inside(ui, viewer);
+                },
+                (
+                    DockState::new(vec![View::Colour, View::Drawing, View::Camera]),
+                    Viewer::default(),
+                ),
+            );
+        h.run_steps(5);
+        let a = h.state().1.handle.unwrap().center();
+        let b = h.state().1.camera.unwrap().center();
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.input_mut().events.push(Event::PointerMoved(a));
+        h.run_steps(2);
+        h.input_mut().events.push(button(a, true));
+        h.run_steps(2);
+        for pos in [b, a, b] {
+            h.input_mut().events.push(Event::PointerMoved(pos));
+            h.run_steps(16);
+            assert_eq!(h.state().0.find_tab(&View::Colour).unwrap().tab.0, 0);
+        }
+        h.input_mut().events.push(button(b, false));
+        h.run_steps(3);
+        assert_eq!(h.state().0.find_tab(&View::Colour).unwrap().tab.0, 2);
+        assert_eq!(h.state().1.moved, 0);
     }
 
     #[test]
@@ -278,9 +336,13 @@ mod tests {
                         .viewport
                         .width()
                 };
-                h.run_steps(4);
+                h.run_steps(2);
                 if split && !edge && animated {
-                    assert!((550.0..980.0).contains(&width(&h.state().0)));
+                    assert!(
+                        (510.0..980.0).contains(&width(&h.state().0)),
+                        "{}",
+                        width(&h.state().0)
+                    );
                 }
                 if edge {
                     assert!(width(&h.state().0) > 900.);
@@ -310,7 +372,14 @@ mod tests {
                     if split { 1 } else { 2 }
                 );
                 assert_eq!(viewer.moved, 1);
-                assert_eq!(viewer.landing, animated.then_some((View::Colour, source)));
+                if animated {
+                    let (view, from) = viewer.landing.unwrap();
+                    assert_eq!(view, View::Colour);
+                    assert!(from.contains(target), "{from:?} at {target:?}");
+                    assert!(from.width() < source.width());
+                } else {
+                    assert!(viewer.landing.is_none());
+                }
                 if !split && animated {
                     h.input_mut().events.push(button(target, true));
                     h.run_steps(1);

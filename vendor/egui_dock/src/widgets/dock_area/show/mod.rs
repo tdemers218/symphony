@@ -115,6 +115,7 @@ impl<Tab> DockArea<'_, Tab> {
         });
 
         state.preview = None;
+        state.tab_slot = None;
         if hover_data.is_none() || drag_data.is_none() {
             state.edge_hover = None;
         }
@@ -124,6 +125,13 @@ impl<Tab> DockArea<'_, Tab> {
             let tab_dst = self.show_drag_drop_overlay(ui, &mut state, tab_viewer);
             if let Some(TabDestination::Node(path, crate::TabInsert::Split(edge))) = &tab_dst {
                 state.preview = Some((*path, *edge));
+            }
+            if let Some(TabDestination::Node(path, insert)) = &tab_dst {
+                state.tab_slot = match insert {
+                    crate::TabInsert::Insert(index) => Some((*path, index.0)),
+                    crate::TabInsert::Append => Some((*path, self.dock_state[*path].tabs_count())),
+                    _ => None,
+                };
             }
             if ui.input(|i| i.pointer.primary_released())
                 && let Some(destination) = tab_dst
@@ -142,7 +150,7 @@ impl<Tab> DockArea<'_, Tab> {
                     if *dst == source.node_path() &&
                     (src_tab_count == 1 || !matches!(insert, crate::TabInsert::Split(_))));
                 if !reorder && let Ok(leaf) = self.dock_state.leaf(source.node_path()) {
-                    tab_viewer.on_tab_move(ui.ctx(), &leaf.tabs[source.tab.0], leaf.rect());
+                    tab_viewer.on_tab_move(ui.ctx(), &leaf.tabs[source.tab.0], state.lifted.unwrap_or(leaf.rect()));
                 }
                 self.dock_state.move_tab(source, destination);
                 // unhide tab bar on the source leaf when a tab is dragged out
