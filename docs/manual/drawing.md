@@ -222,22 +222,27 @@ to show. Set either count to zero to hide that side. Their colours are in **Pref
 
 ## Guides
 
-Guides help you draw in perspective: lines that run to vanishing points,
-grids, and curved guides for panoramas and fisheye shots. Pick the
+Guides help you draw straight and in perspective: a ruler, lines that
+run to vanishing points, grids, and curved guides for pans and fisheye
+shots. Pick the
 **Guides** tool in the Tools toolbar (`Shift+G` in the Symphony profile,
 or search "guide"). Its settings are in Tool Properties.
 
-**Add a guide** with `+` beside **Scene guides** in Tool Properties, or
-search "Add two-point guide":
+**Add a guide**: with none yet, Tool Properties shows every type to pick
+from. After that, `+` beside **Scene guides** adds another, **Type**
+changes the one you're editing, and search finds them ("Add two-point
+guide"):
 
 | Guide | For |
 | --- | --- |
+| Ruler | A straight edge at any angle: lines run along it or parallel to it. Marks along it, every fifth longer. |
 | One point | Depth runs to one point: a corridor, a road, a room seen square on. |
 | Two points | A corner toward you: buildings and furniture turned at an angle. |
 | Three points | Looking up or down: verticals run to a third point. |
 | Square grid | Lines along and square to the horizon. |
 | Isometric | Three directions with no vanishing point: game art and long pans. 30° or 2:1 game angle. |
-| Panorama | Horizontal lines curve: a background to pan across. |
+| Horizontal pan | Horizontal lines curve: a background to pan across. |
+| Vertical pan | Vertical lines curve: a background to pan up or down. |
 | Fisheye | Every line curves around the middle, as through a fisheye lens. |
 
 A scene can have several guides, listed under **Scene guides**: `+` adds
@@ -257,8 +262,8 @@ With the Guides tool, drag on the canvas:
   it passes, `Shift` turns in 15° steps, and `Esc` during any drag puts
   the guide back. **Level the horizon** in
   Tool Properties straightens it.
-- **Round points** on a panorama or fisheye: how much the lines bend. On
-  a grid: the cell size.
+- **Round points** on a pan or fisheye: how much the lines bend. On a
+  grid: the cell size. On a ruler: the spacing of its marks.
 - **An arrow at the canvas's edge** stands for a point beyond it. Drag the
   arrow to move that point, without zooming out to find it.
 
@@ -280,13 +285,14 @@ lines on straight guides.
 
 ### Draw along a guide
 
-With **Snap** on (in the canvas toolbar, or **Snap lines to guides** in
-the Guides tool's properties), lines from the **Brush**, **Pencil** and
+With **Snap lines to guides** on (in the Guides tool's properties, or
+search "Snap lines to guides"), lines from the **Brush**, **Pencil** and
 **Line** tools follow the guide direction closest to the way they start:
 toward a vanishing point, along the horizon, upright, or around a
 curve. Faint dashed lines through the pointer show the directions on
-offer. Turn **Snap** off to draw freely over the guides. **Guides** in
-the canvas toolbar shows or hides them all.
+offer. Turn it off, or search "Draw freely over guides", to draw freely
+over them. **Show guides** shows or hides them all (search "Hide
+guides").
 
 **Centre lines** (Across and Down) mark the stage's middle.
 

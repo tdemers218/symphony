@@ -62,7 +62,7 @@ pub enum Icon {
     ArtSketch,
     /// Search: a plain magnifier (Zoom's, without the plus).
     Search,
-    /// The Guides tool: a horizon and lines meeting at a point on it.
+    /// The Guides tool: a ruler.
     Guides,
 }
 
@@ -391,13 +391,17 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
             g.line(p, &[(10.2, 10.2), (13.6, 13.6)]);
         }
         Icon::Guides => {
-            // A horizon, with a road's edges and a crossing line running
-            // to the point on it.
-            g.line(p, &[(1.8, 6.0), (14.2, 6.0)]);
-            g.line(p, &[(8.0, 6.0), (2.6, 14.0)]);
-            g.line(p, &[(8.0, 6.0), (13.4, 14.0)]);
-            g.line(p, &[(4.6, 11.0), (11.4, 11.0)]);
-            g.dot(p, 8.0, 6.0, 1.5);
+            // A ruler laid at an angle, with marks along one edge.
+            g.closed(p, &[(1.8, 10.6), (10.6, 1.8), (14.2, 5.4), (5.4, 14.2)]);
+            for (x, y, long) in [
+                (4.0, 8.4, false),
+                (5.8, 6.6, true),
+                (7.6, 4.8, false),
+                (9.4, 3.0, false),
+            ] {
+                let k = if long { 2.4 } else { 1.4 };
+                g.line(p, &[(x, y), (x + k, y + k)]);
+            }
         }
         Icon::ZoomOut => {
             g.circle(p, 7.0, 7.0, 4.2);

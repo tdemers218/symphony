@@ -231,10 +231,11 @@ fn handles(g: &Guide, focal: f32, px: f32) -> Vec<(Handle, P)> {
             let dir = [h[0] * c - n[0] * s, h[1] * c - n[1] * s];
             out.push((Handle::Spacing, at(dir, g.spacing)));
         }
-        GuideKind::Panorama => {
+        GuideKind::Panorama | GuideKind::VerticalPan => {
             out.push((Handle::Radius, vps[1]));
             out.push((Handle::Radius, vps[2]));
         }
+        GuideKind::Ruler => out.push((Handle::Spacing, at(h, g.spacing * 5.0))),
         GuideKind::Fisheye => {
             for &vp in &vps[1..] {
                 out.push((Handle::Radius, vp));
@@ -565,29 +566,16 @@ fn drag_to(
         }
         Handle::Spacing => {
             let v = sub(p, start.origin);
-            g.spacing = dot(v, v).sqrt().max(2.0);
+            // The ruler's handle sits at its fifth (long) mark.
+            let marks = if start.kind == GuideKind::Ruler {
+                5.0
+            } else {
+                1.0
+            };
+            g.spacing = (dot(v, v).sqrt() / marks).max(2.0);
         }
     }
     g
-}
-
-/// The canvas toolbar's guide controls: show them, and whether lines
-/// follow them.
-pub fn toolbar(ui: &mut egui::Ui, s: &mut Session) {
-    let mut guides = s.doc.guides.clone();
-    let any = !guides.list.is_empty() || guides.centre_lines.contains(&true);
-    widgets::toggle_button(ui, &mut guides.shown, "Guides").on_hover_text(if any {
-        "Show the drawing guides. Set them up with the Guides tool."
-    } else {
-        "No guides yet: pick the Guides tool to add one."
-    });
-    if guides.shown && any {
-        widgets::toggle_button(ui, &mut guides.snap, "Snap")
-            .on_hover_text("Lines you draw follow the guides.");
-    }
-    if guides != s.doc.guides {
-        s.set_guides(guides, false);
-    }
 }
 
 /// The Guides tool's properties (D3.25: how, essentials, sections).
@@ -635,7 +623,21 @@ pub fn tool_ui(ui: &mut egui::Ui, s: &mut Session) {
         });
     });
     if guides.list.is_empty() {
-        hint_text(ui, "No guides yet. Add one with +.");
+        // Every kind in view, so nobody has to find the + first.
+        hint_text(ui, "No guides yet. Pick one to add:");
+        ui.horizontal_wrapped(|ui| {
+            for kind in GuideKind::ALL {
+                if ui
+                    .button(kind.title())
+                    .on_hover_text(kind.about())
+                    .clicked()
+                {
+                    guides.list.push(Guide::new(kind, w, h, focal));
+                    guides.current = 0;
+                    guides.shown = true;
+                }
+            }
+        });
     }
     for (i, g) in guides.list.iter_mut().enumerate() {
         ui.horizontal(|ui| {
@@ -654,7 +656,7 @@ pub fn tool_ui(ui: &mut egui::Ui, s: &mut Session) {
     }
 
     if let Some(g) = guides.list.get_mut(guides.current) {
-        guide_settings(ui, g, focal, w, s);
+        guide_settings(ui, g, focal, (w, h), s);
     }
 
     form::section(ui, "guides-drawing", "Drawing with guides", true, |ui| {
@@ -745,8 +747,40 @@ fn hint_text(ui: &mut egui::Ui, text: &str) {
 }
 
 /// The current guide's own settings.
-fn guide_settings(ui: &mut egui::Ui, g: &mut Guide, focal: f32, width: f32, s: &mut Session) {
-    form::heading(ui, g.kind.title());
+fn guide_settings(
+    ui: &mut egui::Ui,
+    g: &mut Guide,
+    focal: f32,
+    (width, height): (f32, f32),
+    s: &mut Session,
+) {
+    form::heading(ui, "This guide");
+    let mut kind = g.kind;
+    form::row(ui, "Type", Some(g.kind.about()), |ui| {
+        egui::ComboBox::from_id_salt("guide-kind")
+            .selected_text(kind.title())
+            .show_ui(ui, |ui| {
+                for k in GuideKind::ALL {
+                    ui.selectable_value(&mut kind, k, k.title())
+                        .on_hover_text(k.about());
+                }
+            });
+    });
+    if kind != g.kind {
+        // A new type in the same place, keeping a name the artist gave it.
+        let name = if g.name == g.kind.title() {
+            kind.title().to_owned()
+        } else {
+            g.name.clone()
+        };
+        *g = Guide {
+            name,
+            origin: g.origin,
+            angle: g.angle,
+            shown: g.shown,
+            ..Guide::new(kind, width, height, focal)
+        };
+    }
     hint_text(ui, g.kind.about());
     form::row(ui, "Name", None, |ui| {
         ui.add(egui::TextEdit::singleline(&mut g.name).desired_width(140.0));
@@ -756,7 +790,11 @@ fn guide_settings(ui: &mut egui::Ui, g: &mut Guide, focal: f32, width: f32, s: &
     let mut turn = -g.angle + 0.0;
     if form::slider_row(
         ui,
-        "Horizon angle",
+        if g.kind.has_horizon() {
+            "Horizon angle"
+        } else {
+            "Angle"
+        },
         Some("Drag the round handle on the canvas, or set it here."),
         egui::Slider::new(&mut turn, -90.0..=90.0)
             .fixed_decimals(1)
@@ -856,7 +894,18 @@ fn guide_settings(ui: &mut egui::Ui, g: &mut Guide, focal: f32, width: f32, s: &
                 &[(30.0, "30°"), (26.565, "2:1 game")],
             );
         }
-        GuideKind::Panorama | GuideKind::Fisheye => {
+        GuideKind::Ruler => {
+            form::slider_row(
+                ui,
+                "Marks every",
+                Some("Drag the round handle on the ruler: every fifth mark is longer."),
+                egui::Slider::new(&mut g.spacing, 2.0..=400.0)
+                    .logarithmic(true)
+                    .fixed_decimals(0)
+                    .suffix(" px"),
+            );
+        }
+        GuideKind::Panorama | GuideKind::VerticalPan | GuideKind::Fisheye => {
             form::slider_row(
                 ui,
                 "Bend",
@@ -870,13 +919,18 @@ fn guide_settings(ui: &mut egui::Ui, g: &mut Guide, focal: f32, width: f32, s: &
         GuideKind::OnePoint => {}
     }
     let mut lines = g.density as f32;
-    if form::slider_row(
-        ui,
-        "Lines",
-        Some("How many guide lines fan out."),
-        egui::Slider::new(&mut lines, 4.0..=48.0).fixed_decimals(0),
-    )
-    .changed()
+    let fans = !matches!(
+        g.kind,
+        GuideKind::Grid | GuideKind::Isometric | GuideKind::Ruler
+    );
+    if fans
+        && form::slider_row(
+            ui,
+            "Lines",
+            Some("How many guide lines fan out."),
+            egui::Slider::new(&mut lines, 4.0..=48.0).fixed_decimals(0),
+        )
+        .changed()
     {
         g.density = lines.round() as u32;
     }

@@ -25,11 +25,8 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, node_view: &mut NodeViewState) {
         ) {
             ui.data_mut(|data| data.insert_temp(mode_id, orbit_mode));
         }
-        if orbit_mode {
-            super::guides::toolbar(ui, s);
-            if ui.button("Reset view").clicked() {
-                ui.data_mut(|data| data.remove::<Orbit>(orbit_id));
-            }
+        if orbit_mode && ui.button("Reset view").clicked() {
+            ui.data_mut(|data| data.remove::<Orbit>(orbit_id));
         }
     });
     ui.horizontal_wrapped(|ui| {

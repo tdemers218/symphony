@@ -1461,15 +1461,13 @@ fn top_toolbar(
                         art_layer_toolbar(ui, s, profile);
                     }
                     let mut display = |ui: &mut egui::Ui| {
-                        super::guides::toolbar(ui, s);
                         if !drawing_only {
                             bars_menu(ui, s);
                             widgets::toggle_button(ui, render_effects, "Render effects")
                                 .on_hover_text("Preview Camera effects. Turn off to position the unprocessed artwork.");
                         }
                     };
-                    // Guides and Snap take about 140.
-                    let display_room = if drawing_only { 150. } else { 340. };
+                    let display_room = if drawing_only { 100. } else { 285. };
                     if !compact && ui.available_width() < display_room {
                         ui.menu_button("More…", &mut display);
                     } else {

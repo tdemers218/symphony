@@ -27,10 +27,11 @@ a ruler only helps if strokes snap to it.
 
 ## The best of them, for Symphony
 
-1. **A tool, not a view.** The Guides tool in the Tools toolbar
-   (`Shift+G`, Symphony profile); its settings in Tool Properties (D3.25).
-   Guides show with any tool, and the canvas toolbar has **Guides**
-   (show) and **Snap** toggles, so turning snapping off is one click away
+1. **A tool, not a view.** The Guides tool (a ruler icon) in the Tools
+   toolbar (`Shift+G`, Symphony profile); every setting in Tool
+   Properties (D3.25), nothing in the Camera toolbar (Tristan,
+   2026-12-16). Guides show with any tool. Show and snap are in the
+   tool's properties and in search, so snapping stays easy to turn off
    (Krita's most-missed setting). *Done.*
 2. **Every point movable, safely.** Side points slide along the horizon
    (a horizon never tilts by accident); the horizon drags up and down;
@@ -52,8 +53,10 @@ a ruler only helps if strokes snap to it.
    follow the closest direction once a line has moved 10 px: to a
    vanishing point, along or square to the horizon, or around a curve.
    Dashed lines through the pointer show the directions. *Done.*
-6. **Kinds:** one, two and three points (looking down or up), square
-   grid, isometric (30° or 2:1 game), panorama, fisheye. *Done.*
+6. **Nine kinds**, all in view when a scene has none, and a **Type**
+   switch for the current one: ruler, one, two and three points (looking
+   down or up), square grid, isometric (30° or 2:1 game), horizontal pan,
+   vertical pan, fisheye. *Done.*
 
 ## Next
 
@@ -61,7 +64,7 @@ a ruler only helps if strokes snap to it.
 - Align a guide to a sketch or photo: drag two lines along parallel
   edges and the point lands where they meet (Clip Studio's guide lines,
   fSpy). Then solve the lens from them.
-- A ruler and curve guide; symmetry guides (Harmony).
+- A curve guide; symmetry guides (Harmony).
 - Floor and wall grids in perspective, with square cells for the lens.
 - Harmony's 4-point continuous (360°) and vertical pan.
 - Guides that follow the Camera when it pans and tilts over a long

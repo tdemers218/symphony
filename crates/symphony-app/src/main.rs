@@ -1073,18 +1073,16 @@ impl SymphonyApp {
                 Ok("Pencil") => s.tool = Tool::Pencil,
                 Ok("Eraser") => s.tool = Tool::Eraser,
                 Ok("Text") => s.tool = Tool::Text,
-                // A two-point guide and a fisheye, with handles.
-                Ok("Guides") => {
+                // A two-point guide with its handles; GuidesNew: none yet,
+                // so the types show.
+                Ok(name @ ("Guides" | "GuidesNew")) => {
                     use symphony_core::guide::{Guide, GuideKind};
                     s.tool = Tool::Guides;
-                    let (w, h) = (s.doc.settings.width as f32, s.doc.settings.height as f32);
-                    let f = s.guide_focal();
-                    s.doc.guides.list = vec![
-                        Guide::new(GuideKind::Fisheye, w, h, f),
-                        Guide::new(GuideKind::TwoPoint, w, h, f),
-                    ];
-                    s.doc.guides.list[0].shown = false;
-                    s.doc.guides.current = 1;
+                    if name == "Guides" {
+                        let (w, h) = (s.doc.settings.width as f32, s.doc.settings.height as f32);
+                        let f = s.guide_focal();
+                        s.doc.guides.list = vec![Guide::new(GuideKind::TwoPoint, w, h, f)];
+                    }
                 }
                 // The Line tool's shapes, with one of each drawn.
                 Ok(name @ ("Ellipse" | "Rectangle" | "Triangle")) => {
@@ -4133,6 +4131,8 @@ impl SymphonyApp {
                 GuideKind::Grid => "square grid ruler field",
                 GuideKind::Isometric => "isometric iso grid game pixel axonometric",
                 GuideKind::Panorama => "panorama pan curvilinear horizontal pan background",
+                GuideKind::VerticalPan => "vertical pan curvilinear tilt up down tall background",
+                GuideKind::Ruler => "ruler straight edge parallel line angle",
                 GuideKind::Fisheye => "fisheye fish eye five point 5 point curvilinear wide",
             };
             out.push(

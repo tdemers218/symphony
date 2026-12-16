@@ -17,6 +17,8 @@ pub type P = [f32; 2];
 pub enum GuideKind {
     #[default]
     OnePoint,
+    /// A straight edge: lines run along it or parallel to it.
+    Ruler,
     TwoPoint,
     ThreePoint,
     Grid,
@@ -24,19 +26,24 @@ pub enum GuideKind {
     /// Horizontal lines curve through two points on the horizon: a
     /// background to pan across (Harmony's 3-point horizontal pan).
     Panorama,
+    /// Vertical lines curve through points above and below: a background
+    /// to pan up or down (Harmony's 3-point vertical pan).
+    VerticalPan,
     /// Horizontal and vertical lines both curve: a fisheye lens (five
     /// points).
     Fisheye,
 }
 
 impl GuideKind {
-    pub const ALL: [GuideKind; 7] = [
+    pub const ALL: [GuideKind; 9] = [
+        GuideKind::Ruler,
         GuideKind::OnePoint,
         GuideKind::TwoPoint,
         GuideKind::ThreePoint,
         GuideKind::Grid,
         GuideKind::Isometric,
         GuideKind::Panorama,
+        GuideKind::VerticalPan,
         GuideKind::Fisheye,
     ];
 
@@ -47,7 +54,9 @@ impl GuideKind {
             GuideKind::ThreePoint => "Three points",
             GuideKind::Grid => "Square grid",
             GuideKind::Isometric => "Isometric",
-            GuideKind::Panorama => "Panorama",
+            GuideKind::Ruler => "Ruler",
+            GuideKind::Panorama => "Horizontal pan",
+            GuideKind::VerticalPan => "Vertical pan",
             GuideKind::Fisheye => "Fisheye",
         }
     }
@@ -63,14 +72,21 @@ impl GuideKind {
             GuideKind::ThreePoint => "Looking up or down: verticals run to a third point.",
             GuideKind::Grid => "Lines along and square to the horizon.",
             GuideKind::Isometric => "Three directions with no vanishing: game art and long pans.",
+            GuideKind::Ruler => {
+                "A straight edge at any angle: lines run along it or parallel to it."
+            }
             GuideKind::Panorama => "Horizontal lines curve: a background to pan across.",
+            GuideKind::VerticalPan => "Vertical lines curve: a background to pan up or down.",
             GuideKind::Fisheye => "Every line curves around the middle, as through a fisheye lens.",
         }
     }
 
     /// A perspective guide with vanishing points on its horizon.
     pub fn has_horizon(self) -> bool {
-        !matches!(self, GuideKind::Grid | GuideKind::Isometric)
+        !matches!(
+            self,
+            GuideKind::Grid | GuideKind::Isometric | GuideKind::Ruler
+        )
     }
 
     /// Two or three points: corners can stay square for a lens.
@@ -198,7 +214,14 @@ impl Guide {
                 g.fit_third(focal);
             }
             GuideKind::Grid | GuideKind::Isometric => g.origin = [0.0, 0.0],
-            GuideKind::Panorama | GuideKind::Fisheye => g.origin = [0.0, 0.0],
+            GuideKind::Panorama | GuideKind::VerticalPan | GuideKind::Fisheye => {
+                g.origin = [0.0, 0.0]
+            }
+            GuideKind::Ruler => {
+                g.origin = [0.0, 0.0];
+                g.angle = -30.0;
+                g.spacing = (width / 48.0).max(4.0);
+            }
             GuideKind::TwoPoint => {}
         }
         g
@@ -230,6 +253,11 @@ impl Guide {
                 add(c, scale(h, -self.radius)),
                 add(c, scale(h, self.radius)),
             ],
+            GuideKind::VerticalPan => vec![
+                c,
+                add(c, scale(n, -self.radius)),
+                add(c, scale(n, self.radius)),
+            ],
             GuideKind::Fisheye => vec![
                 c,
                 add(c, scale(h, -self.radius)),
@@ -237,7 +265,7 @@ impl Guide {
                 add(c, scale(n, -self.radius)),
                 add(c, scale(n, self.radius)),
             ],
-            GuideKind::Grid | GuideKind::Isometric => Vec::new(),
+            GuideKind::Grid | GuideKind::Isometric | GuideKind::Ruler => Vec::new(),
         }
     }
 
@@ -341,6 +369,7 @@ impl Guide {
                 .collect(),
             GuideKind::ThreePoint => points.iter().filter_map(|&q| towards(q)).collect(),
             GuideKind::Grid => vec![line(h), line(n)],
+            GuideKind::Ruler => vec![line(h)],
             GuideKind::Isometric => {
                 let (s, co) = self.iso_angle.to_radians().sin_cos();
                 vec![
@@ -352,6 +381,14 @@ impl Guide {
             GuideKind::Panorama => [
                 Some(through_three(points[1], points[2], p).unwrap_or(line(h))),
                 Some(line(n)),
+                towards(c),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            GuideKind::VerticalPan => [
+                Some(through_three(points[1], points[2], p).unwrap_or(line(n))),
+                Some(line(h)),
                 towards(c),
             ]
             .into_iter()
@@ -410,6 +447,23 @@ impl Guide {
                 out.push((across(h), Weight::Strong));
                 out.push((across(n), Weight::Strong));
             }
+            GuideKind::Ruler => {
+                out.push((across(h), Weight::Strong));
+                // Marks along it, every fifth longer, as on a ruler.
+                let corners = corners(area);
+                let along: Vec<f32> = corners.iter().map(|&q| dot(sub(q, c), h)).collect();
+                let lo = along.iter().copied().fold(f32::MAX, f32::min);
+                let hi = along.iter().copied().fold(f32::MIN, f32::max);
+                let step = self.spacing.max(1.0);
+                let (first, last) = ((lo / step).floor() as i64, (hi / step).ceil() as i64);
+                if last - first <= 600 {
+                    for i in first..=last {
+                        let at = add(c, scale(h, i as f32 * step));
+                        let len = step * if i % 5 == 0 { 0.9 } else { 0.4 };
+                        out.push((vec![at, add(at, scale(n, len))], Weight::Faint));
+                    }
+                }
+            }
             GuideKind::Isometric => {
                 let (s, co) = self.iso_angle.to_radians().sin_cos();
                 let a = sub(scale(h, co), scale(n, s));
@@ -423,17 +477,30 @@ impl Guide {
                     }
                 }
             }
-            GuideKind::Panorama | GuideKind::Fisheye => {
+            GuideKind::Panorama | GuideKind::VerticalPan | GuideKind::Fisheye => {
                 let r = self.radius.max(1.0);
                 out.push((across(h), Weight::Strong));
                 let half = count / 2;
-                for i in 1..=half {
-                    let y = r * i as f32 / (half + 1) as f32 * 1.6;
-                    for y in [y, -y] {
-                        out.push((arc(c, h, n, r, y), Weight::Faint));
+                if self.kind != GuideKind::VerticalPan {
+                    for i in 1..=half {
+                        let y = r * i as f32 / (half + 1) as f32 * 1.6;
+                        for y in [y, -y] {
+                            out.push((arc(c, h, n, r, y), Weight::Faint));
+                        }
                     }
                 }
-                if self.kind == GuideKind::Fisheye {
+                if self.kind == GuideKind::VerticalPan {
+                    for i in 1..=half {
+                        let x = r * i as f32 / (half + 1) as f32 * 1.6;
+                        for x in [x, -x] {
+                            out.push((arc(c, n, scale(h, -1.0), r, x), Weight::Faint));
+                        }
+                    }
+                    let step = (area[2] - area[0]).max(area[3] - area[1]) / count as f32 * 2.0;
+                    for line in parallels(c, h, n, step, area, 64) {
+                        out.push((line, Weight::Faint));
+                    }
+                } else if self.kind == GuideKind::Fisheye {
                     out.push((across(n), Weight::Strong));
                     for i in 1..=half {
                         let x = r * i as f32 / (half + 1) as f32 * 1.6;
@@ -820,6 +887,32 @@ mod tests {
         for q in [vps[1], vps[2], p] {
             assert!(close(length(sub(q, centre)), radius, 0.5));
         }
+    }
+
+    #[test]
+    fn a_vertical_pan_curves_verticals_through_its_top_and_bottom_points() {
+        let g = Guide::new(GuideKind::VerticalPan, W, H, 1000.0);
+        let vps = g.vanishing_points(1000.0);
+        let p = [150.0, 120.0];
+        let Axis::Circle { centre, radius } = g.axes(p, 1000.0)[0] else {
+            panic!("the vertical family curves");
+        };
+        for q in [vps[1], vps[2], p] {
+            assert!(close(length(sub(q, centre)), radius, 0.5));
+        }
+    }
+
+    #[test]
+    fn a_ruler_keeps_lines_parallel_to_it() {
+        let g = Guide::new(GuideKind::Ruler, W, H, 1000.0);
+        let axes = g.axes([300.0, -40.0], 1000.0);
+        assert_eq!(axes.len(), 1);
+        let (h, _) = g.basis();
+        let t = axes[0].tangent([300.0, -40.0]);
+        assert!(close(dot(t, h).abs(), 1.0, 1e-5));
+        assert!(!g
+            .lines([-W / 2.0, -H / 2.0, W / 2.0, H / 2.0], 1000.0)
+            .is_empty());
     }
 
     #[test]
