@@ -232,6 +232,34 @@ fn brush_line(h: &mut Harness<'static, Rig>, a: (f32, f32), b: (f32, f32)) {
 }
 
 #[test]
+fn lasso_fills_on_the_move_event_before_lift() {
+    let mut h = rig();
+    let s = &mut h.state_mut().s;
+    s.tool = Tool::Brush;
+    s.lasso_fill = true;
+    s.brush.smoothing = 0.;
+    for (i, (x, y)) in [(-80., -80.), (80., -80.), (80., 80.), (-80., 80.)]
+        .into_iter()
+        .enumerate()
+    {
+        let p = h.state().canvas.to_screen(x, y);
+        h.input_mut().events.push(egui::Event::PointerMoved(p));
+        h.state_mut().samples.push(sample(
+            p,
+            if i == 0 { Phase::Down } else { Phase::Move },
+            1.,
+            PenTool::Pen,
+        ));
+        h.step();
+        if i >= 2 {
+            assert!(h.output().shapes.iter().any(|item|matches!(&item.shape,egui::Shape::Vec(parts)
+             if parts.iter().any(|part|matches!(part,egui::Shape::Mesh(m) if m.indices.len()==(i-1)*3 && m.vertices.iter().any(|v|v.pos.distance(p)<1.))))));
+            assert!(strokes(&h, 0).is_empty());
+        }
+    }
+}
+
+#[test]
 fn lasso_fill_closes_a_freehand_region_and_undoes() {
     let mut h = rig();
     let s = &mut h.state_mut().s;

@@ -175,6 +175,7 @@ struct Active {
     stroke: Stroke,
     spray_clock: Option<f64>,
     lasso: bool,
+    lasso_mesh: Option<symphony_vector::Mesh>,
     walls: Option<symphony_vector::shape::ColourWalls>,
     clipped_points: usize,
     blocked: bool,
@@ -201,6 +202,7 @@ impl Active {
                 return;
             }
             self.clipped_points = self.stroke.points.len();
+            self.lasso_mesh = None;
             self.stroke.texture = None;
             self.stroke.shape = vec![self.stroke.points.iter().map(|p| [p.x, p.y]).collect()];
             self.blocked = self.stroke.points.len() < 3;
@@ -2691,12 +2693,49 @@ pub fn ui(
             ));
         }
     }
-    if let Some(a) = state.active.as_mut() {
+    // Reserve the artwork's place below camera bars, but fill it only after
+    // this frame's pen samples arrive. Include the release frame while
+    // the committed artwork is still waiting for its first repaint.
+    let lasso_slot = (state.active.as_ref().is_some_and(|a| a.lasso)
+        || (s.tool == Tool::Brush && s.lasso_fill && !samples.is_empty()))
+    .then(|| painter.add(egui::Shape::Noop));
+    let show_lasso = |a: &mut Active, s: &Session| {
+        let Some(slot) = lasso_slot else { return };
+        let Some(back) = a.to_local.inverse() else {
+            return;
+        };
+        a.clip_colour(s, false);
+        let transform = view.compose(back);
+        let ink = colour(s, a.stroke.swatch);
+        let mut shapes = Vec::new();
+        let mesh = a.lasso_mesh.get_or_insert_with(|| {
+            symphony_vector::fill::fill_mesh(&a.stroke.shape, Affine::IDENTITY)
+        });
+        for m in std::iter::once(transform).chain(a.echoes.iter().map(|e| transform.compose(*e))) {
+            if mesh.indices.is_empty() {
+                let pts = a
+                    .stroke
+                    .points
+                    .iter()
+                    .map(|p| to_pos(m.apply(p.x, p.y)))
+                    .collect();
+                shapes.push(egui::Shape::line(pts, EStroke::new(1., ink)));
+            } else {
+                let mut fill = egui::Mesh::default();
+                for &[x, y] in &mesh.vertices {
+                    fill.colored_vertex(to_pos(m.apply(x, y)), ink);
+                }
+                fill.indices.clone_from(&mesh.indices);
+                shapes.push(egui::Shape::mesh(fill));
+            }
+        }
+        painter.set(slot, egui::Shape::Vec(shapes));
+    };
+    if let Some(a) = state.active.as_mut().filter(|a| !a.lasso) {
         // Deposit stationary spray at a fixed rate, independent of refresh rate.
-        if !a.lasso
-            && a.stroke
-                .texture
-                .is_some_and(|t| t.medium == symphony_core::stroke::Medium::Airbrush)
+        if a.stroke
+            .texture
+            .is_some_and(|t| t.medium == symphony_core::stroke::Medium::Airbrush)
         {
             let now = ui.input(|i| i.time);
             let clock = a.spray_clock.get_or_insert(now);
@@ -2718,7 +2757,7 @@ pub fn ui(
     if let Some(a) = state
         .active
         .as_mut()
-        .filter(|a| !a.blocked && a.stroke.kind != StrokeKind::Invisible)
+        .filter(|a| !a.lasso && !a.blocked && a.stroke.kind != StrokeKind::Invisible)
     {
         if let Some(back) = a.to_local.inverse() {
             let m = view.compose(back);
@@ -2998,6 +3037,7 @@ pub fn ui(
                     let k = size_unit(s, px) / scale_of(layer_world).max(1e-6);
                     state.active = Some(Active {
                         spray_clock: None,
+                        lasso_mesh: None,
                         lasso: s.lasso_fill && s.tool == Tool::Brush,
                         walls: (s.colour_inside_lines
                             && !(s.lasso_fill && s.tool == Tool::Brush)
@@ -3198,6 +3238,10 @@ pub fn ui(
                         let reach = 40.0 * a.min_step / 0.5;
                         s.close_gap(a.layer, a.frame, &a.stroke.points, reach);
                     } else {
+                        if a.lasso {
+                            show_lasso(&mut a, s);
+                            ui.ctx().request_repaint();
+                        }
                         // Pixel lines are stamped into the drawing's
                         // pixels; for vector lines the live image stands
                         // in until the committed stroke is stamped, so it
@@ -3211,6 +3255,10 @@ pub fn ui(
             }
             _ => {}
         }
+    }
+
+    if let Some(a) = state.active.as_mut().filter(|a| a.lasso) {
+        show_lasso(a, s);
     }
 
     // D10.4: an empty cell invites drawing. On the surround for contrast (D4.4).
