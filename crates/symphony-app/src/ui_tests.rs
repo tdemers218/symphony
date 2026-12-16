@@ -3876,3 +3876,54 @@ fn a_loop_carries_a_line_across_its_seam() {
     assert!(starts.iter().any(|x| (x - width).abs() < 1.0), "{starts:?}");
     assert!(starts.iter().any(|x| (x + width).abs() < 1.0), "{starts:?}");
 }
+
+#[test]
+fn erasing_with_a_mirror_erases_the_mirrored_line_too() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::Symmetry);
+    h.state_mut().s.doc.guides.snap = false;
+    brush_line(&mut h, (60.0, -100.0), (60.0, 100.0));
+    assert_eq!(strokes(&h, 0).len(), 2);
+    // Across the right-hand line only; the left one goes with it.
+    erase_line(&mut h, (20.0, 0.0), (100.0, 0.0));
+    let st = strokes(&h, 0);
+    let left_cut = st
+        .iter()
+        .filter(|s| s.points.iter().all(|p| p.x < 0.0))
+        .count();
+    assert_eq!(
+        left_cut,
+        2,
+        "the mirrored line is cut in two as well: {}",
+        st.len()
+    );
+}
+
+#[test]
+fn a_fill_and_its_mirror_undo_together() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::Symmetry);
+    h.state_mut().s.doc.guides.snap = false;
+    draw_square(&mut h, 40.0, -60.0, 140.0, 60.0);
+    h.state_mut().s.tool = Tool::Paint;
+    click(&mut h, 90.0, 0.0);
+    assert_eq!(fills(&h, 0).len(), 2);
+    h.state_mut().s.undo();
+    assert!(fills(&h, 0).is_empty());
+    assert_eq!(strokes(&h, 0).len(), 2);
+}
+
+#[test]
+fn a_picked_guide_direction_wins_over_the_closest() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::OnePoint);
+    // One point's directions: along the horizon, upright, to the point.
+    h.state_mut().s.guide_axis = Some(1);
+    brush_line(&mut h, (100.0, 200.0), (300.0, 230.0));
+    let st = strokes(&h, 0);
+    assert!(
+        st[0].points.iter().all(|p| (p.x - 100.0).abs() < 0.5),
+        "upright, as picked: {:?}",
+        st[0].points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()
+    );
+}

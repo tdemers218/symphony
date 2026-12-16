@@ -170,6 +170,7 @@ pub fn paint_pointer_axes(
     m: Affine,
     rect: Rect,
     at: Pos2,
+    choice: Option<usize>,
 ) {
     if !(guides.shown && guides.snap) {
         return;
@@ -177,9 +178,16 @@ pub fn paint_pointer_axes(
     let Some(p) = unscreen(m, at) else {
         return;
     };
-    let ink = Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(0.5));
     let reach = rect.size().length() / crate::views::guides::scale(m).max(1e-6);
-    for axis in guides.axes(p, focal) {
+    let axes = guides.axes(p, focal);
+    // The direction picked with the arrow keys is bold, the others faint.
+    let picked = choice.filter(|&i| i < axes.len());
+    for (i, axis) in axes.into_iter().enumerate() {
+        let ink = match picked {
+            Some(k) if k == i => Stroke::new(2.0, theme::ACCENT_SELECT),
+            Some(_) => Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(0.25)),
+            None => Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(0.5)),
+        };
         let pts: Vec<Pos2> = match axis {
             Axis::Line { through, dir } => {
                 let d = norm(dir);

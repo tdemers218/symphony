@@ -589,6 +589,9 @@ pub struct Session {
     pub line_sculpt: LineSculpt,
     pub point_reduction: f32,
     pub show_selected_points: bool,
+    /// The guide direction lines follow, picked with the arrow keys as in
+    /// Harmony (its place among the directions); `None`: the closest.
+    pub guide_axis: Option<usize>,
     pub cutter_mode: bool,
     pub line_points: Vec<(Id, usize)>,
     /// Lines pushed during the current drag, slimmed again on release.
@@ -748,6 +751,7 @@ impl Session {
             line_sculpt: LineSculpt::Push,
             point_reduction: 1.0,
             show_selected_points: false,
+            guide_axis: None,
             cutter_mode: false,
             line_points: Vec::new(),
             line_touched: Vec::new(),

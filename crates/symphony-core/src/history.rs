@@ -806,6 +806,30 @@ impl History {
         self.trim();
     }
 
+    /// How many steps can be undone.
+    pub fn steps(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Join the last `count` undo steps into one called `name`: a fill
+    /// and the copies a symmetry guide makes of it undo together.
+    pub fn join_last(&mut self, count: usize, name: &str) {
+        if count < 2 || self.undo.len() < count {
+            return;
+        }
+        let start = self.undo.len() - count;
+        let mut edits = Vec::new();
+        for step in self.undo.drain(start..) {
+            self.bytes = self.bytes.saturating_sub(step.bytes());
+            edits.extend(step.edits);
+        }
+        self.push(Step {
+            name: name.into(),
+            edits,
+            open: None,
+        });
+    }
+
     /// Drop the oldest steps until within the step limit and memory budget
     /// (always keeping the newest).
     fn trim(&mut self) {

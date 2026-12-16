@@ -291,7 +291,9 @@ lines on straight guides.
 
 **Symmetry**, **Pattern** and **360° loop** copy each line you draw with
 the Brush, Pencil or Line tool while they're shown. The copies show as
-you draw, and the line and its copies undo in one step. **Copy lines**
+you draw, and the line and its copies undo in one step. The **Eraser**
+erases the copies too, and the **Paint** tool fills them, one undo step
+with its fill. **Copy lines**
 in the guide's settings turns copying off and keeps the guide.
 
 - **Symmetry**: **Mirror** picks **Across** (left to right), **Down**,
@@ -321,7 +323,9 @@ search "Snap lines to guides"), lines from the **Brush**, **Pencil** and
 **Line** tools follow the guide direction closest to the way they start:
 toward a vanishing point, along the horizon, upright, or around a
 curve. Faint dashed lines through the pointer show the directions on
-offer. Turn it off, or search "Draw freely over guides", to draw freely
+offer. To pick one yourself, as in Harmony, press `←` or `→`: the
+picked direction turns bold and every line follows it. Pressing past the
+last goes back to the closest. Turn it off, or search "Draw freely over guides", to draw freely
 over them. **Show guides** shows or hides them all (search "Hide
 guides").
 

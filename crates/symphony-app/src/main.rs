@@ -2522,6 +2522,43 @@ impl SymphonyApp {
                 ctx.request_repaint();
             }
         }
+        // Drawing along guides: Left and Right pick which guide direction
+        // lines follow, as in Harmony; past the last, the closest again.
+        let guiding = matches!(self.s.tool, Tool::Brush | Tool::Pencil | Tool::Line)
+            && self.s.doc.guides.visible()
+            && self.s.doc.guides.snap
+            && self.s.edited_chart().is_none();
+        if guiding && (!symphony || canvas) && !control_focused {
+            use egui::{Key, Modifiers};
+            let (left, right) = ctx.input_mut(|i| {
+                (
+                    i.consume_key(Modifiers::NONE, Key::ArrowLeft),
+                    i.consume_key(Modifiers::NONE, Key::ArrowRight),
+                )
+            });
+            if left || right {
+                // How many directions a line has, away from the points.
+                let (w, h) = (
+                    self.s.doc.settings.width as f32,
+                    self.s.doc.settings.height as f32,
+                );
+                let n = self
+                    .s
+                    .doc
+                    .guides
+                    .axes([0.31 * w, 0.23 * h], self.s.guide_focal())
+                    .len();
+                self.s.guide_axis = match (self.s.guide_axis, right) {
+                    (None, true) => (n > 0).then_some(0),
+                    (None, false) => n.checked_sub(1),
+                    (Some(i), true) => Some(i + 1).filter(|&j| j < n),
+                    (Some(i), false) => i.checked_sub(1),
+                };
+                ctx.request_repaint();
+            }
+        } else if self.s.guide_axis.is_some() && !guiding {
+            self.s.guide_axis = None;
+        }
         // Arrows nudge the edited Smart Chart's point on this frame (Shift:
         // 10), as they nudge a posed bone.
         if self.s.edited_chart().is_some() && (!symphony || canvas) && !control_focused {

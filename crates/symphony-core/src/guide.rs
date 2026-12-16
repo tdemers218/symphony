@@ -1017,6 +1017,15 @@ impl Guides {
         all
     }
 
+    /// The axis a line from `start` follows: the `choice`-th direction
+    /// there when the artist picked one (Harmony's arrow keys), otherwise
+    /// the one closest to where it's heading.
+    pub fn axis_at(&self, start: P, to: P, focal: f32, choice: Option<usize>) -> Option<Axis> {
+        choice
+            .and_then(|i| self.axes(start, focal).get(i).copied())
+            .or_else(|| self.pick_axis(start, to, focal))
+    }
+
     /// The axis a line from `start` heading to `to` follows: the one
     /// closest in direction.
     pub fn pick_axis(&self, start: P, to: P, focal: f32) -> Option<Axis> {
