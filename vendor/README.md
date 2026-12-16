@@ -10,7 +10,9 @@ From crates.io. Symphony's changes, marked `// Symphony:` in the code:
 
 - `src/widgets/dock_area/` tracks a 160 ms edge hover in transient state.
   The receiving leaf resizes its child UI for a reversible split preview.
-  Hit testing keeps the original bounds until release.
+  Hit testing keeps the original bounds until release. Outside the tab
+  strip the dragged view renders once in a foreground UI with its original
+  widget IDs. A lone floating source retains capture with no visible frame.
 - `src/widgets/tab_viewer.rs` and `src/widgets/dock_area/show/mod.rs`:
   `on_tab_move` reports a committed drop or Eject before the source leaf
   is removed. Symphony animates the moved view, including single-tab

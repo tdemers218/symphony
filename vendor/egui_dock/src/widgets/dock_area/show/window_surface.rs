@@ -129,6 +129,19 @@ impl<Tab> DockArea<'_, Tab> {
                 self.render_nodes(ui, tab_viewer, state, surf_index, fade_style);
             }
         });
+        // Retain pointer capture on the original window but paint no shell
+        // behind the single live panel. Multi-tab windows stay in place.
+        if tab_count == 1 && state.live.is_some_and(|src| src.surface == surf_index)
+            && let Some(window) = &shown
+        {
+            ui.ctx().graphics_mut(|g| {
+                let list = g.entry(window.response.layer_id);
+                for i in 0..list.next_idx().0 {
+                    list.reset_shape(egui::layers::ShapeIdx(i));
+                }
+            });
+            return;
+        }
         if let (Some(shown), Some(slot), Some(backdrop)) =
             (shown, backdrop_slot, self.window_backdrop)
         {

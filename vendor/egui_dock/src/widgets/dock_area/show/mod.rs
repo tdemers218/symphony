@@ -152,6 +152,13 @@ impl<Tab> DockArea<'_, Tab> {
                 if !reorder && let Ok(leaf) = self.dock_state.leaf(source.node_path()) {
                     tab_viewer.on_tab_move(ui.ctx(), &leaf.tabs[source.tab.0], state.lifted.unwrap_or(leaf.rect()));
                 }
+                let destination = match (destination, state.lifted) {
+                    (TabDestination::Window(mut rect), Some(panel)) if state.live.is_some() => {
+                        rect = Rect::from_min_size(panel.min, rect.size());
+                        TabDestination::Window(rect)
+                    }
+                    (other, _) => other,
+                };
                 self.dock_state.move_tab(source, destination);
                 // unhide tab bar on the source leaf when a tab is dragged out
                 if self.hidable_tab_bars

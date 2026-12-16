@@ -1,8 +1,8 @@
 use std::ops::BitOrAssign;
 
 use egui::{
-    Context, Id, LayerId, NumExt, Order, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2,
-    emath::{GuiRounding, inverse_lerp},
+    Context, Id, LayerId, Order, Painter, Pos2, Rect, Stroke, StrokeKind, Ui, Vec2,
+    emath::{inverse_lerp},
     vec2,
 };
 
@@ -97,7 +97,7 @@ fn button_ui(
 ) -> bool {
     let visuals = &style.overlay;
     let button_stroke = Stroke::new(1.0_f32, visuals.button_color);
-    let painter = make_overlay_painter(ui);
+    let painter = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, Id::unique("dock-icons")));
     // Symphony: rounded drop targets with a glass fill, to match the
     // glass-lite look.
     let outer = rect.width() * 0.18;
@@ -210,7 +210,7 @@ impl DragDropState {
         style: &Style,
         allowed_splits: AllowedSplits,
         windows_allowed: bool,
-        window_bounds: Rect,
+        _window_bounds: Rect,
     ) -> Option<TabDestination> {
         assert!(!self.is_on_title_bar());
 
@@ -334,11 +334,6 @@ impl DragDropState {
             (true, _) => LockState::SoftLock,
         };
         self.update_lock(target_lock_state, style, ui.ctx());
-        if let Some(TabDestination::Window(rect)) = destination {
-            let rect = self.window_preview_rect(rect);
-            let rect_bounded = constrain_rect_to_area(ui, rect, window_bounds);
-            draw_window_rect(rect_bounded, ui, style);
-        }
         destination
     }
 
@@ -348,7 +343,7 @@ impl DragDropState {
         style: &Style,
         allowed_splits: AllowedSplits,
         windows_allowed: bool,
-        window_bounds: Rect,
+        _window_bounds: Rect,
     ) -> Option<TabDestination> {
         // If windows are not allowed, any hover over a window is immediately disallowed.
         if !windows_allowed && self.hover.dst.surface_address() != SurfaceIndex::main() {
@@ -447,11 +442,7 @@ impl DragDropState {
 
         // Draw the overlay
         match final_result {
-            Some(TabDestination::Window(rect)) => {
-                let rect = self.window_preview_rect(rect);
-                let rect_bounded = constrain_rect_to_area(ui, rect, window_bounds);
-                draw_window_rect(rect_bounded, ui, style);
-            }
+            Some(TabDestination::Window(_)) => {}
             Some(_) => {
                 draw_drop_rect(hover_rect.intersect(overlay_rect), ui, style);
             }
@@ -504,13 +495,6 @@ impl DragDropState {
         }
     }
 
-    fn window_preview_rect(&self, rect: Rect) -> Rect {
-        if self.drag.src.surface_address() == SurfaceIndex::main() {
-            Rect::from_min_size(rect.min, rect.size() * 0.8)
-        } else {
-            rect
-        }
-    }
 }
 
 #[inline(always)]
@@ -528,48 +512,4 @@ fn draw_drop_rect(rect: Rect, ui: &Ui, style: &Style) {
     let painter = make_overlay_painter(ui);
     // Symphony: rounded drop area.
     painter.rect_filled(rect, 8.0, style.overlay.selection_color);
-}
-
-// Draws a stroked rect describing where a tab will be dropped.
-#[inline(always)]
-fn draw_window_rect(rect: Rect, ui: &Ui, style: &Style) {
-    let painter = make_overlay_painter(ui);
-    painter.rect_stroke(
-        rect,
-        0.0,
-        Stroke::new(
-            style.overlay.selection_stroke_width,
-            style.overlay.selection_color,
-        ),
-        StrokeKind::Inside,
-    );
-}
-
-/// An adapted version of the [`egui::Area`]s code for restricting an area rect to a bound.
-fn constrain_rect_to_area(ui: &Ui, rect: Rect, mut bounds: Rect) -> Rect {
-    if rect.width() > bounds.width() {
-        // Allow overlapping side bars.
-        let screen_rect = ui.ctx().content_rect();
-        (bounds.min.x, bounds.max.x) = (screen_rect.min.x, screen_rect.max.x);
-    }
-    if rect.height() > bounds.height() {
-        // Allow overlapping top/bottom bars:
-        let screen_rect = ui.ctx().content_rect();
-        (bounds.min.y, bounds.max.y) = (screen_rect.min.y, screen_rect.max.y);
-    }
-
-    let mut pos = rect.min;
-
-    // Constrain to screen, unless window is too large to fit:
-    let margin_x = (rect.width() - bounds.width()).at_least(0.0);
-    let margin_y = (rect.height() - bounds.height()).at_least(0.0);
-
-    pos.x = pos.x.at_most(bounds.right() + margin_x - rect.width()); // move left if needed
-    pos.x = pos.x.at_least(bounds.left() - margin_x); // move right if needed
-    pos.y = pos.y.at_most(bounds.bottom() + margin_y - rect.height()); // move right if needed
-    pos.y = pos.y.at_least(bounds.top() - margin_y); // move down if needed
-
-    pos = pos.round_to_pixels(ui.painter().pixels_per_point());
-
-    Rect::from_min_size(pos, rect.size())
 }

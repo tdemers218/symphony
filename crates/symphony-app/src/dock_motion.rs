@@ -125,19 +125,22 @@ pub fn paint(ctx: &Context, ws: Workspace, layout: &egui_dock::DockState<View>) 
         landing.from.min.lerp(to.min, p),
         landing.from.max.lerp(to.max, p),
     );
+    let offset = rect.min - to.min;
+    if offset.length_sq() < 0.01 {
+        return;
+    }
     let painter = ctx
         .layer_painter(egui::LayerId::new(egui::Order::Foreground, id()))
         .with_clip_rect(crate::floating_window_bounds(ctx));
     let fade = 1. - t * t;
     let cover = (1. - t / 0.85).clamp(0., 1.);
-    // Keep controls legible while crossing another pane. Dissolve the
-    // travelling header once it meets the real tab, avoiding a double title.
-    let surface = (cover * 3.5).min(1.);
-    let alpha = if span.is_some() {
-        0.96 * surface
-    } else {
-        0.35 * cover
+    // The destination tab already owns the title on release. Only carry
+    // the body to it, with no second caption or empty travelling outline.
+    let Some(span) = span else {
+        return;
     };
+    let surface = (cover * 3.5).min(1.);
+    let alpha = 0.98 * surface;
     painter.rect(
         rect,
         theme::GLASS_RADIUS,
@@ -145,28 +148,8 @@ pub fn paint(ctx: &Context, ws: Workspace, layout: &egui_dock::DockState<View>) 
         egui::Stroke::new(1.5, theme::ACCENT_SELECT.gamma_multiply(0.75 * fade)),
         egui::StrokeKind::Inside,
     );
-    if cover > 0. {
-        painter.with_clip_rect(rect.shrink(4.)).text(
-            rect.min + egui::vec2(12., 15.),
-            egui::Align2::LEFT_CENTER,
-            landing.view.title(),
-            theme::body(),
-            theme::TEXT_PRIMARY.gamma_multiply(if span.is_some() {
-                surface * surface
-            } else {
-                cover
-            }),
-        );
-    }
     // Transfer only this tab's paint commands. No second UI pass, texture
     // capture or event surface. Keep clips inside the moving glass.
-    let Some(span) = span else {
-        return;
-    };
-    let offset = rect.min - to.min;
-    if offset.length_sq() < 0.01 {
-        return;
-    }
     let clip = rect.shrink(2.).intersect(painter.clip_rect());
     ctx.graphics_mut(|g| {
         let list = g.entry(span.layer);
@@ -199,6 +182,7 @@ mod tests {
         handle: Option<Rect>,
         camera: Option<Rect>,
         moved: usize,
+        colour_body: Option<Rect>,
         landing: Option<(View, Rect)>,
     }
     impl TabViewer for Viewer {
@@ -222,6 +206,12 @@ mod tests {
             start(ctx, Workspace::Default, *v, from);
         }
         fn ui(&mut self, ui: &mut egui::Ui, v: &mut View) {
+            if *v == View::Colour {
+                assert!(
+                    self.colour_body.replace(ui.max_rect()).is_none(),
+                    "duplicate colour view"
+                );
+            }
             body(ui, Workspace::Default, *v, |ui| {
                 ui.label(v.title());
             });
@@ -236,6 +226,7 @@ mod tests {
             .with_accessibility_check(false)
             .build_ui_state(
                 |ui, (dock, viewer)| {
+                    viewer.colour_body = None;
                     DockArea::new(dock)
                         .style(theme::dock_style(ui.style()))
                         .show_inside(ui, viewer);
@@ -288,6 +279,7 @@ mod tests {
                             if motion::enabled(ui.ctx()) != animated {
                                 theme::set_motion(ui.ctx(), animated);
                             }
+                            viewer.colour_body = None;
                             DockArea::new(dock)
                                 .style(theme::dock_style(ui.style()))
                                 .show_inside(ui, viewer);
@@ -358,6 +350,9 @@ mod tests {
                 h.run_steps(24);
                 assert_eq!(width(&h.state().0) < 550., split);
                 assert_eq!(h.state().1.moved, 0);
+                let moving = h.state().1.colour_body.unwrap();
+                assert!(moving.left() > source.right(), "{moving:?}");
+                assert!(moving.top() > target.y && moving.top() - target.y < 50.);
                 h.input_mut().events.push(button(target, false));
                 h.run_steps(2);
                 let (dock, viewer) = h.state();
@@ -376,7 +371,8 @@ mod tests {
                     let (view, from) = viewer.landing.unwrap();
                     assert_eq!(view, View::Colour);
                     assert!(from.contains(target), "{from:?} at {target:?}");
-                    assert!(from.width() < source.width());
+                    assert_eq!(from.size(), source.size());
+                    assert_ne!(from.min, source.min);
                 } else {
                     assert!(viewer.landing.is_none());
                 }

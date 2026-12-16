@@ -11,6 +11,7 @@ pub(super) struct State {
     pub preview: Option<(NodePath, crate::Split)>,
     pub tab_slot: Option<(NodePath, usize)>,
     pub tab_width: f32,
+    pub live: Option<crate::TabPath>,
     pub lifted: Option<egui::Rect>,
     pub drag_start: Option<Pos2>,
     pub last_hover_pos: Option<Pos2>,
@@ -34,6 +35,7 @@ impl State {
         self.edge_hover = None;
         self.preview = None;
         self.tab_slot = None;
+        self.live = None;
         self.lifted = None;
         self.tab_width = 0.;
         self.dnd = None;

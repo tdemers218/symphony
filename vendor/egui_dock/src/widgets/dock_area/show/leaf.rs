@@ -516,15 +516,39 @@ impl<Tab> DockArea<'_, Tab> {
                         self.tab_hover_rect = Some((r, tab_index));
                     }
                     state.tab_width = r.width() + tab_style.spacing;
-                    let scale = 1.08;
-                    let transform = TSTransform::new(delta + r.center().to_vec2() * (1. - scale), scale);
-                    state.lifted = Some(transform * r);
-                    let visuals = tabs_ui.visuals();
-                    painter.set(backing, Shape::Rect(egui::epaint::RectShape::new(
-                        r.expand(2.), 8., visuals.window_fill(),
-                        Stroke::new(1., visuals.selection.stroke.color), StrokeKind::Inside,
-                    )));
-                    tabs_ui.ctx().transform_layer_shapes(layer_id, transform);
+                    // Symphony: keep a small lifted label only within the strip.
+                    // Outside it the actual view follows the pointer instead.
+                    let pointer = state.last_hover_pos.unwrap_or(r.center() + delta);
+                    let panel = self.dock_state[path].rect().unwrap();
+                    let single = !path.surface.is_main() && self.dock_state[path.surface].num_tabs() == 1;
+                    let in_strip = !single && tabbar_outer_rect.expand(5.).contains(pointer);
+                    if in_strip {
+                        state.live = None;
+                        let scale = 1.08;
+                        let transform = TSTransform::new(delta + r.center().to_vec2() * (1. - scale), scale);
+                        state.lifted = Some(transform * r);
+                        let visuals = tabs_ui.visuals();
+                        painter.set(backing, Shape::Rect(egui::epaint::RectShape::new(
+                            r.expand(2.), 8., visuals.window_fill(),
+                            Stroke::new(1., visuals.selection.stroke.color), StrokeKind::Inside,
+                        )));
+                        tabs_ui.ctx().transform_layer_shapes(layer_id, transform);
+                    } else {
+                        state.live = Some((path, tab_index).into());
+                        let bounds = self.window_bounds.unwrap();
+                        let size = (panel.size() * if path.surface.is_main() { 0.8 } else { 1. })
+                            .min(bounds.size());
+                        let anchor = if single { state.drag_start.unwrap() - panel.min }
+                            else { vec2(r.width() * 0.5, r.height() * 0.5) };
+                        let pos = (pointer - anchor).max(bounds.min).min(bounds.max - size);
+                        state.lifted = Some(Rect::from_min_size(pos, size));
+                        tabs_ui.ctx().graphics_mut(|g| {
+                            let list = g.entry(layer_id);
+                            for n in backing.0..list.next_idx().0 {
+                                list.reset_shape(egui::layers::ShapeIdx(n));
+                            }
+                        });
+                    }
                 }
 
                 (response, title_id)
@@ -1462,6 +1486,7 @@ impl<Tab> DockArea<'_, Tab> {
         let (body_rect, _body_response) =
             ui.allocate_exact_size(ui.available_size_before_wrap(), Sense::hover());
 
+        let lone_window = !path.surface.is_main() && self.dock_state[path.surface].num_tabs() == 1;
         let leaf = self
             .dock_state
             .leaf_mut(path)
@@ -1473,7 +1498,29 @@ impl<Tab> DockArea<'_, Tab> {
             active,
             ..
         } = leaf;
-        if !collapsed && let Some(tab) = tabs.get_mut(active.0) {
+        // Render the moving tab once, with its normal widget IDs and scroll state.
+        let live = state.live.filter(|src| src.node_path() == path);
+        let shown = live.map_or(active.0, |src| src.tab.0);
+        let single = live.is_some() && lone_window;
+        if !collapsed && let Some(tab) = tabs.get_mut(shown) {
+            let mut moving;
+            let (ui, body_rect, fade) = if let Some(panel) = live.and(state.lifted) {
+                let layer = LayerId::new(Order::Foreground, self.id.with("live-panel"));
+                moving = Ui::new(ui.ctx().clone(), self.id.with("live-header"),
+                    UiBuilder::new().layer_id(layer).max_rect(panel));
+                moving.set_clip_rect(panel);
+                let visuals = moving.visuals();
+                moving.painter().rect(panel, 11., visuals.window_fill().to_opaque(),
+                    visuals.window_stroke(), StrokeKind::Inside);
+                let title = tab_viewer.title(tab);
+                let height = self.style.as_ref().unwrap().tab_bar.height;
+                moving.painter().text(panel.left_top() + vec2(12., height * 0.5),
+                    Align2::LEFT_CENTER, title.text(), TextStyle::Body.resolve(moving.style()),
+                    visuals.text_color());
+                let mut body = panel.shrink(3.);
+                body.min.y = (panel.top() + height).min(body.max.y);
+                (&mut moving, body, None)
+            } else { (&mut *ui, body_rect, fade) };
             if *viewport != body_rect {
                 *viewport = body_rect;
                 tab_viewer.on_rect_changed(tab);
@@ -1547,6 +1594,7 @@ impl<Tab> DockArea<'_, Tab> {
             });
         }
 
+        if single { return; }
         // change hover destination
         if let Some(pointer) = state.last_hover_pos {
             // Prevent borrow checker issues.
