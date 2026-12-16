@@ -592,6 +592,9 @@ pub struct Session {
     /// The guide direction lines follow, picked with the arrow keys as in
     /// Harmony (its place among the directions); `None`: the closest.
     pub guide_axis: Option<usize>,
+    /// Finding a vanishing point from a sketch: the edges dragged so far
+    /// (guide units). `None`: not finding one.
+    pub guide_find: Option<Vec<[[f32; 2]; 2]>>,
     pub cutter_mode: bool,
     pub line_points: Vec<(Id, usize)>,
     /// Lines pushed during the current drag, slimmed again on release.
@@ -752,6 +755,7 @@ impl Session {
             point_reduction: 1.0,
             show_selected_points: false,
             guide_axis: None,
+            guide_find: None,
             cutter_mode: false,
             line_points: Vec::new(),
             line_touched: Vec::new(),

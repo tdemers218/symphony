@@ -303,6 +303,10 @@ pub fn edit(
         hint(painter, rect, text);
         return false;
     };
+    if s.guide_find.is_some() {
+        find_point(ui, response, painter, s, m, rect, focal);
+        return true;
+    }
     let locked = s.doc.guides.locked || !s.doc.guides.shown;
 
     // Handles on the canvas, and markers at the edge for points off it.
@@ -341,7 +345,15 @@ pub fn edit(
 
     if !locked {
         if response.drag_started_by(egui::PointerButton::Primary) {
-            if let (Some((handle, gain)), Some(q)) = (hovered, pointer) {
+            // A drag starts once the pointer has moved a little: pick the
+            // handle, and measure the move, from where the button went down.
+            let pressed = ui.input(|i| i.pointer.press_origin()).or(pointer);
+            let picked = pressed.and_then(|q| {
+                near(q)
+                    .map(|(h, _, gain)| (h, gain))
+                    .or_else(|| on_horizon(q).then_some((Handle::Horizon, 1.0)))
+            });
+            if let (Some((handle, gain)), Some(q)) = (picked, pressed) {
                 if let Some(grab) = unscreen(m, q) {
                     drag = Some(Drag {
                         handle,
@@ -353,13 +365,14 @@ pub fn edit(
                 }
             }
         }
-        if let (Some(d), Some(q)) = (drag.as_ref(), response.interact_pointer_pos()) {
-            if primary_down {
-                if let Some(p) = unscreen(m, q) {
-                    let moved = drag_to(&d.start, d.handle, d.grab, p, d.gain, focal, shift);
-                    if let Some(cur) = s.doc.guides.current_mut() {
-                        *cur = moved;
-                    }
+        // Follow the pointer to where it is, also on the frame the button
+        // comes up: a move and a release can arrive together.
+        let latest = ui.input(|i| i.pointer.latest_pos());
+        if let (Some(d), Some(q)) = (drag.as_ref(), latest) {
+            if let Some(p) = unscreen(m, q) {
+                let moved = drag_to(&d.start, d.handle, d.grab, p, d.gain, focal, shift);
+                if let Some(cur) = s.doc.guides.current_mut() {
+                    *cur = moved;
                 }
             }
         }
@@ -481,6 +494,105 @@ pub fn edit(
         None => d.remove::<Drag>(id),
     });
     drag.is_some() || hovered.is_some()
+}
+
+/// Finding a vanishing point from a sketch: drag along two edges that
+/// run toward it, and the nearest point moves to where they meet.
+fn find_point(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    painter: &egui::Painter,
+    s: &mut Session,
+    m: Affine,
+    rect: Rect,
+    focal: f32,
+) {
+    let id = response.id.with("guide-find-line");
+    let mut lines = s.guide_find.clone().unwrap_or_default();
+    let mut current: Option<[P; 2]> = ui.data(|d| d.get_temp(id));
+    let (primary_down, escape) =
+        ui.input(|i| (i.pointer.primary_down(), i.key_pressed(egui::Key::Escape)));
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    if escape {
+        s.guide_find = None;
+        ui.data_mut(|d| d.remove::<[P; 2]>(id));
+        return;
+    }
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        let pressed = ui.input(|i| i.pointer.press_origin());
+        if let Some(p) = pressed
+            .or(response.interact_pointer_pos())
+            .and_then(|q| unscreen(m, q))
+        {
+            current = Some([p, p]);
+        }
+    }
+    let latest = ui.input(|i| i.pointer.latest_pos());
+    if let (Some(c), Some(q)) = (current.as_mut(), latest) {
+        if let Some(p) = unscreen(m, q) {
+            c[1] = p;
+        }
+    }
+    if !primary_down {
+        if let Some(c) = current.take() {
+            let long = screen(m, c[0]).distance(screen(m, c[1])) > 12.0;
+            if long {
+                lines.push(c);
+            }
+        }
+    }
+    // The edges, and where they run past the canvas, dashed.
+    let ink = theme::ACCENT_SELECT;
+    let reach = rect.size().length() / scale(m).max(1e-6);
+    for l in lines.iter().chain(current.iter()) {
+        painter.line_segment([screen(m, l[0]), screen(m, l[1])], Stroke::new(2.0, ink));
+        let d = norm(sub(l[1], l[0]));
+        let far = |k: f32| screen(m, [l[0][0] + d[0] * k, l[0][1] + d[1] * k]);
+        painter.add(egui::Shape::dashed_line(
+            &[far(-reach), far(reach)],
+            Stroke::new(1.0, ink.gamma_multiply(0.6)),
+            5.0,
+            4.0,
+        ));
+    }
+    if lines.len() >= 2 {
+        match guide::meet(lines[0], lines[1]) {
+            Some(at) => {
+                let mut guides = s.doc.guides.clone();
+                if let Some(g) = guides.current_mut() {
+                    g.place_point(at, focal);
+                }
+                s.set_guides(guides, false);
+                s.guide_find = None;
+            }
+            None => {
+                // Parallel on the page: they never meet. Try again.
+                lines.clear();
+                s.guide_find = Some(lines);
+                hint(
+                    painter,
+                    rect,
+                    "Those edges are parallel on the page. Drag two that close in.",
+                );
+                ui.data_mut(|d| d.remove::<[P; 2]>(id));
+                return;
+            }
+        }
+    } else {
+        let text = if lines.is_empty() {
+            "Drag along an edge in your sketch that runs toward the point (1 of 2)   Esc: cancel"
+        } else {
+            "Now a second edge running toward the same point (2 of 2)   Esc: cancel"
+        };
+        hint(painter, rect, text);
+        s.guide_find = Some(lines);
+    }
+    ui.data_mut(|d| match current {
+        Some(c) => {
+            d.insert_temp(id, c);
+        }
+        None => d.remove::<[P; 2]>(id),
+    });
 }
 
 fn hint(painter: &egui::Painter, rect: Rect, text: &str) {
@@ -799,6 +911,20 @@ fn guide_settings(
     s: &mut Session,
 ) {
     form::heading(ui, "This guide");
+    if matches!(
+        g.kind,
+        GuideKind::OnePoint | GuideKind::TwoPoint | GuideKind::ThreePoint
+    ) {
+        let mut finding = s.guide_find.is_some();
+        form::actions(ui, |ui| {
+            widgets::toggle_button(ui, &mut finding, "Find a point from lines").on_hover_text(
+                "Drag along two edges in your sketch that run toward a vanishing point; the nearest point moves to where they meet.",
+            );
+        });
+        if finding != s.guide_find.is_some() {
+            s.guide_find = finding.then(Vec::new);
+        }
+    }
     let mut kind = g.kind;
     form::row(ui, "Type", Some(g.kind.about()), |ui| {
         egui::ComboBox::from_id_salt("guide-kind")

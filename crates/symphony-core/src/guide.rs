@@ -482,6 +482,58 @@ impl Guide {
         self.third = third;
     }
 
+    /// Put the vanishing point nearest `at` there: two edges of a sketch
+    /// that run parallel meet at it. The horizon moves to pass through it
+    /// (staying at its angle), and the other points stay where they are
+    /// unless the guide keeps square corners for the lens.
+    pub fn place_point(&mut self, at: P, focal: f32) {
+        let vps = self.vanishing_points(focal);
+        let Some((i, _)) = vps
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| (i, length(sub(v, at))))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+        else {
+            return;
+        };
+        let (h, n) = self.basis();
+        let (l, r, third) = self.resolved(focal);
+        let d = sub(at, self.origin);
+        match (self.kind, i) {
+            (GuideKind::OnePoint, _) => self.origin = at,
+            (GuideKind::TwoPoint | GuideKind::ThreePoint, 0 | 1) => {
+                // The horizon moves to the point; the side points keep
+                // their places along it.
+                let up = dot(d, n);
+                self.origin = add(self.origin, scale(n, up));
+                let t = dot(d, h);
+                let t = if t.abs() < 1.0 { t.signum() } else { t };
+                let follow = self.follow_lens && self.kind == GuideKind::TwoPoint;
+                if i == 0 {
+                    self.left = t;
+                    self.right = r;
+                } else {
+                    self.right = t;
+                    self.left = if follow { -focal * focal / t } else { l };
+                }
+                // The third point stays put on the page.
+                self.third = third - up;
+            }
+            (GuideKind::ThreePoint, _) => {
+                // Slide the centre along the horizon under the point, and
+                // keep the side points where they are.
+                let along = dot(d, h);
+                self.origin = add(self.origin, scale(h, along));
+                self.left = l - along;
+                self.right = r - along;
+                let v = dot(d, n);
+                self.third = if v.abs() < 1.0 { v.signum() } else { v };
+                self.follow_lens = false;
+            }
+            _ => {}
+        }
+    }
+
     /// The lens, as a focal distance in stage units, that this guide's
     /// points describe: two side points seen from the centre of vision
     /// make a square corner for exactly one lens.
@@ -1038,6 +1090,19 @@ impl Guides {
     }
 }
 
+/// Where two lines (each through two points) meet, if they aren't
+/// parallel.
+pub fn meet(a: [P; 2], b: [P; 2]) -> Option<P> {
+    let r = sub(a[1], a[0]);
+    let s = sub(b[1], b[0]);
+    let den = r[0] * s[1] - r[1] * s[0];
+    if den.abs() < 1e-6 * length(r) * length(s) {
+        return None;
+    }
+    let t = ((b[0][0] - a[0][0]) * s[1] - (b[0][1] - a[0][1]) * s[0]) / den;
+    Some(add(a[0], scale(r, t)))
+}
+
 /// A lens's focal distance in stage units: the stage `width` seen across
 /// a horizontal field of view of `fov` degrees.
 pub fn focal_of_fov(width: f32, fov: f32) -> f32 {
@@ -1415,6 +1480,30 @@ mod tests {
             guides.echoes([-W / 2.0, -H / 2.0, W / 2.0, H / 2.0]).len(),
             2 * 9 - 1
         );
+    }
+
+    #[test]
+    fn two_sketched_edges_place_the_nearest_point() {
+        let mut g = Guide::new(GuideKind::TwoPoint, W, H, 1000.0);
+        g.follow_lens = false;
+        let right = g.vanishing_points(1000.0)[1];
+        let edges = [[0.0, 300.0], [600.0, 0.0]];
+        let other = [[0.0, -200.0], [600.0, -50.0]];
+        let at = meet(edges, other).unwrap();
+        assert!(
+            close(at[0], 2000.0 / 3.0, 0.5) && close(at[1], -100.0 / 3.0, 0.5),
+            "{at:?}"
+        );
+        let left = g.vanishing_points(1000.0)[0];
+        g.place_point(at, 1000.0);
+        let vps = g.vanishing_points(1000.0);
+        assert!(close(vps[1][0], at[0], 0.5) && close(vps[1][1], at[1], 0.5));
+        assert_eq!(g.angle, 0.0, "the horizon stays level");
+        assert!(
+            close(vps[0][0], left[0], 0.5),
+            "the left point keeps its place along it"
+        );
+        assert!(right != vps[1]);
     }
 
     #[test]

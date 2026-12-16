@@ -271,6 +271,13 @@ With the Guides tool, drag on the canvas:
 - **An arrow at the canvas's edge** stands for a point beyond it. Drag the
   arrow to move that point, without zooming out to find it.
 
+**Find a point from lines** (one, two and three points) lines a guide
+up with a sketch or a photo: click it in Tool Properties, then drag
+along two edges in your drawing that run toward the same vanishing
+point, such as the top and bottom of a window. The nearest point moves
+to where they meet, the horizon follows it, and one undo puts it back.
+`Esc` stops.
+
 **Lock points** keeps a stray click from moving a guide.
 
 ### Perspective that matches the Camera

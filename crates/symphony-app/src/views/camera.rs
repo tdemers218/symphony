@@ -3059,6 +3059,10 @@ pub fn ui(
     let guide_view = super::guides::view_of(view, state.framing);
     let guide_focal = s.guide_focal();
     let guiding = s.tool == Tool::Guides;
+    if !guiding {
+        // Finding a point belongs to the Guides tool; another tool ends it.
+        s.guide_find = None;
+    }
     super::guides::paint(
         &painter,
         &s.doc.guides,

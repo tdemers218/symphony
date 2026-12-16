@@ -69,10 +69,12 @@ a ruler only helps if strokes snap to it.
 
 ## Next
 
-- Harmony's ←/→ to pick the axis, and a key to freeze the lines.
-- Align a guide to a sketch or photo: drag two lines along parallel
-  edges and the point lands where they meet (Clip Studio's guide lines,
-  fSpy). Then solve the lens from them.
+- Done 2026-12-16: Harmony's ←/→ pick the axis; the Eraser and Paint
+  follow copying guides; **Find a point from lines** (Clip Studio's
+  guide lines): two sketched edges place the nearest vanishing point.
+- Solve the lens from a photo's edges (fSpy), three pairs at once.
+- A key to freeze the lines through the pointer (Harmony's Alt; Alt
+  bends the Line tool here, so it needs another key).
 - A curve guide. Eraser and Paint following symmetry. Showing a
   pattern's tile repeated as a live preview of other layers too.
 - Floor and wall grids in perspective, with square cells for the lens.

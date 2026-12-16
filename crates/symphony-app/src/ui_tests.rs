@@ -3927,3 +3927,47 @@ fn a_picked_guide_direction_wins_over_the_closest() {
         st[0].points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn two_sketched_edges_move_a_vanishing_point_where_they_meet() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::OnePoint);
+    h.state_mut().s.tool = Tool::Guides;
+    h.state_mut().s.guide_find = Some(Vec::new());
+    h.run_steps(1);
+    let at = |h: &Harness<'static, Rig>, x: f32, y: f32| h.state().canvas.to_screen(x, y);
+    let (a, b) = (at(&h, -300.0, 200.0), at(&h, -150.0, 125.0));
+    mouse_drag(&mut h, a, b, 6);
+    let (a, b) = (at(&h, -300.0, -100.0), at(&h, -150.0, -25.0));
+    mouse_drag(&mut h, a, b, 6);
+    let s = &h.state().s;
+    assert!(s.guide_find.is_none(), "done after two edges");
+    let o = s.doc.guides.list[0].origin;
+    assert!(
+        (o[0] - 0.0).abs() < 2.0 && (o[1] - 50.0).abs() < 2.0,
+        "{o:?}"
+    );
+    // One undo step puts it back.
+    h.state_mut().s.undo();
+    assert_eq!(h.state().s.doc.guides.list[0].origin, [0.0, 0.0]);
+}
+
+#[test]
+fn dragging_a_guide_point_moves_it_and_undoes_in_one_step() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::OnePoint);
+    h.state_mut().s.tool = Tool::Guides;
+    h.run_steps(1);
+    let at = |h: &Harness<'static, Rig>, x: f32, y: f32| h.state().canvas.to_screen(x, y);
+    let (a, b) = (at(&h, 0.0, 0.0), at(&h, 120.0, -80.0));
+    mouse_drag(&mut h, a, b, 8);
+    let o = h.state().s.doc.guides.list[0].origin;
+    assert!(
+        (o[0] - 120.0).abs() < 2.0 && (o[1] + 80.0).abs() < 2.0,
+        "{o:?}"
+    );
+    let steps = h.state().s.history.steps();
+    h.state_mut().s.undo();
+    assert_eq!(h.state().s.doc.guides.list[0].origin, [0.0, 0.0]);
+    assert!(steps >= 1);
+}
