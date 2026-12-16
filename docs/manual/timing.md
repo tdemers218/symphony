@@ -160,8 +160,15 @@ whatever order you drew them in and whichever way round, and blends
 them. Paint zones blend their outlines too. A shadow that moves or
 stretches keeps its sharp corners. Cutouts follow their positions within
 the shadow, even if you drew them in a different order. A cutout that
-appears or disappears grows or closes locally. Check the middle frames
-when similar cutouts cross, and draw a breakdown to guide the change.
+appears or disappears grows or closes locally.
+
+For a turning shadow, duplicate the fill and rotate the copy. When the
+outline and all its cutouts turn together, Motion Assist moves them as
+one shape. An off-centre cutout can show which way an otherwise square
+shadow turned. The centre travels in a straight line between the drawings.
+For a half turn, a long spin or a pivot at one end, draw a breakdown to
+show the direction and arc. Check the middle frames if similar cutouts
+cross or the silhouette changes.
 
 A line only in the first key
 draws off over the in-betweens, and a line only in the second draws on.

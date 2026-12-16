@@ -12,8 +12,9 @@ terms and project format. See the [artist workflow](../manual/timing.md#motion-a
 1. Move a hard-edged shadow with cutouts over a fixed background. Verify
    sharp corners, transparent holes and no jitter when winding changes.
    Automated tests cover translation, stretch, reversed winding, reordered
-   holes, disappearing holes and dense patterns. Next, test rotation and
-   concave boundaries, then flag ambiguous splits for review.
+   holes, disappearing holes, dense patterns, concave outlines, rotation
+   and uniform scaling. Next, flag ambiguous splits for review and use
+   artist-defined pivots for turns around a fixed contact point.
 2. Test a painted highlight that changes size and a trail that fades.
    Give artists a scrub preview and a choice of fade or draw-on for
    unmatched marks. Preserve palette links and leave unrelated layers alone.
@@ -79,6 +80,15 @@ their outlines.
 - **A matched paint zone.** Translation and independent positive X/Y scale
   preserve the original vertices when every point verifies the transform.
   Otherwise sample both rings at 64 points, align start and winding and blend.
+- **Turning fills.** Use the farthest vertex from the outer vertex mean
+  as a candidate landmark. Verify the similarity transform against all
+  vertices in either winding, allowing different first vertices and hole
+  order. Interpolate the shortest verified angle, uniform scale and vertex
+  mean, applying the same transform to every ring. Tied directions, half
+  turns, changed geometry, more than 64 holes or more than 12 candidate
+  landmarks fall back to ordinary contour blending. When distance-based
+  matching misses a turn, retry only an isolated same-swatch pair on the
+  same art layer. Artist-pinned matches stay authoritative.
 - **Shadow cutouts.** Compare centres and sizes relative to the outer
   bounds. A one-to-one assignment can leave holes unmatched. Above 96
   combined cutouts, use a bounded neighbourhood in sorted order to avoid

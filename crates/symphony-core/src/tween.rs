@@ -365,6 +365,39 @@ pub fn match_keys(a: &Drawing, b: &Drawing, keep: &[Pair]) -> Vec<Pair> {
                 reversed[i][j] = rev;
             }
         }
+        // A large rotation can fail the ordinary point-distance test. Rescue
+        // only a unique same-swatch pair on the same art layer, and only if
+        // the entire shape verifies. Pinned regions are absent from both lists.
+        if fill {
+            for (i, l) in left.iter().enumerate() {
+                if costs[i][..right.len()].iter().any(|&c| c < UNMATCHED)
+                    || left.iter().any(|s| s.id != l.id && s.swatch == l.swatch)
+                {
+                    continue;
+                }
+                let mut choices = right
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.swatch == l.swatch);
+                let Some((j, r)) = choices.next() else {
+                    continue;
+                };
+                if choices.next().is_some()
+                    || costs[..left.len()].iter().any(|row| row[j] < UNMATCHED)
+                {
+                    continue;
+                }
+                let Some(fa) = a.fills.iter().find(|f| f.id == l.id) else {
+                    continue;
+                };
+                let Some(fb) = b.fills.iter().find(|f| f.id == r.id) else {
+                    continue;
+                };
+                if fa.art == fb.art && turning_fill(fa, fb, 1.).is_some() {
+                    costs[i][j] = 0.;
+                }
+            }
+        }
         // Two padding cells pairing with each other cost nothing.
         for row in costs.iter_mut().skip(left.len()) {
             for cell in row.iter_mut().skip(right.len()) {
@@ -698,10 +731,126 @@ fn cutout_cost(a: &Cutout<'_>, b: &Cutout<'_>) -> f32 {
     (distance + 0.35 * size).min(1.)
 }
 
+/// A common rotation is strong evidence only when it accounts for every
+/// vertex, including the cutouts. Never infer a spin from the bounding box.
+fn turning_fill(a: &Fill, b: &Fill, t: f32) -> Option<crate::math::Affine> {
+    use crate::math::Affine;
+    let (left, right) = (a.contours.first()?, b.contours.first()?);
+    if left.len() < 3
+        || left.len() != right.len()
+        || a.contours.len() != b.contours.len()
+        || a.contours.len() > 65
+    {
+        return None;
+    }
+    fn centre(ring: &[[f32; 2]]) -> [f32; 2] {
+        std::array::from_fn(|i| {
+            (ring.iter().map(|p| f64::from(p[i])).sum::<f64>() / ring.len() as f64) as f32
+        })
+    }
+    let (ca, cb) = (centre(left), centre(right));
+    let radius = |p: [f32; 2], c: [f32; 2]| (p[0] - c[0]).hypot(p[1] - c[1]);
+    let (&p, ra) = left
+        .iter()
+        .map(|p| (p, radius(*p, ca)))
+        .max_by(|x, y| x.1.total_cmp(&y.1))?;
+    let rb = right.iter().map(|&p| radius(p, cb)).fold(0., f32::max);
+    if ra < 1e-5 || rb < 1e-5 || !ra.is_finite() || !rb.is_finite() {
+        return None;
+    }
+    let eps = (rb * 1e-5).max(0.0001);
+    // Bound the number of possible correspondences on near-circular rings.
+    let candidates = || right.iter().filter(|&&q| (radius(q, cb) - rb).abs() <= eps);
+    if candidates().take(13).count() > 12 {
+        return None;
+    }
+    let transform = |angle: f32, u: f32| {
+        let scale = 1. + (rb / ra - 1.) * u;
+        Affine::translate(ca[0] + (cb[0] - ca[0]) * u, ca[1] + (cb[1] - ca[1]) * u)
+            .compose(Affine::rotate_deg(angle.to_degrees() * u))
+            .compose(Affine::scale(scale, scale))
+            .compose(Affine::translate(-ca[0], -ca[1]))
+    };
+    let apply = |m: Affine, [x, y]: [f32; 2]| <[f32; 2]>::from(m.apply(x, y));
+    let fits = |m: Affine, src: &[[f32; 2]], dst: &[[f32; 2]]| {
+        let n = src.len();
+        if n < 3 || n != dst.len() {
+            return false;
+        }
+        let start = apply(m, src[0]);
+        let Some(j) = dst.iter().position(|&q| radius(start, q) <= eps) else {
+            return false;
+        };
+        [false, true].into_iter().any(|reverse| {
+            (1..n).all(|k| {
+                let index = if reverse {
+                    (j + n - k) % n
+                } else {
+                    (j + k) % n
+                };
+                radius(apply(m, src[k]), dst[index]) <= eps
+            })
+        })
+    };
+    let mut best: Option<f32> = None;
+    let mut tied = false;
+    for &q in candidates() {
+        let (x, y) = (p[0] - ca[0], p[1] - ca[1]);
+        let (u, v) = (q[0] - cb[0], q[1] - cb[1]);
+        let angle = (x * v - y * u).atan2(x * u + y * v);
+        let m = transform(angle, 1.);
+        if !fits(m, left, right) {
+            continue;
+        }
+        let mut taken = 0u64;
+        if !a.contours[1..].iter().all(|hole| {
+            let Some(j) = b.contours[1..]
+                .iter()
+                .enumerate()
+                .position(|(j, r)| taken & (1 << j) == 0 && fits(m, hole, r))
+            else {
+                return false;
+            };
+            taken |= 1 << j;
+            true
+        }) {
+            continue;
+        }
+        // A symmetric shape can imply more than one turn. Prefer the
+        // shortest, but never choose clockwise vs anticlockwise on a tie.
+        if angle.abs() < 1e-5 {
+            return None;
+        }
+        match best {
+            Some(old) if (old.abs() - angle.abs()).abs() < 1e-5 => {
+                tied |= old.signum() != angle.signum();
+            }
+            Some(old) if old.abs() < angle.abs() => {}
+            _ => {
+                best = Some(angle);
+                tied = false;
+            }
+        }
+    }
+    let angle = best?;
+    if tied || (angle.abs() - std::f32::consts::PI).abs() < 1e-5 {
+        return None;
+    }
+    Some(transform(angle, t))
+}
+
 /// Pair holes in the coordinate system of their parent shadow. A dummy
 /// partner lets a hole close locally instead of sliding across the artwork.
 fn blend_contours(a: &Fill, b: &Fill, t: f32) -> Option<Vec<Vec<[f32; 2]>>> {
     let (oa, ob) = (a.contours.first()?, b.contours.first()?);
+    if let Some(m) = turning_fill(a, b, t) {
+        return Some(
+            a.contours
+                .iter()
+                .map(|ring| ring.iter().map(|p| m.apply(p[0], p[1]).into()).collect())
+                .collect(),
+        );
+    }
     let mut out = vec![blend_ring(oa, ob, t)];
     if a.contours.len() == 1 && b.contours.len() == 1 {
         return Some(out);
@@ -1060,6 +1209,83 @@ mod tests {
             linked: None,
             contours,
         }
+    }
+
+    fn turned(a: &Fill, degrees: f32, scale: f32, dx: f32) -> Fill {
+        let mut b = a.clone();
+        let (s, c) = degrees.to_radians().sin_cos();
+        for ring in &mut b.contours {
+            for p in ring.iter_mut() {
+                let [x, y] = p.map(|v| (v - 50.) * scale);
+                *p = [50. + dx + c * x - s * y, 50. + s * x + c * y];
+            }
+            ring.reverse();
+            ring.rotate_left(1);
+        }
+        b.contours[1..].reverse();
+        b.id = Id(42);
+        b
+    }
+
+    #[test]
+    fn cutouts_disambiguate_a_turn_and_travel_on_the_same_arc() {
+        let a = shadow(vec![block(17., 28., 8.), block(65., 65., 12.)]);
+        for angle in [90., -90., 127.] {
+            let b = turned(&a, angle, 1.5, 200.);
+            for step in 1..10 {
+                let t = step as f32 / 10.;
+                let actual = blend_contours(&a, &b, t).unwrap();
+                let expected = turned(&a, angle * t, 1. + 0.5 * t, 200. * t);
+                assert_eq!(actual.len(), 3);
+                for (ring, reference) in actual.iter().zip([0, 2, 1].map(|i| &expected.contours[i]))
+                {
+                    assert_eq!(ring.len(), 4);
+                    for p in ring {
+                        assert!(reference
+                            .iter()
+                            .any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) < 0.001));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn symmetric_or_deforming_shadows_do_not_force_a_rotation() {
+        let a = shadow(vec![]);
+        assert!(turning_fill(&a, &turned(&a, 45., 1., 0.), 0.5).is_none());
+        let a = shadow(vec![block(7., 20., 9.)]);
+        assert!(turning_fill(&a, &turned(&a, 180., 1., 0.), 0.5).is_none());
+        let mut b = turned(&a, 55., 1., 0.);
+        b.contours[1][0][0] += 1.;
+        assert!(turning_fill(&a, &b, 0.5).is_none());
+    }
+
+    #[test]
+    fn concave_shadow_keeps_its_edges_through_the_full_match_pipeline() {
+        let mut a = drawing(1, Vec::new());
+        let mut f = shadow(vec![]);
+        f.contours[0] = vec![
+            [0., 0.],
+            [100., 0.],
+            [55., 50.],
+            [100., 100.],
+            [0., 100.],
+            [45., 50.],
+        ];
+        let mut b = drawing(2, Vec::new());
+        b.fills.push(turned(&f, 68., 1., 35.));
+        a.fills.push(f);
+        let pairs = match_keys(&a, &b, &[]);
+        let (_, fills) = blend(&a, &b, &pairs, 0.5, &mut IdGen::default());
+        assert_eq!(fills.len(), 1);
+        let points = &fills[0].contours[0];
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(points.len(), 6);
+        assert!(
+            ((points[1][0] - points[0][0]).hypot(points[1][1] - points[0][1]) - 100.).abs() < 0.001
+        );
+        assert!((points[1][1] - points[0][1] - 100. * 34f32.to_radians().sin()).abs() < 0.001);
     }
 
     #[test]
