@@ -70,10 +70,9 @@ Smart Charts are the base for all of Symphony's tracking. Next:
 
 - One stroke across several points.
 - More things that follow a chart than pegs.
-- **Interactive in-betweening**: drawn in-betweens are in (see
-  [Let Symphony draw the in-betweens](timing.md#let-symphony-draw-the-in-betweens)).
-  and so is fixing which line matches which. Next: in-betweens that
-  follow a Smart Chart's spacing and arc, and motion pins.
+- [Motion Assist](timing.md#motion-assist) already supports editable
+  in-betweens and manual matching. Chart spacing, arcs and motion pins
+  are planned.
 - Texture tracking and lighting that read the chart's motion.
 
 ## Nodes and compositing

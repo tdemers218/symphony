@@ -2,6 +2,10 @@
 
 [Feature direction and implementation audit](plans/feature-direction.md) · [Production modes](plans/production-workflow.md) · [Completed workflow review](reviews/2026-12-14-workflows.md)
 
+[Motion Assist](plans/inbetweening.md) supports editable in-betweens
+between artist-drawn keys and breakdowns. Priorities include shadow
+contours, effects timing and carrying lighting across poses.
+
 This is the master plan. It covers how the app works today, what's left,
 and the full feature list: every feature Harmony has that we plan to match
 first. Once the big chunk is done we'll improve some of them and add new

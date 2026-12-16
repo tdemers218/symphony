@@ -1,12 +1,27 @@
-# Interactive in-betweening
+# Motion Assist
 
-**Goal (Tristan, 2026-12-13):** draw the keys and let Symphony draw the
-in-betweens, following the timing of the Smart Charts. The animator sees
-which line matches which, fixes any wrong match, and gets ordinary
-drawings to redraw over. It's the first of the two long features in the
-top five, and the matching it needs is what Klaus-style lighting later
-uses to keep painted light on the same cheek from drawing to drawing (see
-[lighting.md](lighting.md), step 6).
+**Direction, 2026-12-16.** The animator chooses the acting, breakdowns,
+arcs and spacing. Assist with repetition within those choices. For example,
+an artist draws the shadow at takeoff, the apex and landing, then selects
+only the shadow layer. Both gaps can be filled in one operation. The apex
+stays drawn exactly as authored. Keep the old in-between and tween search
+terms and project format. See the [artist workflow](../manual/timing.md#motion-assist).
+
+## Next production tests
+
+1. Move a hard-edged shadow with cutouts over a fixed background. Verify
+   sharp corners, transparent holes and no jitter when winding changes.
+   Translated contours now retain their vertices. Next, match holes by
+   position within their parent and flag ambiguous splits for review.
+2. Test a painted highlight that changes size and a trail that fades.
+   Give artists a scrub preview and a choice of fade or draw-on for
+   unmatched marks. Preserve palette links and leave unrelated layers alone.
+3. Turn a corrected frame into a breakdown in one action. Split the range
+   at that drawing and retain compatible pinned matches. Today remove the
+   assist and reapply across the surviving drawings to get two intervals.
+4. Reuse artist-approved zone matches for [lighting](lighting.md), step 5.
+   Transfer lighting instructions and solve against each new pose. Never
+   replace the animator’s drawings to make a shadow easier to track.
 
 Deterministic maths only, no AI (docs/AI-POLICY.md). Nothing happens by
 itself: in-betweens are made, updated and removed on request, and the
@@ -20,7 +35,7 @@ Tween { id, column, from: Id, to: Id,      // the two key drawings
         step,                              // on ones, twos, threes
         ease: [out, in],                   // slow out of A, slow into B
         pairs: Vec<Pair>,                  // which line becomes which
-        made: Vec<Made { frame, drawing, print }> }
+        made: Vec<Made { frame, drawing, print, style_print? }> }
 Pair { a: Option<Id>, b: Option<Id>, kind: Stroke | Fill,
        reversed, pinned }
 ```
@@ -28,7 +43,10 @@ Pair { a: Option<Id>, b: Option<Id>, kind: Stroke | Fill,
 Saved on the scene (`Scene::tweens`). An in-between is an ordinary drawing
 in the column: it plays, renders and exports like any other. `print` is a
 fingerprint of what Symphony drew. If the drawing no longer matches it,
-the animator has changed it, so Update leaves it alone.
+the animator has changed it, so Update leaves it alone. New assists also
+store a style fingerprint for widths, tips, pen data, textures and art
+layers. Older files retain the original geometry check. Remove keeps
+hand-edited and replacement exposures, holding through untouched cells.
 
 ## Matching
 
@@ -57,8 +75,9 @@ their outlines.
   come from A.
 - **A line in A only:** shortens toward its middle as `t` grows. **In B
   only:** grows from its middle.
-- **A matched paint zone:** both outlines resampled to 64 points, started
-  at the best-aligned point, then blended.
+- **A matched paint zone:** translated rings preserve every vertex. For
+  changing shapes, sample each ring once at 64 points, align the start and
+  winding by index and blend. Equal numbers of holes pair by order.
 
 ## Milestones
 

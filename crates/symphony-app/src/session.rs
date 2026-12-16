@@ -499,6 +499,48 @@ struct PixelGesture {
     interim: Vec<u64>,
 }
 
+// Keep the original geometry fingerprint for existing projects. Only encode
+// per-stroke settings, never the point arrays or bitmap data.
+fn assist_style(d: &symphony_core::stroke::Drawing) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut buf = Vec::new();
+    for s in &d.strokes {
+        buf.clear();
+        serde_json::to_writer(
+            &mut buf,
+            &(s.art, s.kind, s.min_width, s.max_width, s.tips, s.texture),
+        )
+        .expect("serializing brush properties into memory");
+        buf.hash(&mut h);
+        s.points.len().hash(&mut h);
+        for p in &s.points {
+            for x in [p.width_offset, p.pen.tilt, p.pen.azimuth, p.pen.rotation] {
+                x.to_bits().hash(&mut h);
+            }
+        }
+    }
+    for f in &d.fills {
+        (f.art as u8).hash(&mut h);
+        for c in &f.contours {
+            c.len().hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+fn assist_unchanged(d: &symphony_core::stroke::Drawing, made: &symphony_core::tween::Made) -> bool {
+    d.image.is_none()
+        && d.paint.is_empty()
+        && d.text.is_empty()
+        && d.strokes.iter().all(|s| s.shape.is_empty())
+        && d.fills.iter().all(|f| f.linked.is_none())
+        && symphony_core::tween::print(d) == made.print
+        && made
+            .style_print
+            .is_none_or(|stamp| assist_style(d) == stamp)
+}
+
 pub struct Session {
     pub doc: Scene,
     pub history: History,
@@ -3917,6 +3959,7 @@ impl Session {
                     frame,
                     drawing: drawing.id,
                     print: tween::print(&drawing),
+                    style_print: Some(assist_style(&drawing)),
                 });
                 // Names follow the drawings already made, one at a time.
                 edits.push(Edit::AddDrawing {
@@ -3949,7 +3992,7 @@ impl Session {
         let mut after = before.clone();
         after.extend(tweens);
         edits.push(Edit::SetTweens { before, after });
-        self.history.apply(&mut self.doc, "Make in-betweens", edits);
+        self.history.apply(&mut self.doc, "Motion Assist", edits);
         Ok(count)
     }
 
@@ -3959,7 +4002,7 @@ impl Session {
         let index = self
             .tween_here()
             .ok_or("No in-betweens here: go to a frame between two keys that have them.")?;
-        self.retween(index, "Update in-betweens", true, |a, b, pairs| {
+        self.retween(index, "Update Motion Assist", true, |a, b, pairs| {
             symphony_core::tween::match_keys(a, b, pairs)
         })
     }
@@ -3986,6 +4029,14 @@ impl Session {
             .get(index)
             .cloned()
             .ok_or("Those in-betweens are gone.")?;
+        if self
+            .doc
+            .xsheet
+            .column(tween.column)
+            .is_some_and(|c| c.locked)
+        {
+            return Err("The drawing layer is locked.".into());
+        }
         let (Some(key_a), Some(key_b)) = (
             self.doc.drawings.get(&tween.from).cloned(),
             self.doc.drawings.get(&tween.to).cloned(),
@@ -4002,7 +4053,7 @@ impl Session {
                 let Some(current) = self.doc.drawings.get(&made.drawing) else {
                     continue;
                 };
-                if tween::print(current) != made.print {
+                if !assist_unchanged(current, made) {
                     kept += 1;
                     continue;
                 }
@@ -4014,6 +4065,7 @@ impl Session {
                 redrawn.strokes.clone_from(&strokes);
                 redrawn.fills.clone_from(&fills);
                 made.print = tween::print(&redrawn);
+                made.style_print = Some(assist_style(&redrawn));
                 edits.push(Edit::SetArtwork {
                     drawing: made.drawing,
                     before,
@@ -4045,15 +4097,44 @@ impl Session {
         Ok(())
     }
 
-    /// Hold the first key over the in-betweens again and forget them. The
-    /// drawings stay in the layer's drawings, unexposed.
+    /// Remove only untouched generated exposures. Keep all artwork in the library.
     pub fn remove_inbetweens(&mut self) -> Result<(), String> {
         let index = self
             .tween_here()
             .ok_or("No in-betweens here: go to a frame between two keys that have them.")?;
         let tween = self.doc.tweens[index].clone();
         let span = tween.to_frame - tween.from_frame;
-        let cells = vec![Some(tween.from); span as usize];
+        // Keep exposed breakdowns, replacement drawings and intentional blanks.
+        // Each surviving exposure holds until the next surviving change.
+        let col = self
+            .doc
+            .xsheet
+            .column(tween.column)
+            .ok_or("Missing drawing layer.")?;
+        if col.locked {
+            return Err("The drawing layer is locked.".into());
+        }
+        let untouched: std::collections::HashSet<_> = tween
+            .made
+            .iter()
+            .filter(|m| {
+                self.doc
+                    .drawings
+                    .get(&m.drawing)
+                    .is_some_and(|d| assist_unchanged(d, m))
+            })
+            .map(|m| m.drawing)
+            .collect();
+        let mut hold = col.get(tween.from_frame);
+        let cells = (tween.from_frame..tween.to_frame)
+            .map(|frame| {
+                let current = col.get(frame);
+                if !current.is_some_and(|id| untouched.contains(&id)) {
+                    hold = current;
+                }
+                hold
+            })
+            .collect();
         let mut edits = Vec::new();
         if let Some(e) = Edit::splice(&self.doc, tween.column, tween.from_frame, span, cells) {
             edits.push(e);
@@ -4063,7 +4144,7 @@ impl Session {
         after.remove(index);
         edits.push(Edit::SetTweens { before, after });
         self.history
-            .apply(&mut self.doc, "Remove in-betweens", edits);
+            .apply(&mut self.doc, "Remove Motion Assist", edits);
         Ok(())
     }
 
@@ -6297,6 +6378,46 @@ mod tests {
         assert_eq!((tween.from_frame, tween.to_frame), (1, 7));
         let frames: Vec<u32> = tween.made.iter().map(|m| m.frame).collect();
         assert_eq!(frames, [3, 5]);
+    }
+
+    #[test]
+    fn assist_keeps_hand_adjusted_width_and_exposure_after_reopen() {
+        let mut s = two_keys();
+        s.make_inbetweens(2).unwrap();
+        let id = s.doc.exposed(0, 5).unwrap();
+        s.doc.drawings.get_mut(&id).unwrap().strokes[0].points[0].width_offset = 4.;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("motion.symphony");
+        symphony_io::save(&s.doc, &path).unwrap();
+        s.doc = symphony_io::open(&path).unwrap();
+        s.frame = 4;
+        assert_eq!(s.update_inbetweens(), Ok(1));
+        let seventh = s.doc.exposed(0, 7);
+        s.remove_inbetweens().unwrap();
+        assert_eq!(s.doc.exposed(0, 3), s.doc.exposed(0, 1));
+        assert!((5..=8).all(|f| s.doc.exposed(0, f) == Some(id)));
+        s.undo();
+        assert_eq!(s.doc.exposed(0, 7), seventh);
+        s.redo();
+        assert_eq!(s.doc.exposed(0, 7), Some(id));
+        assert_eq!(s.make_inbetweens_in(&[0], (1, 9), 2), Ok(2));
+        assert_eq!(s.doc.exposed(0, 5), Some(id));
+        assert_eq!(s.doc.drawings[&id].strokes[0].points[0].width_offset, 4.);
+    }
+
+    #[test]
+    fn legacy_assist_updates_and_adds_style_protection() {
+        let mut s = two_keys();
+        s.make_inbetweens(2).unwrap();
+        for m in &mut s.doc.tweens[0].made {
+            m.style_print = None;
+        }
+        let old = serde_json::to_string(&s.doc.tweens).unwrap();
+        assert!(!old.contains("style_print"));
+        s.doc.tweens = serde_json::from_str(&old).unwrap();
+        s.frame = 3;
+        assert_eq!(s.update_inbetweens(), Ok(0));
+        assert!(s.doc.tweens[0].made.iter().all(|m| m.style_print.is_some()));
     }
 
     #[test]

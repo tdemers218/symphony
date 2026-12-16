@@ -4567,43 +4567,43 @@ impl SymphonyApp {
         for (step, how) in [(1, "on Ones"), (2, "on Twos"), (3, "on Threes")] {
             out.push(
                 Entry::new(
-                    &format!("Make In-betweens {how}"),
+                    &format!("Motion Assist {how}"),
                     Kind::Action,
                     Command::MakeInbetweens(step),
                     &format!("tween.make.{step}"),
                 )
-                .words("inbetween in-between inbetweens tween auto draw between keys interpolate morph")
+                .words("make inbetweens make in-betweens inbetween in-between tween auto draw between keys interpolate morph shadows effects fx breakdowns")
                 .ctx(&timing_views),
             );
         }
         out.push(
             Entry::new(
-                "Update In-betweens",
+                "Update Motion Assist",
                 Kind::Action,
                 Command::UpdateInbetweens,
                 "tween.update",
             )
-            .words("inbetween in-between tween redraw refresh keys changed match")
+            .words("update in-betweens inbetweens inbetween in-between tween redraw refresh keys changed match")
             .ctx(&timing_views),
         );
         out.push(
             Entry::new(
-                "Fix In-between Matches",
+                "Motion Assist Matches",
                 Kind::Action,
                 Command::MatchInbetweens,
                 "tween.match",
             )
-            .words("inbetween in-between tween match pair partner line wrong swap flip direction")
+            .words("fix in-between matches inbetween in-between tween match pair partner line wrong swap flip direction")
             .ctx(&timing_views),
         );
         out.push(
             Entry::new(
-                "Remove In-betweens",
+                "Remove Motion Assist",
                 Kind::Action,
                 Command::RemoveInbetweens,
                 "tween.remove",
             )
-            .words("inbetween in-between tween delete undo hold key")
+            .words("remove in-betweens inbetweens inbetween in-between tween delete undo hold key")
             .ctx(&timing_views),
         );
         for fps in [12.0, 24.0, 30.0, 48.0] {

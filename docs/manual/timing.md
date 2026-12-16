@@ -133,19 +133,25 @@ only some layers, choose their cells and press `Shift+Delete`.
 Then put the new in-between drawings in: **Create Empty Drawing** on a
 new frame starts a fresh one.
 
-## Let Symphony draw the in-betweens
+## Motion Assist
 
-Draw two keys in a layer, and Symphony can draw the drawings between
-them.
+Draw the keys and breakdowns that define the action first. Motion Assist
+fills the gaps you choose with editable in-betweens. For example, draw
+a cast shadow on its own layer at takeoff, at the highest point and at
+landing. Select just the shadow cells. The drawing at the top of the arc
+splits the movement into two intervals and stays in your hands.
+
+Search also accepts **in-between** and **tween**. **Insert in-betweens**
+adds time to the scene, while Motion Assist uses the existing timing.
 
 1. Put the second key later in the layer. The frames between can be
    empty, or hold the first key.
 2. Put the playhead on the first key, or anywhere before the second, and
-   search **Make In-betweens on Ones**, **on Twos** or **on Threes**
+   search **Motion Assist on Ones**, **on Twos** or **on Threes**
    (`Tab`).
 
 To do several at once, choose cells across the keys in the Timeline (one
-layer or several) and right-click them for **Make In-betweens**, or
+layer or several) and right-click them for **Motion Assist**, or
 search with them chosen. Every gap between two keys in the chosen frames
 gets in-betweens, all in one undo step.
 
@@ -156,17 +162,23 @@ draws off over the in-betweens, and a line only in the second draws on.
 The in-betweens are ordinary drawings: redraw over them, swap them or
 delete lines like any other. The whole set undoes in one step.
 
-- **Update In-betweens**: after you change a key, draws them again with
+- **Update Motion Assist**: after you change a key, draws them again with
   the playhead anywhere between the keys. Any in-between you changed by
   hand stays as it is.
-- **Remove In-betweens**: holds the first key over them again. The
-  drawings stay in the layer's drawings.
+- **Remove Motion Assist** takes untouched generated drawings off the
+  timeline. Hand-edited drawings and replacements stay exposed and hold
+  through the next cleared frames. The artwork stays in the drawing library.
+  To turn an edited frame into a breakdown, remove the assist and run it
+  again across the range. The drawing now separates two gaps.
+
+Older projects recorded only geometry, pressure and swatch changes. Before
+updating an older assist with brush-only edits, duplicate the edited drawing
+to preserve it as a separate exposure.
 
 ### Fix which line matches which
 
 When an in-between looks wrong, a line has usually found the wrong
-partner. With the playhead between the keys, search **Fix In-between
-Matches**. Both keys show over the canvas:
+partner. With the playhead between the keys, search **Motion Assist Matches**. Both keys show over the canvas:
 
 - Each pair has its own colour: bright in the first key, faint in the
   second, with a thread between them.
@@ -189,7 +201,7 @@ Symphony keeps your choices when it matches again, and matches every
 other line around them. In-betweens are drawn again as you fix each pair,
 one undo step each. With **Changes apply** set to **On Apply**
 (Preferences → Workflow and shortcuts), they wait until you click
-**Update In-betweens**. In-betweens you changed by hand are never redrawn.
+**Update Motion Assist**. In-betweens you changed by hand are never redrawn.
 
 In-betweens that follow your Smart Charts come next: see
 [Planned](planned.md#smart-charts).

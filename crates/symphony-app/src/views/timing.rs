@@ -375,9 +375,9 @@ impl TimelineAction {
 /// Say how making in-betweens went.
 pub fn tween_note(s: &mut Session, made: Result<usize, String>) {
     match made {
-        Ok(1) => s.note("In-betweens drawn. A line went the wrong way? Fix In-between Matches."),
+        Ok(1) => s.note("Motion Assist filled one gap. Check the spacing and adjust the drawings."),
         Ok(n) => s.note(format!(
-            "In-betweens drawn between {n} pairs of keys. A line went the wrong way? Fix In-between Matches."
+            "Motion Assist filled {n} gaps. Check the spacing and adjust the drawings."
         )),
         Err(e) => s.note(e),
     }
@@ -411,7 +411,8 @@ fn cells_menu(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState) {
         t.cells = None;
         ui.close();
     }
-    ui.menu_button("Make In-betweens", |ui| {
+    ui.menu_button("Motion Assist", |ui| {
+        ui.weak("Fills gaps between your drawings.");
         for (step, how) in [(1, "on Ones"), (2, "on Twos"), (3, "on Threes")] {
             if ui.button(how).clicked() {
                 let made = s.make_inbetweens_in(&layers, frames, step);

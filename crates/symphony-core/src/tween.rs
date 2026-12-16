@@ -50,6 +50,9 @@ pub struct Made {
     pub frame: u32,
     pub drawing: Id,
     pub print: u64,
+    /// Additional brush and layer details absent from the original geometry print.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_print: Option<u64>,
 }
 
 /// Points along each line, for comparing lines.
@@ -547,41 +550,78 @@ fn middle(points: &[Point], keep: f32) -> Vec<Point> {
     all[cut..all.len() - cut].to_vec()
 }
 
-/// An outline resampled to `OUTLINE` points, starting at `shift` and
-/// running backwards when `reverse`.
-fn outline(points: &[[f32; 2]], shift: usize, reverse: bool) -> Vec<[f32; 2]> {
-    let ring = along(points, OUTLINE, true);
-    (0..OUTLINE)
-        .map(|i| {
-            let j = if reverse {
-                (OUTLINE + shift - i) % OUTLINE
+/// Preserve every corner on a moving shadow, including cutouts. Starting
+/// vertex and winding may differ. Verify every edge before taking this path.
+fn translated(a: &[[f32; 2]], b: &[[f32; 2]], t: f32) -> Option<Vec<[f32; 2]>> {
+    let n = a.len();
+    if n != b.len() || n == 0 {
+        return None;
+    }
+    let anchor = |ring: &[[f32; 2]]| {
+        (0..n)
+            .min_by(|&i, &j| {
+                ring[i][0]
+                    .total_cmp(&ring[j][0])
+                    .then_with(|| ring[i][1].total_cmp(&ring[j][1]))
+            })
+            .unwrap()
+    };
+    let (i, j) = (anchor(a), anchor(b));
+    let dx = b[j][0] - a[i][0];
+    let dy = b[j][1] - a[i][1];
+    for reverse in [false, true] {
+        if (0..n).all(|k| {
+            let p = a[(i + k) % n];
+            let q = b[if reverse {
+                (j + n - k) % n
             } else {
-                (i + shift) % OUTLINE
-            };
-            ring[j]
-        })
-        .collect()
+                (j + k) % n
+            }];
+            (q[0] - p[0] - dx).abs() < 0.0001 && (q[1] - p[1] - dy).abs() < 0.0001
+        }) {
+            return Some(a.iter().map(|p| [p[0] + dx * t, p[1] + dy * t]).collect());
+        }
+    }
+    None
 }
 
-/// B's outline lined up with A's: the start and direction that put each
-/// point nearest its partner.
-fn aligned(a: &[[f32; 2]], b: &[[f32; 2]]) -> Vec<[f32; 2]> {
-    let ring_a = along(a, OUTLINE, true);
+fn blend_ring(a: &[[f32; 2]], b: &[[f32; 2]], t: f32) -> Vec<[f32; 2]> {
+    if let Some(points) = translated(a, b, t) {
+        return points;
+    }
+    // Resample each ring once, then compare circular offsets by index.
+    let ra = along(a, OUTLINE, true);
+    let rb = along(b, OUTLINE, true);
+    let point = |i: usize, shift: usize, reverse: bool| {
+        rb[if reverse {
+            (OUTLINE + shift - i) % OUTLINE
+        } else {
+            (i + shift) % OUTLINE
+        }]
+    };
     let mut best = (f32::INFINITY, 0, false);
     for reverse in [false, true] {
         for shift in 0..OUTLINE {
-            let ring_b = outline(b, shift, reverse);
-            let d: f32 = ring_a
+            let d: f32 = ra
                 .iter()
-                .zip(&ring_b)
-                .map(|(p, q)| (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2))
+                .enumerate()
+                .map(|(i, p)| {
+                    let q = point(i, shift, reverse);
+                    (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)
+                })
                 .sum();
             if d < best.0 {
                 best = (d, shift, reverse);
             }
         }
     }
-    outline(b, best.1, best.2)
+    ra.iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let q = point(i, best.1, best.2);
+            [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]
+        })
+        .collect()
 }
 
 /// The in-between at `t` (0: `a`, 1: `b`) as lines and paint, with fresh
@@ -650,23 +690,10 @@ pub fn blend(
                 let (Some(oa), Some(ob)) = (fa.contours.first(), fb.contours.first()) else {
                     continue;
                 };
-                let ra = along(oa, OUTLINE, true);
-                let rb = aligned(oa, ob);
-                let mut contours = vec![ra
-                    .iter()
-                    .zip(&rb)
-                    .map(|(p, q)| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t])
-                    .collect::<Vec<_>>()];
-                // Holes blend when both keys have the same number.
+                let mut contours = vec![blend_ring(oa, ob, t)];
                 if fa.contours.len() == fb.contours.len() {
                     for (ha, hb) in fa.contours[1..].iter().zip(&fb.contours[1..]) {
-                        let (ra, rb) = (along(ha, OUTLINE, true), aligned(ha, hb));
-                        contours.push(
-                            ra.iter()
-                                .zip(&rb)
-                                .map(|(p, q)| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t])
-                                .collect(),
-                        );
+                        contours.push(blend_ring(ha, hb, t));
                     }
                 }
                 Fill {
@@ -875,6 +902,18 @@ mod tests {
         let (strokes, _) = blend(&a, &b, &flipped, 0.5, &mut IdGen::default());
         // Halfway, the line's start has come halfway to B's far end.
         assert!((strokes[0].points[0].x - 50.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn sharp_shadow_preserves_vertices_after_winding_and_start_change() {
+        let a = [[0., 0.], [22., 3.], [0.25, 4.], [0., 17.]];
+        let mut b = a.map(|[x, y]| [x + 18., y - 2.]);
+        b.reverse();
+        b.rotate_left(2);
+        assert_eq!(blend_ring(&a, &b, 0.5), a.map(|[x, y]| [x + 9., y - 1.]));
+        b[1][0] += 1.;
+        assert!(translated(&a, &b, 0.5).is_none());
+        assert_eq!(blend_ring(&a, &b, 0.5).len(), OUTLINE);
     }
 
     #[test]

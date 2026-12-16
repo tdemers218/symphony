@@ -364,7 +364,7 @@ pub fn ui(
             }
             ui.separator();
         }
-        if ui.button("Update In-betweens").clicked() {
+        if ui.button("Update Motion Assist").clicked() {
             act = Some(Act::Update);
             ui.close();
         }
@@ -409,9 +409,9 @@ pub fn ui(
                         ),
                     );
                     let update = if waits {
-                        symphony_ui::widgets::primary_button(ui, "Update In-betweens", true)
+                        symphony_ui::widgets::primary_button(ui, "Update Motion Assist", true)
                     } else {
-                        ui.button("Update In-betweens")
+                        ui.button("Update Motion Assist")
                     };
                     if update
                         .on_hover_text("Match the keys again and draw the in-betweens again")
@@ -433,7 +433,7 @@ pub fn ui(
             s.match_edit = None;
             Ok(0)
         }
-        Some(Act::Update) => s.retween(index, "Update in-betweens", true, |a, b, p| {
+        Some(Act::Update) => s.retween(index, "Update Motion Assist", true, |a, b, p| {
             tween::match_keys(a, b, p)
         }),
         Some(Act::Pair(fill, ia, ib)) => s.retween(index, "Pair lines", redraw, |a, b, p| {
