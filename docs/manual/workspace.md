@@ -10,7 +10,9 @@ zoom, rotation or pan separately. The Fit button resets the whole view.
 
 ## Menus
 
-On Mac, use the system menu bar or the menus inside the editor. **Symphony →
+On Mac, the menus are in the system menu bar at the top of the screen,
+so the window doesn't repeat them. To show them in the window as well,
+turn on **Preferences → Interface → Menus in the window too**. **Symphony →
 Settings…** opens Preferences. The Mac menus show shortcut hints. Symphony
 still checks which view is active when you press a key. While editing text or
 using a dialog, document commands in the Mac menu bar are unavailable.
@@ -157,6 +159,14 @@ widths:
 
 - Drag the toolbar's grip to any edge of the window. At the top or bottom
   it turns horizontal.
+- Tools come in the order they're most used: Brush, Eraser, Select,
+  Transform, Paint, Line, Dropper, Line Editor, Close Gap, Text, Guides,
+  then Hand and Zoom.
+- **Rearrange them**: `Cmd`-drag a tool (`Ctrl` on Windows and Linux) to
+  another place; a bar shows where it lands. Or right-click a tool for
+  **Move Up** and **Move Down** (**Left** and **Right** when the toolbar
+  is horizontal). **Reset Tool Order**, in a tool's or the grip's
+  right-click menu, puts them back. Your order is kept.
 - A small triangle in a tool's corner means it has variants. Rest the
   pointer on the button, or press and hold it, to see them: Brush has
   **Vector**, **Textured Vector**, **Pixel** and **Pencil**; Select has **Lasso**,

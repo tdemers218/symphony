@@ -181,6 +181,10 @@ struct Saved {
     import_options: Option<import::ImportOptions>,
     #[serde(default)]
     tool_dock: ToolDock,
+    /// The Tools toolbar's order, by tool id ("tool.brush"); empty is the
+    /// default order.
+    #[serde(default)]
+    tool_order: Vec<String>,
     #[serde(default)]
     recent_projects: Vec<PathBuf>,
     #[serde(default)]
@@ -194,6 +198,9 @@ struct Saved {
     interface_effects: bool,
     #[serde(default = "yes")]
     follow_display: bool,
+    /// On a Mac, the menus show in the window as well as the menu bar.
+    #[serde(default)]
+    window_menus: bool,
     workspace: Workspace,
     #[serde(default)]
     layers_view: bool,
@@ -436,6 +443,9 @@ struct SymphonyApp {
     /// SYMPHONY_PERF_OPEN: a project to open on the first frame.
     perf_open: Option<PathBuf>,
     tool_dock: ToolDock,
+    /// The Tools toolbar's order (rearranged with Cmd-drag or a tool's
+    /// right-click menu).
+    tool_order: Vec<Tool>,
     tool_options_open: bool,
     save_dialog: Option<(save_dialog::SaveDialog, Option<Pending>)>,
     inbetween_count: u32,
@@ -454,6 +464,8 @@ struct SymphonyApp {
     /// Blur, glass and shadows; off also turns animations off.
     interface_effects: bool,
     follow_display: bool,
+    /// On a Mac, menus in the window too (the menu bar has them all).
+    window_menus: bool,
     display: display_preferences::Display,
     next_display_check: std::time::Instant,
     s: Session,
@@ -694,6 +706,53 @@ fn line_shape_icon(shape: session::LineShape) -> Icon {
     }
 }
 
+/// The Tools toolbar, the most used first (Tristan, 2026-12-16): drawing
+/// and erasing, then selecting and colour, then the rest, with the view
+/// tools last.
+const DEFAULT_TOOLS: [Tool; 13] = [
+    Tool::Brush,
+    Tool::Eraser,
+    Tool::Select,
+    Tool::Transform,
+    Tool::Paint,
+    Tool::Line,
+    Tool::Dropper,
+    Tool::LineEditor,
+    Tool::CloseGap,
+    Tool::Text,
+    Tool::Guides,
+    Tool::Hand,
+    Tool::Zoom,
+];
+
+/// A saved toolbar order (tool ids) as tools: unknown ids are dropped,
+/// and tools added since go where the default order puts them.
+fn tool_order_from(ids: &[String]) -> Vec<Tool> {
+    let mut order: Vec<Tool> = ids
+        .iter()
+        .filter_map(|id| {
+            DEFAULT_TOOLS
+                .into_iter()
+                .find(|&t| tool_action(t).id() == id.as_str())
+        })
+        .collect();
+    order.dedup();
+    for (i, t) in DEFAULT_TOOLS.into_iter().enumerate() {
+        if !order.contains(&t) {
+            order.insert(i.min(order.len()), t);
+        }
+    }
+    order
+}
+
+/// Move `tool` to `to` in `order` (an index in the order without it).
+fn move_tool(order: &mut Vec<Tool>, tool: Tool, to: usize) {
+    if let Some(from) = order.iter().position(|&t| t == tool) {
+        order.remove(from);
+        order.insert(to.min(order.len()), tool);
+    }
+}
+
 fn tool_action(t: Tool) -> Action {
     match t {
         Tool::Select => Action::ToolSelect,
@@ -882,6 +941,7 @@ impl SymphonyApp {
         let interface_animations = saved.as_ref().is_none_or(|s| s.interface_animations);
         let interface_effects = saved.as_ref().is_none_or(|s| s.interface_effects);
         let follow_display = saved.as_ref().is_none_or(|s| s.follow_display);
+        let window_menus = saved.as_ref().is_some_and(|s| s.window_menus);
         let display = display_preferences::Display::system(follow_display);
         display.apply(&cc.egui_ctx, interface_effects, interface_animations);
         let brush_size_cursor = saved.as_ref().is_none_or(|s| s.brush_size_cursor);
@@ -904,6 +964,10 @@ impl SymphonyApp {
         let tool_dock = saved
             .as_ref()
             .map_or(ToolDock::Left, |saved| saved.tool_dock);
+        let tool_order = saved.as_ref().map_or_else(
+            || DEFAULT_TOOLS.to_vec(),
+            |saved| tool_order_from(&saved.tool_order),
+        );
         let import_options = saved
             .as_ref()
             .and_then(|s| s.import_options)
@@ -1629,6 +1693,7 @@ impl SymphonyApp {
             perf_run: perf::Run::from_env(),
             perf_open: std::env::var_os("SYMPHONY_PERF_OPEN").map(PathBuf::from),
             tool_dock,
+            tool_order,
             tool_options_open: review_dialog.as_deref() == Some("tools"),
             save_dialog: std::env::var_os("SYMPHONY_SHOT_SAVE").map(|_| {
                 (
@@ -1644,6 +1709,7 @@ impl SymphonyApp {
             interface_animations,
             interface_effects,
             follow_display,
+            window_menus,
             display,
             next_display_check: std::time::Instant::now(),
             s,
@@ -3115,7 +3181,11 @@ impl SymphonyApp {
                 ui.add_space(72.0);
             }
             egui::MenuBar::new().ui(ui, |ui| {
-                self.menus(ui);
+                // On a Mac the menu bar at the top of the screen has every
+                // menu; two sets would be one too many (D12).
+                if !cfg!(target_os = "macos") || self.window_menus {
+                    self.menus(ui);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut ws = self.workspace;
                     let room = ui.available_width();
@@ -3313,6 +3383,17 @@ impl SymphonyApp {
                                 ui.close();
                             }
                         }
+                        ui.separator();
+                        if ui
+                            .add_enabled(
+                                self.tool_order != DEFAULT_TOOLS,
+                                egui::Button::new("Reset Tool Order"),
+                            )
+                            .clicked()
+                        {
+                            self.tool_order = DEFAULT_TOOLS.to_vec();
+                            ui.close();
+                        }
                     });
                     let scroll = if horizontal {
                         egui::ScrollArea::horizontal()
@@ -3414,22 +3495,14 @@ impl SymphonyApp {
     }
 
     fn tool_buttons(&mut self, ui: &mut egui::Ui) {
-        const TOOLS: [Tool; 13] = [
-            Tool::Select,
-            Tool::Transform,
-            Tool::Brush,
-            Tool::Line,
-            Tool::Text,
-            Tool::Eraser,
-            Tool::LineEditor,
-            Tool::Paint,
-            Tool::CloseGap,
-            Tool::Dropper,
-            Tool::Guides,
-            Tool::Hand,
-            Tool::Zoom,
-        ];
+        let order = self.tool_order.clone();
         let context = self.s.tool_context();
+        // Cmd-drag (Ctrl elsewhere) a tool to move it, as Mac toolbars do.
+        let moving_id = ui.scope_id().with("tool-moving");
+        let mut moving: Option<Tool> = ui.data(|d| d.get_temp(moving_id));
+        let mut rects: Vec<(Tool, egui::Rect)> = Vec::new();
+        let mut reorder: Option<(Tool, usize)> = None;
+        let command = ui.input(|i| i.modifiers.command);
         let id = ui.scope_id().with("tool-flyout");
         let mut flyout: ToolFlyout = ui.data(|data| data.get_temp(id)).unwrap_or_default();
         let (now, pointer, released, down, escape) = ui.input(|i| {
@@ -3447,7 +3520,7 @@ impl SymphonyApp {
         let mut hovered = None;
         let mut anchor = None;
         ui.spacing_mut().item_spacing = egui::Vec2::splat(2.0);
-        for tool in TOOLS.into_iter().filter(|tool| tool.fits(context)) {
+        for tool in order.into_iter().filter(|tool| tool.fits(context)) {
             let mut tip = keymap::tooltip(self.profile, tool_action(tool));
             // Select shows that it also transforms what it selected.
             let icon = match tool {
@@ -3487,6 +3560,57 @@ impl SymphonyApp {
                 tool.planned_for().is_none(),
                 &tip,
             );
+            rects.push((tool, response.rect));
+            if response.drag_started() && command {
+                moving = Some(tool);
+            }
+            // Right-click: move it, or put every tool back.
+            response.context_menu(|ui| {
+                let at = self.tool_order.iter().position(|&t| t == tool).unwrap_or(0);
+                let count = self.tool_order.len();
+                let (earlier, later) = if self.tool_dock.horizontal() {
+                    ("Move Left", "Move Right")
+                } else {
+                    ("Move Up", "Move Down")
+                };
+                if ui.add_enabled(at > 0, egui::Button::new(earlier)).clicked() {
+                    reorder = Some((tool, at - 1));
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(at + 1 < count, egui::Button::new(later))
+                    .clicked()
+                {
+                    reorder = Some((tool, at + 1));
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .add_enabled(
+                        self.tool_order != DEFAULT_TOOLS,
+                        egui::Button::new("Reset Tool Order"),
+                    )
+                    .on_hover_text("Most used first: Brush, Eraser, Select, and so on")
+                    .clicked()
+                {
+                    reorder = None;
+                    self.tool_order = DEFAULT_TOOLS.to_vec();
+                    ui.close();
+                }
+                let key = if cfg!(target_os = "macos") {
+                    "Cmd"
+                } else {
+                    "Ctrl"
+                };
+                ui.label(
+                    egui::RichText::new(format!("{key}-drag a tool to move it too."))
+                        .font(theme::dense())
+                        .color(theme::TEXT_SECONDARY),
+                );
+            });
+            if moving.is_some() {
+                continue;
+            }
             if matches!(tool, Tool::Select | Tool::Brush | Tool::Line | Tool::Paint) {
                 let marker = response.rect.right_bottom() - egui::vec2(4.0, 4.0);
                 ui.painter().add(egui::Shape::convex_polygon(
@@ -3517,6 +3641,26 @@ impl SymphonyApp {
                 self.open_tool_properties();
             }
         }
+        if let Some((tool, to)) = reorder {
+            move_tool(&mut self.tool_order, tool, to);
+        }
+        if let Some(tool) = moving {
+            flyout = ToolFlyout::default();
+            match self.moving_tool(ui, tool, &rects, pointer, down) {
+                Some(to) => {
+                    move_tool(&mut self.tool_order, tool, to);
+                    moving = None;
+                }
+                None if escape => moving = None,
+                None => {}
+            }
+        }
+        ui.data_mut(|d| match moving {
+            Some(t) => {
+                d.insert_temp(moving_id, t);
+            }
+            None => d.remove::<Tool>(moving_id),
+        });
         if flyout.hovered.map(|(tool, _)| tool) != hovered {
             flyout.hovered = hovered.map(|tool| (tool, now));
         }
@@ -3552,6 +3696,58 @@ impl SymphonyApp {
             }
         }
         ui.data_mut(|data| data.insert_temp(id, flyout));
+    }
+
+    /// A tool being moved: a bar shows where it lands. Returns its new
+    /// place in the full order once the button comes up.
+    fn moving_tool(
+        &self,
+        ui: &egui::Ui,
+        tool: Tool,
+        rects: &[(Tool, egui::Rect)],
+        pointer: Option<egui::Pos2>,
+        down: bool,
+    ) -> Option<usize> {
+        let horizontal = self.tool_dock.horizontal();
+        let along = |p: egui::Pos2| if horizontal { p.x } else { p.y };
+        let p = pointer.or(ui.ctx().pointer_latest_pos())?;
+        // The first shown tool whose middle is past the pointer.
+        let slot = rects
+            .iter()
+            .position(|(_, r)| along(p) < along(r.center()))
+            .unwrap_or(rects.len());
+        let edge = |r: egui::Rect, before: bool| {
+            let (at, size) = match (horizontal, before) {
+                (true, true) => (r.left_center(), egui::vec2(2.0, r.height())),
+                (true, false) => (r.right_center(), egui::vec2(2.0, r.height())),
+                (false, true) => (r.center_top(), egui::vec2(r.width(), 2.0)),
+                (false, false) => (r.center_bottom(), egui::vec2(r.width(), 2.0)),
+            };
+            egui::Rect::from_center_size(at, size)
+        };
+        let bar = match (rects.get(slot), rects.last()) {
+            (Some((_, r)), _) => edge(*r, true),
+            (None, Some((_, r))) => edge(*r, false),
+            _ => egui::Rect::NOTHING,
+        };
+        ui.painter().rect_filled(bar, 1.0, theme::ACCENT_SELECT);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        if down {
+            return None;
+        }
+        // Before the tool shown at `slot`, or after the last shown one.
+        let mut rest = self.tool_order.clone();
+        rest.retain(|&t| t != tool);
+        Some(match rects.get(slot).map(|(t, _)| *t) {
+            Some(t) if t == tool => self.tool_order.iter().position(|&x| x == tool).unwrap_or(0),
+            Some(t) => rest.iter().position(|&x| x == t).unwrap_or(rest.len()),
+            None => rects
+                .iter()
+                .rev()
+                .find(|(t, _)| *t != tool)
+                .and_then(|(t, _)| rest.iter().position(|x| x == t))
+                .map_or(rest.len(), |i| i + 1),
+        })
     }
 
     fn tool_flyout(
@@ -6499,12 +6695,21 @@ impl eframe::App for SymphonyApp {
         let saved = Saved {
             remaps: keymap::remaps(),
             tool_dock: self.tool_dock,
+            tool_order: if self.tool_order == DEFAULT_TOOLS {
+                Vec::new()
+            } else {
+                self.tool_order
+                    .iter()
+                    .map(|&t| tool_action(t).id().to_owned())
+                    .collect()
+            },
             recent_projects: self.recent_projects.clone(),
             wallpaper: self.wallpaper.choice.clone(),
             wallpaper_blur: self.wallpaper.blur,
             interface_animations: self.interface_animations,
             interface_effects: self.interface_effects,
             follow_display: self.follow_display,
+            window_menus: self.window_menus,
             workspace: self.workspace,
             layers_view: self.node_view.layers_view,
             layouts: self.layouts.clone(),
@@ -6737,6 +6942,8 @@ impl SymphonyApp {
                                 {
                                     changed |= symphony_ui::form::toggle(ui,&mut self.follow_display,
                                         "Follow Mac display settings",Some("Respect Reduce Motion, Reduce Transparency and Increase Contrast without changing your choices above.")).changed();
+                                    symphony_ui::form::toggle(ui, &mut self.window_menus,
+                                        "Menus in the window too", Some("The Mac menu bar at the top of the screen has every menu. On, they also show in Symphony's window."));
                                 }
                                 if changed {
                                     self.display = display_preferences::Display::system(self.follow_display);
@@ -8286,5 +8493,46 @@ mod preferences_tests {
                 "dim {dim}: window at {window}, dimming at {scrim}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tool_order_tests {
+    use super::*;
+
+    #[test]
+    fn eraser_sits_under_brush_by_default() {
+        assert_eq!(DEFAULT_TOOLS[0], Tool::Brush);
+        assert_eq!(DEFAULT_TOOLS[1], Tool::Eraser);
+        // Every tool the toolbar offers is in the order once.
+        for t in Tool::ALL.into_iter().filter(|&t| t != Tool::Pencil) {
+            assert_eq!(
+                DEFAULT_TOOLS.iter().filter(|&&x| x == t).count(),
+                1,
+                "{t:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_saved_order_comes_back_and_new_tools_find_a_place() {
+        let mut order = DEFAULT_TOOLS.to_vec();
+        move_tool(&mut order, Tool::Zoom, 0);
+        let ids: Vec<String> = order
+            .iter()
+            .map(|&t| tool_action(t).id().to_owned())
+            .collect();
+        assert_eq!(tool_order_from(&ids), order);
+        // An older save without Guides, and an id that no longer exists.
+        let old: Vec<String> = ids
+            .iter()
+            .filter(|id| id.as_str() != "tool.guides")
+            .cloned()
+            .chain(["tool.gone".to_owned()])
+            .collect();
+        let back = tool_order_from(&old);
+        assert_eq!(back.len(), DEFAULT_TOOLS.len());
+        assert!(back.contains(&Tool::Guides));
+        assert_eq!(back[0], Tool::Zoom);
     }
 }

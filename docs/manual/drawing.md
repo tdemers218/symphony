@@ -16,15 +16,15 @@ with `Tab`.
 | Tool | Key | What it does |
 | --- | --- | --- |
 | Brush | `B` [`Alt+B`] | Pressure-sensitive lines, drawn as filled shapes. Vector or Textured Vector, or a pixel brush that paints pixels. |
-| Pencil | – [`Alt+/`] | A centre line with a thickness, with round or flat tips. In the Brush button's variants. |
-| Line | `L` [–] | A straight line in the Brush's style. Its flyout also draws an ellipse, a rectangle or a triangle. |
-| Text | `T` [–] | Type text. It becomes vector letter shapes you can edit later. |
 | Eraser | `E` [`Alt+E`] | Erases lines and paint. |
 | Select | `S` [`Alt+S`] | Select, move, scale, rotate and cut artwork. |
-| Line Editor | `N` [–] | Push, smooth, thicken or thin lines with a soft brush. |
-| Guides | `Shift+G` [–] | Perspective guides and grids: drag their points; lines follow them. See [Guides](#guides). |
+| Pencil | – [`Alt+/`] | A centre line with a thickness, with round or flat tips. In the Brush button's variants. |
 | Paint, Close Gap, Dropper | see [Colour and paint](colour.md) | |
+| Line | `L` [–] | A straight line in the Brush's style. Its flyout also draws an ellipse, a rectangle or a triangle. |
+| Line Editor | `N` [–] | Push, smooth, thicken or thin lines with a soft brush. |
+| Text | `T` [–] | Type text. It becomes vector letter shapes you can edit later. |
 | Transform | `X` [`Shift+T`] | Move layers and pegs; see [Keys, pegs and the camera](animating.md). |
+| Guides | `Shift+G` [–] | Perspective guides and grids: drag their points; lines follow them. See [Guides](#guides). |
 | Hand, Zoom | `H`, `Z` [–, `Alt+Z`] | Pan and zoom. Hold `Space` to pan with any tool. |
 
 The pen's eraser end erases with any tool.
