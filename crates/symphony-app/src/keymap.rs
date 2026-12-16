@@ -120,6 +120,7 @@ pub enum Action {
     ToolLineEditor,
     ToolHand,
     ToolZoom,
+    ToolGuides,
     SelectCutter,
     ToggleSelectedPoints,
     ArrangeNodes,
@@ -148,7 +149,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Action; 113] = [
+    pub const ALL: [Action; 114] = [
         Action::NewScene,
         Action::Open,
         Action::PreviousVersion,
@@ -230,6 +231,7 @@ impl Action {
         Action::ToolLineEditor,
         Action::ToolHand,
         Action::ToolZoom,
+        Action::ToolGuides,
         Action::SelectCutter,
         Action::ToggleSelectedPoints,
         Action::ArrangeNodes,
@@ -348,6 +350,7 @@ impl Action {
             Action::ToolLineEditor => "tool.line_editor",
             Action::ToolHand => "tool.hand",
             Action::ToolZoom => "tool.zoom",
+            Action::ToolGuides => "tool.guides",
             Action::SelectCutter => "drawing.cutter",
             Action::ToggleSelectedPoints => "drawing.show-points",
             Action::ArrangeNodes => "node.arrange",
@@ -457,6 +460,7 @@ impl Action {
             Action::ToolLineEditor => "Line Editor",
             Action::ToolHand => "Hand",
             Action::ToolZoom => "Zoom",
+            Action::ToolGuides => "Guides",
             Action::SelectCutter => "Cutter",
             Action::ToggleSelectedPoints => "Show selected points",
             Action::ArrangeNodes => "Arrange nodes",
@@ -613,6 +617,8 @@ fn harmony(action: Action) -> Option<Binding> {
         Action::ToolLineEditor => None,
         Action::ToolHand => None,
         Action::ToolZoom => b(Key::Z, ALT),
+        // Harmony sets guides up in its Guides view, with no tool or key.
+        Action::ToolGuides => None,
         Action::Timeline(TimelineAction::SetKey) => b(Key::K, NONE),
         Action::Timeline(TimelineAction::CopyDrawing) => b(Key::C, CMD),
         Action::Timeline(TimelineAction::PasteDrawing) => b(Key::V, CMD),
@@ -666,6 +672,7 @@ fn symphony(action: Action) -> Option<Binding> {
         Action::ToolLineEditor => b(Key::N, NONE),
         Action::ToolHand => b(Key::H, NONE),
         Action::ToolZoom => b(Key::Z, NONE),
+        Action::ToolGuides => b(Key::G, SHIFT),
         Action::SelectCutter => b(Key::C, NONE),
         Action::ToggleSelectedPoints => b(Key::I, NONE),
         Action::ArrangeNodes => b(Key::A, NONE),
@@ -744,6 +751,7 @@ pub fn scope(profile: Profile, action: Action) -> Scope {
         | ToolLineEditor
         | ToolHand
         | ToolZoom
+        | ToolGuides
         | ShowStrokes
         | RespectProtectedColours
         | SwitchLineColourArt

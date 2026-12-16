@@ -195,6 +195,10 @@ pub enum Edit {
         before: Vec<crate::doc::Bookmark>,
         after: Vec<crate::doc::Bookmark>,
     },
+    SetGuides {
+        before: Box<crate::guide::Guides>,
+        after: Box<crate::guide::Guides>,
+    },
     AddLayer(Box<LayerSnapshot>),
     /// The camera frame's black bars, before and after.
     SetBars {
@@ -553,6 +557,9 @@ impl Edit {
             Edit::SetBookmarks { before, after } => {
                 s.bookmarks.clone_from(if forward { after } else { before });
             }
+            Edit::SetGuides { before, after } => {
+                s.guides = (**if forward { after } else { before }).clone();
+            }
             Edit::SetBars { before, after } => {
                 s.settings.bars = if forward { *after } else { *before };
             }
@@ -625,6 +632,10 @@ impl Edit {
             }
             // The Camera's settings, live: first before, latest after.
             (Edit::SetCamera { after, .. }, Edit::SetCamera { after: a2, .. }) => {
+                after.clone_from(a2);
+                true
+            }
+            (Edit::SetGuides { after, .. }, Edit::SetGuides { after: a2, .. }) => {
                 after.clone_from(a2);
                 true
             }

@@ -679,6 +679,7 @@ fn tool_icon(t: Tool) -> Icon {
         Tool::Dropper => Icon::Dropper,
         Tool::LineEditor => Icon::LineEdit,
         Tool::Hand => Icon::Hand,
+        Tool::Guides => Icon::Guides,
         Tool::Zoom => Icon::Zoom,
     }
 }
@@ -707,6 +708,7 @@ fn tool_action(t: Tool) -> Action {
         Tool::Dropper => Action::ToolDropper,
         Tool::LineEditor => Action::ToolLineEditor,
         Tool::Hand => Action::ToolHand,
+        Tool::Guides => Action::ToolGuides,
         Tool::Zoom => Action::ToolZoom,
     }
 }
@@ -1071,6 +1073,19 @@ impl SymphonyApp {
                 Ok("Pencil") => s.tool = Tool::Pencil,
                 Ok("Eraser") => s.tool = Tool::Eraser,
                 Ok("Text") => s.tool = Tool::Text,
+                // A two-point guide and a fisheye, with handles.
+                Ok("Guides") => {
+                    use symphony_core::guide::{Guide, GuideKind};
+                    s.tool = Tool::Guides;
+                    let (w, h) = (s.doc.settings.width as f32, s.doc.settings.height as f32);
+                    let f = s.guide_focal();
+                    s.doc.guides.list = vec![
+                        Guide::new(GuideKind::Fisheye, w, h, f),
+                        Guide::new(GuideKind::TwoPoint, w, h, f),
+                    ];
+                    s.doc.guides.list[0].shown = false;
+                    s.doc.guides.current = 1;
+                }
                 // The Line tool's shapes, with one of each drawn.
                 Ok(name @ ("Ellipse" | "Rectangle" | "Triangle")) => {
                     use session::LineShape;
@@ -3318,7 +3333,7 @@ impl SymphonyApp {
     }
 
     fn tool_buttons(&mut self, ui: &mut egui::Ui) {
-        const TOOLS: [Tool; 12] = [
+        const TOOLS: [Tool; 13] = [
             Tool::Select,
             Tool::Transform,
             Tool::Brush,
@@ -3329,6 +3344,7 @@ impl SymphonyApp {
             Tool::Paint,
             Tool::CloseGap,
             Tool::Dropper,
+            Tool::Guides,
             Tool::Hand,
             Tool::Zoom,
         ];
@@ -4106,23 +4122,59 @@ impl SymphonyApp {
             )
             .ctx(&canvas),
         );
-        use views::guides::Perspective;
-        for (mode, title, id) in [
+        use symphony_core::guide::GuideKind;
+        for kind in GuideKind::ALL {
+            let words = match kind {
+                GuideKind::OnePoint => "one point 1 point perspective vanishing horizon corridor",
+                GuideKind::TwoPoint => "two point 2 point perspective vanishing horizon building",
+                GuideKind::ThreePoint => {
+                    "three point 3 point perspective vanishing bird's eye worm's eye up down"
+                }
+                GuideKind::Grid => "square grid ruler field",
+                GuideKind::Isometric => "isometric iso grid game pixel axonometric",
+                GuideKind::Panorama => "panorama pan curvilinear horizontal pan background",
+                GuideKind::Fisheye => "fisheye fish eye five point 5 point curvilinear wide",
+            };
+            out.push(
+                Entry::new(
+                    &format!("Add {} guide", kind.title().to_lowercase()),
+                    Kind::Action,
+                    Command::AddGuide(kind),
+                    &format!("guide.add.{kind:?}").to_lowercase(),
+                )
+                .words(&format!("{words} guide drawing guides"))
+                .ctx(&canvas),
+            );
+        }
+        for (command, title, id, words) in [
             (
-                Perspective::OnePoint,
-                "One-point perspective guide",
-                "guide.one-point",
+                Command::ShowGuides(true),
+                "Show guides",
+                "guide.show",
+                "perspective grid",
             ),
             (
-                Perspective::TwoPoint,
-                "Two-point perspective guide",
-                "guide.two-point",
+                Command::ShowGuides(false),
+                "Hide guides",
+                "guide.hide",
+                "perspective grid",
             ),
-            (Perspective::Off, "Hide perspective guide", "guide.hide"),
+            (
+                Command::SnapToGuides(true),
+                "Snap lines to guides",
+                "guide.snap",
+                "perspective align follow ruler",
+            ),
+            (
+                Command::SnapToGuides(false),
+                "Draw freely over guides",
+                "guide.free",
+                "perspective snapping off align",
+            ),
         ] {
             out.push(
-                Entry::new(title, Kind::Action, Command::PerspectiveGuide(mode), id)
-                    .words("grid horizon vanishing point drawing")
+                Entry::new(title, Kind::Action, command, id)
+                    .words(words)
                     .ctx(&canvas),
             );
         }
@@ -4994,7 +5046,21 @@ impl SymphonyApp {
                 self.s.line_sculpt = mode;
                 self.s.line_points.clear();
             }
-            Command::PerspectiveGuide(mode) => self.s.guides.perspective = mode,
+            Command::AddGuide(kind) => {
+                self.s.add_guide(kind);
+                self.s.tool = Tool::Guides;
+            }
+            Command::ShowGuides(on) => {
+                let mut guides = self.s.doc.guides.clone();
+                guides.shown = on;
+                self.s.set_guides(guides, false);
+            }
+            Command::SnapToGuides(on) => {
+                let mut guides = self.s.doc.guides.clone();
+                guides.snap = on;
+                guides.shown |= on;
+                self.s.set_guides(guides, false);
+            }
             Command::ShowOnionAlignment => {
                 self.s.begin_onion_alignment();
                 if !matches!(self.hovered_view, Some(View::Camera | View::Drawing)) {

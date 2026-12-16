@@ -17,8 +17,9 @@ The long-term goal is everything Harmony does, plus the additions below.
   gradient, while the outline, the lines and the paint zones stay exactly
   as drawn, so repainting and recolouring keep working.
 - **Symmetry**: horizontal and vertical first, then radial and arbitrary.
-- **Guides that snap**: lines follow the perspective guides, and more
-  guide types arrive (three-point, isometric, curved, fisheye).
+- **More guides**: guides that follow a Smart Chart's camera moves, a
+  ruler and curve guide, symmetry guides, and guides set from a
+  reference photo's lines.
 - **Sculpt modes** for the Line Editor: inflate, shrink, pinch, relax.
 - **Pressure editing** with a curve, previewed before it applies.
 - **Brush sandbox**: a scratch surface in Tool Properties to try a brush

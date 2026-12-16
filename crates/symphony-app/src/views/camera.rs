@@ -176,6 +176,47 @@ struct Active {
     /// The Line tool's line, drawing-local: its points are rebuilt from
     /// this each move rather than following the pen's path.
     line: Option<LineDraft>,
+    /// Following a drawing guide: where the line started, in guide units,
+    /// and the direction it settled on once it had moved far enough.
+    guide: Option<GuideSnap>,
+}
+
+#[derive(Clone, Copy)]
+struct GuideSnap {
+    start: [f32; 2],
+    axis: Option<symphony_core::guide::Axis>,
+    /// Canvas (scene) units to guide units.
+    framing: f32,
+    focal: f32,
+    /// How far, in guide units, a line goes before it picks a direction.
+    settle: f32,
+}
+
+impl GuideSnap {
+    fn to_guide(self, (x, y): (f32, f32)) -> [f32; 2] {
+        [x * self.framing, y * self.framing]
+    }
+    fn to_scene(self, p: [f32; 2]) -> (f32, f32) {
+        (p[0] / self.framing, p[1] / self.framing)
+    }
+}
+
+/// A point the pen reached (scene units), moved onto the guide direction
+/// the line follows, once it has one.
+fn guided(
+    snap: &mut GuideSnap,
+    guides: &symphony_core::guide::Guides,
+    scene: (f32, f32),
+) -> Option<(f32, f32)> {
+    let q = snap.to_guide(scene);
+    if snap.axis.is_none() {
+        let d = [q[0] - snap.start[0], q[1] - snap.start[1]];
+        if (d[0] * d[0] + d[1] * d[1]).sqrt() < snap.settle {
+            return None;
+        }
+        snap.axis = guides.pick_axis(snap.start, q, snap.focal);
+    }
+    snap.axis.map(|axis| snap.to_scene(axis.project(q)))
 }
 
 /// A line being dragged: start, end, the point a bend passes through
@@ -291,6 +332,58 @@ fn snap_line(start: [f32; 2], end: [f32; 2]) -> [f32; 2] {
 
 /// The line's points: straight, or a curve through `bend` (a quadratic
 /// whose middle passes through the bend point). Spaced about `step`.
+/// The pen at `scene`, drawing-local, moved onto the guide direction
+/// the stroke follows. When the stroke settles on a direction, the
+/// points it already has move onto it too.
+fn follow_guide(
+    a: &mut Active,
+    guides: &symphony_core::guide::Guides,
+    scene: (f32, f32),
+) -> (f32, f32) {
+    let Some(snap) = a.guide.as_mut() else {
+        return a.to_local.apply(scene.0, scene.1);
+    };
+    let settling = snap.axis.is_none();
+    let Some(on) = guided(snap, guides, scene) else {
+        return a.to_local.apply(scene.0, scene.1);
+    };
+    if settling {
+        if let (Some(axis), Some(from_local)) = (snap.axis, a.to_local.inverse()) {
+            for p in &mut a.stroke.points {
+                let q = snap.to_guide(from_local.apply(p.x, p.y));
+                let (x, y) = snap.to_scene(axis.project(q));
+                (p.x, p.y) = a.to_local.apply(x, y);
+            }
+        }
+    }
+    a.to_local.apply(on.0, on.1)
+}
+
+/// The Line tool: a straight line's end moved onto the straight guide
+/// direction closest to it (not while Shift or Alt shape it).
+fn guide_line_end(
+    d: &mut LineDraft,
+    snap: Option<&GuideSnap>,
+    guides: &symphony_core::guide::Guides,
+    to_local: Affine,
+    scene: (f32, f32),
+    shaped: bool,
+) {
+    use symphony_core::guide::Axis;
+    let Some(snap) = snap.filter(|_| !shaped && d.shape == crate::session::LineShape::Line) else {
+        return;
+    };
+    let q = snap.to_guide(scene);
+    let far = (q[0] - snap.start[0]).hypot(q[1] - snap.start[1]) >= snap.settle;
+    if let Some(axis @ Axis::Line { .. }) =
+        guides.pick_axis(snap.start, q, snap.focal).filter(|_| far)
+    {
+        let (x, y) = snap.to_scene(axis.project(q));
+        let (x, y) = to_local.apply(x, y);
+        d.end = [x, y];
+    }
+}
+
 fn line_points(d: &LineDraft, step: f32) -> Vec<Point> {
     use crate::session::LineShape;
     let point = |[x, y]: [f32; 2]| Point {
@@ -1368,7 +1461,7 @@ fn top_toolbar(
                         art_layer_toolbar(ui, s, profile);
                     }
                     let mut display = |ui: &mut egui::Ui| {
-                        s.guides.menu(ui);
+                        super::guides::toolbar(ui, s);
                         if !drawing_only {
                             bars_menu(ui, s);
                             widgets::toggle_button(ui, render_effects, "Render effects")
@@ -2512,6 +2605,12 @@ pub fn ui(
     ) && !navigating_now
         && projected_layer.is_some();
     let locked = s.doc.column(s.selected).is_some_and(|c| c.locked);
+    // Lines follow the drawing guides (Brush, Pencil and Line, as in
+    // Harmony), when they're shown and snapping is on.
+    let guide_snap = (s.doc.guides.snap
+        && s.doc.guides.visible()
+        && matches!(s.tool, Tool::Brush | Tool::Pencil | Tool::Line))
+    .then(|| (state.framing, s.guide_focal()));
     for sm in samples {
         let pos = Pos2::new(sm.x as f32 / zoom_factor, sm.y as f32 / zoom_factor);
         let (sx, sy) = state.last_view.apply(pos.x, pos.y);
@@ -2634,6 +2733,13 @@ pub fn ui(
                             kind != StrokeKind::Invisible && settings.texture.is_none()
                         }),
                         live: None,
+                        guide: guide_snap.map(|(framing, focal)| GuideSnap {
+                            start: [sx * framing, sy * framing],
+                            axis: None,
+                            framing,
+                            focal,
+                            settle: 10.0 * px * framing,
+                        }),
                         line: (s.tool == Tool::Line).then_some(LineDraft {
                             start: [first.x, first.y],
                             end: [first.x, first.y],
@@ -2653,12 +2759,20 @@ pub fn ui(
                     let (x, y) = a.to_local.apply(sx, sy);
                     if let Some(d) = a.line.as_mut() {
                         d.follow([x, y], shift, alt);
+                        guide_line_end(
+                            d,
+                            a.guide.as_ref(),
+                            &s.doc.guides,
+                            a.to_local,
+                            (sx, sy),
+                            shift || alt,
+                        );
                         a.stroke.points = line_points(d, a.min_step * 2.0);
                     }
                     // Rebuilt, not extended: stamp the textured preview anew.
                     a.live = None;
                 } else if let Some(a) = state.active.as_mut() {
-                    let (x, y) = a.to_local.apply(sx, sy);
+                    let (x, y) = follow_guide(a, &s.doc.guides, (sx, sy));
                     let raw = Point {
                         x,
                         y,
@@ -2713,6 +2827,14 @@ pub fn ui(
                     let (x, y) = a.to_local.apply(sx, sy);
                     if let Some(d) = a.line.as_mut() {
                         d.follow([x, y], shift, alt);
+                        guide_line_end(
+                            d,
+                            a.guide.as_ref(),
+                            &s.doc.guides,
+                            a.to_local,
+                            (sx, sy),
+                            shift || alt,
+                        );
                         a.stroke.points = line_points(d, a.min_step * 2.0);
                     }
                     // A line is exactly its draft: no smoothing or thinning.
@@ -2731,7 +2853,7 @@ pub fn ui(
                     // every stroke lost its last stretch and drawn shapes
                     // didn't close. Lifting reports ~0 pressure, so keep
                     // the last pressure.
-                    let (x, y) = a.to_local.apply(sx, sy);
+                    let (x, y) = follow_guide(&mut a, &s.doc.guides, (sx, sy));
                     let (pressure, pen) = a
                         .stroke
                         .points
@@ -2813,7 +2935,37 @@ pub fn ui(
         );
     }
 
-    s.guides.paint(&painter, view, w, h);
+    // Drawing guides, in the Camera frame's units; the Guides tool drags
+    // their points.
+    let guide_view = super::guides::view_of(view, state.framing);
+    let guide_focal = s.guide_focal();
+    let guiding = s.tool == Tool::Guides;
+    super::guides::paint(
+        &painter,
+        &s.doc.guides,
+        guide_focal,
+        guide_view,
+        rect,
+        guiding,
+    );
+    if guiding && !navigating_now && !aligning && !matching {
+        super::guides::edit(ui, &response, &painter, s, guide_view, rect);
+    } else if matches!(s.tool, Tool::Brush | Tool::Pencil | Tool::Line)
+        && state.active.is_none()
+        && !navigating_now
+        && s.doc.guides.visible()
+    {
+        if let Some(at) = response.hover_pos() {
+            super::guides::paint_pointer_axes(
+                &painter,
+                &s.doc.guides,
+                guide_focal,
+                guide_view,
+                rect,
+                at,
+            );
+        }
+    }
     let pen_eraser = samples.last().is_some_and(|l| l.tool == PenTool::Eraser);
     if aligning {
         if response.hovered() || response.dragged() {
@@ -3228,6 +3380,11 @@ fn draw_cursor(ui: &egui::Ui, response: &egui::Response, rect: Rect, s: &Session
         return;
     };
     if !(response.hovered() || response.dragged() || response.contains_pointer()) {
+        return;
+    }
+    // The Guides tool keeps the system pointer, which shows what a drag
+    // on a handle does.
+    if s.tool == Tool::Guides {
         return;
     }
     ui.ctx().set_cursor_icon(egui::CursorIcon::None);

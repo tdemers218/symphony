@@ -24,7 +24,10 @@ pub enum Command {
     LineShape(crate::session::LineShape),
     ShowOnionAlignment,
     UndoThrough(usize),
-    PerspectiveGuide(crate::views::guides::Perspective),
+    /// Add a drawing guide and pick the Guides tool to place it.
+    AddGuide(symphony_core::guide::GuideKind),
+    ShowGuides(bool),
+    SnapToGuides(bool),
     OpenExport(symphony_render::Format),
     Setting(Setting),
     GoToFrame(u32),

@@ -16,6 +16,7 @@ pub mod doc;
 pub mod dynamics;
 pub mod filter;
 pub mod graph;
+pub mod guide;
 pub mod harmony;
 pub mod height;
 pub mod history;

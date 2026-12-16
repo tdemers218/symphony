@@ -62,10 +62,12 @@ pub enum Icon {
     ArtSketch,
     /// Search: a plain magnifier (Zoom's, without the plus).
     Search,
+    /// The Guides tool: a horizon and lines meeting at a point on it.
+    Guides,
 }
 
 impl Icon {
-    pub const ALL: [Icon; 44] = [
+    pub const ALL: [Icon; 45] = [
         Icon::Select,
         Icon::Cutter,
         Icon::Transform,
@@ -110,6 +112,7 @@ impl Icon {
         Icon::ArtUnderlay,
         Icon::ArtSketch,
         Icon::Search,
+        Icon::Guides,
     ];
 }
 
@@ -386,6 +389,15 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, colour: Color32) {
         Icon::Search => {
             g.circle(p, 7.0, 7.0, 4.2);
             g.line(p, &[(10.2, 10.2), (13.6, 13.6)]);
+        }
+        Icon::Guides => {
+            // A horizon, with a road's edges and a crossing line running
+            // to the point on it.
+            g.line(p, &[(1.8, 6.0), (14.2, 6.0)]);
+            g.line(p, &[(8.0, 6.0), (2.6, 14.0)]);
+            g.line(p, &[(8.0, 6.0), (13.4, 14.0)]);
+            g.line(p, &[(4.6, 11.0), (11.4, 11.0)]);
+            g.dot(p, 8.0, 6.0, 1.5);
         }
         Icon::ZoomOut => {
             g.circle(p, 7.0, 7.0, 4.2);

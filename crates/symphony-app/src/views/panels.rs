@@ -929,6 +929,7 @@ fn tool_page(tool: Tool) -> (&'static str, &'static str, &'static str) {
         Tool::Pencil => ("Pencil", "drawing", "Pencil"),
         Tool::Eraser => ("Eraser", "drawing", "Eraser"),
         Tool::Text => ("Text", "drawing", "Text"),
+        Tool::Guides => ("Guides", "drawing", "Guides"),
         Tool::LineEditor => ("Line Editor", "drawing", "Line Editor"),
         Tool::Paint => ("Paint", "colour", "Paint"),
         Tool::CloseGap => ("Close Gap", "colour", "Close gaps"),
@@ -1015,6 +1016,7 @@ fn tool_properties_body(ui: &mut egui::Ui, s: &mut Session, presets: &mut Preset
             brush_controls(ui, s, presets, false);
         }
         Tool::Text => text_controls(ui, s),
+        Tool::Guides => crate::views::guides::tool_ui(ui, s),
         Tool::Eraser => {
             form::how(
                 ui,

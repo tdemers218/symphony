@@ -26,7 +26,7 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, node_view: &mut NodeViewState) {
             ui.data_mut(|data| data.insert_temp(mode_id, orbit_mode));
         }
         if orbit_mode {
-            s.guides.menu(ui);
+            super::guides::toolbar(ui, s);
             if ui.button("Reset view").clicked() {
                 ui.data_mut(|data| data.remove::<Orbit>(orbit_id));
             }
@@ -538,15 +538,33 @@ fn orbit_stage(
         }
     }
 
-    for point in s.guides.vanishing_points() {
-        line(
-            camera,
-            guide(point),
-            Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(0.55)),
-        );
+    // The drawing guides, on the Camera's plane, and a line from the
+    // Camera to each vanishing point.
+    let (gw, gh) = (
+        s.doc.settings.width.max(1) as f32,
+        s.doc.settings.height.max(1) as f32,
+    );
+    let focal = s.guide_focal();
+    let to_plane = |p: [f32; 2]| guide([p[0] / gw, p[1] / gh]);
+    if s.doc.guides.shown {
+        for g in s.doc.guides.list.iter().filter(|g| g.shown) {
+            for point in g.vanishing_points(focal) {
+                line(
+                    camera,
+                    to_plane(point),
+                    Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(0.55)),
+                );
+            }
+        }
     }
-    s.guides
-        .paint_projected(&painter, |point| project(guide(point)));
+    super::guides::paint_with(
+        &painter,
+        &s.doc.guides,
+        focal,
+        [-gw / 2.0, -gh / 2.0, gw / 2.0, gh / 2.0],
+        |p| project(to_plane(p)),
+        false,
+    );
     painter.text(
         rect.left_bottom() + Vec2::new(12.0, -10.0),
         Align2::LEFT_BOTTOM,

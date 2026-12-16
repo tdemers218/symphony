@@ -22,6 +22,7 @@ with `Tab`.
 | Eraser | `E` [`Alt+E`] | Erases lines and paint. |
 | Select | `S` [`Alt+S`] | Select, move, scale, rotate and cut artwork. |
 | Line Editor | `N` [–] | Push, smooth, thicken or thin lines with a soft brush. |
+| Guides | `Shift+G` [–] | Perspective guides and grids: drag their points; lines follow them. See [Guides](#guides). |
 | Paint, Close Gap, Dropper | see [Colour and paint](colour.md) | |
 | Transform | `X` [`Shift+T`] | Move layers and pegs; see [Keys, pegs and the camera](animating.md). |
 | Hand, Zoom | `H`, `Z` [–, `Alt+Z`] | Pan and zoom. Hold `Space` to pan with any tool. |
@@ -221,10 +222,71 @@ to show. Set either count to zero to hide that side. Their colours are in **Pref
 
 ## Guides
 
-The **Guides** menu in the canvas toolbar shows reference guides on the
-stage in Camera and Drawing: **Centre lines**, a **Horizon**, and **One
-point** or **Two points** perspective with adjustable spread. Guides are
-for reference; they don't snap or constrain lines yet (**Planned**).
+Guides help you draw in perspective: lines that run to vanishing points,
+grids, and curved guides for panoramas and fisheye shots. Pick the
+**Guides** tool in the Tools toolbar (`Shift+G` in the Symphony profile,
+or search "guide"). Its settings are in Tool Properties.
+
+**Add a guide** from **Add guide** in Tool Properties, or search "Add
+two-point guide":
+
+| Guide | For |
+| --- | --- |
+| One point | Depth runs to one point: a corridor, a road, a room seen square on. |
+| Two points | A corner toward you: buildings and furniture turned at an angle. |
+| Three points | Looking up or down: verticals run to a third point. |
+| Square grid | Lines along and square to the horizon. |
+| Isometric | Three directions with no vanishing point: game art and long pans. 30° or 2:1 game angle. |
+| Panorama | Horizontal lines curve: a background to pan across. |
+| Fisheye | Every line curves around the middle, as through a fisheye lens. |
+
+A scene can have several guides; tick **Show** beside each one you want
+on the canvas, and click a name to edit it. Guides are saved with the
+scene, and every change undoes.
+
+### Line a guide up
+
+With the Guides tool, drag on the canvas:
+
+- **A square point**: a vanishing point. It slides along the horizon, so
+  the horizon never tilts by accident.
+- **The middle square**: moves the whole guide.
+- **The horizon**: moves it up or down.
+- **The round handle** on the horizon: turns it. It settles on level as
+  it passes, and `Shift` turns in 15° steps. **Level the horizon** in
+  Tool Properties straightens it.
+- **Round points** on a panorama or fisheye: how much the lines bend. On
+  a grid: the cell size.
+- **An arrow at the canvas's edge** stands for a point beyond it. Drag the
+  arrow to move that point, without zooming out to find it.
+
+**Lock points** keeps a stray click from moving a guide.
+
+### Perspective that matches the Camera
+
+Two- and three-point guides can keep **Square corners for the lens**:
+moving one point swings the others, so a box stays square for the
+Camera's lens, and changing the lens moves the points. With it off,
+Tool Properties shows which lens the points you placed describe (such as
+"35 mm (54°)"), and **Use this lens on the Camera** sets the Camera to
+it.
+
+The **Camera lens** section in the Guides tool's properties has the
+Camera's lens, focal length and field of view, the same settings as the
+Camera node. The lens bends the picture after you draw, so draw straight
+lines on straight guides.
+
+### Draw along a guide
+
+With **Snap** on (in the canvas toolbar, or **Snap lines to guides** in
+the Guides tool's properties), lines from the **Brush**, **Pencil** and
+**Line** tools follow the guide direction closest to the way they start:
+toward a vanishing point, along the horizon, upright, or around a
+curve. Faint dashed lines through the pointer show the directions on
+offer. Turn **Snap** off to draw freely over the guides. **Guides** in
+the canvas toolbar shows or hides them all.
+
+**Centre lines** (Across and Down) mark the stage's middle.
 
 ## Drawing preferences
 

@@ -5144,7 +5144,11 @@ fn amount(ui: &mut egui::Ui, label: &str, help: &str, value: &mut f32) {
 
 /// The Camera's lens: one from the kit, its length, and its kind with
 /// that kind's own settings.
-fn lens_settings(ui: &mut egui::Ui, fov: &mut f32, lens: &mut symphony_core::camera::Lens) {
+pub(crate) fn lens_settings(
+    ui: &mut egui::Ui,
+    fov: &mut f32,
+    lens: &mut symphony_core::camera::Lens,
+) {
     use symphony_core::camera::{fov_of_mm, mm_of_fov, Lens, KIT};
     let mm = mm_of_fov(*fov);
     let current = KIT

@@ -222,6 +222,9 @@ pub struct Scene {
     /// In-betweens Symphony drew between keys (tween.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tweens: Vec<crate::tween::Tween>,
+    /// Perspective guides and grids to draw along (guide.rs).
+    #[serde(default, skip_serializing_if = "crate::guide::Guides::is_default")]
+    pub guides: crate::guide::Guides,
     /// The Camera node's settings: depth of field, light and look.
     #[serde(
         default,
@@ -421,6 +424,7 @@ impl Scene {
             camera_motion: CameraMotion::default(),
             camera: Default::default(),
             tweens: Vec::new(),
+            guides: Default::default(),
             ids,
             version: 0,
         }

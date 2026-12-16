@@ -35,6 +35,9 @@ pub enum Tool {
     LineEditor,
     /// Type text; it becomes vector letter shapes in the drawing.
     Text,
+    /// Set up perspective guides and grids: drag their points on the
+    /// canvas; their settings are in Tool Properties.
+    Guides,
 }
 
 /// What the tools would act on.
@@ -100,7 +103,7 @@ impl PaintMode {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 13] = [
+    pub const ALL: [Tool; 14] = [
         Tool::Select,
         Tool::Transform,
         Tool::Brush,
@@ -112,6 +115,7 @@ impl Tool {
         Tool::CloseGap,
         Tool::Dropper,
         Tool::LineEditor,
+        Tool::Guides,
         Tool::Hand,
         Tool::Zoom,
     ];
@@ -122,7 +126,10 @@ impl Tool {
     pub fn fits(self, context: ToolContext) -> bool {
         match context {
             ToolContext::Drawing => !matches!(self, Tool::Transform | Tool::Pencil),
-            ToolContext::Peg => matches!(self, Tool::Transform | Tool::Hand | Tool::Zoom),
+            ToolContext::Peg => matches!(
+                self,
+                Tool::Transform | Tool::Guides | Tool::Hand | Tool::Zoom
+            ),
         }
     }
 
@@ -141,6 +148,7 @@ impl Tool {
             | Tool::CloseGap
             | Tool::LineEditor
             | Tool::Text
+            | Tool::Guides
             | Tool::Dropper => None,
         }
     }
@@ -589,7 +597,6 @@ pub struct Session {
     /// Pressure response, as a gamma (E4.1). 1 = linear.
     pub pressure_gamma: f32,
     pub onion: Onion,
-    pub guides: crate::views::guides::Guides,
     /// Harmony's Brush Size Cursor preference (DESIGN D8.11).
     pub brush_size_cursor: bool,
     /// When Node Properties changes reach the scene (Preferences →
@@ -754,7 +761,6 @@ impl Session {
                 alignment: Default::default(),
                 alignment_edit: None,
             },
-            guides: Default::default(),
             brush_size_cursor: true,
             apply_mode: ApplyMode::default(),
             match_edit: None,
@@ -1226,6 +1232,93 @@ impl Session {
     }
 
     /// End the current gesture (drag, erase), so it undoes as one step.
+    /// The Camera lens's focal distance in guide units (the frame's width
+    /// seen across its field of view), at the current frame.
+    pub fn guide_focal(&self) -> f32 {
+        let fov = self.doc.camera_fov.at(self.frame);
+        let fov = if fov.is_finite() {
+            fov.clamp(6.0, 150.0)
+        } else {
+            60.0
+        };
+        symphony_core::guide::focal_of_fov(self.doc.settings.width.max(1) as f32, fov)
+    }
+
+    /// Change the drawing guides, undoably. `gesture`: part of an ongoing
+    /// drag or edit, one undo step until `end_gesture`.
+    pub fn set_guides(&mut self, after: symphony_core::guide::Guides, gesture: bool) {
+        if after == self.doc.guides {
+            return;
+        }
+        let edit = Edit::SetGuides {
+            before: Box::new(self.doc.guides.clone()),
+            after: Box::new(after),
+        };
+        if gesture {
+            self.history
+                .apply_merged(&mut self.doc, "Change guides", "guides", edit);
+        } else {
+            self.history
+                .apply(&mut self.doc, "Change guides", vec![edit]);
+        }
+    }
+
+    /// Add a guide of `kind`, placed for the Camera's lens, and make it
+    /// the one being edited.
+    pub fn add_guide(&mut self, kind: symphony_core::guide::GuideKind) {
+        let mut guides = self.doc.guides.clone();
+        let (w, h) = (
+            self.doc.settings.width as f32,
+            self.doc.settings.height as f32,
+        );
+        guides.list.push(symphony_core::guide::Guide::new(
+            kind,
+            w,
+            h,
+            self.guide_focal(),
+        ));
+        guides.current = guides.list.len() - 1;
+        guides.shown = true;
+        self.set_guides(guides, false);
+    }
+
+    /// Set the Camera's field of view (keyed at this frame when it's
+    /// animated) and lens, as part of a gesture.
+    pub fn set_camera_lens(&mut self, fov: f32, lens: symphony_core::camera::Lens) {
+        use symphony_core::anim::Value;
+        let before = self.doc.camera_fov.clone();
+        let mut after = before.clone();
+        if (fov - before.at(self.frame)).abs() > 1e-4 {
+            if matches!(before, Value::Keys(_)) {
+                after.set_key(self.frame, fov);
+            } else {
+                after = Value::Constant(fov);
+            }
+        }
+        if after != before {
+            self.history.apply_merged(
+                &mut self.doc,
+                "Change Camera lens",
+                "guide-lens",
+                Edit::SetCameraFov { before, after },
+            );
+        }
+        if lens != self.doc.camera.lens {
+            let before = self.doc.camera.clone();
+            let mut after = before.clone();
+            after.lens = lens;
+            self.history.apply_merged(
+                &mut self.doc,
+                "Change Camera lens",
+                "guide-lens",
+                Edit::SetCamera {
+                    before: Box::new(before),
+                    after: Box::new(after),
+                },
+            );
+        }
+    }
+
     pub fn end_gesture(&mut self) {
         self.finish_pixel_erase();
         self.history.seal();

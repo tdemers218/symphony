@@ -219,6 +219,7 @@ pub const BAR: &[(&str, &[Item])] = &[
                     Do(Action::ToolUnpaint),
                     Do(Action::ToolCloseGap),
                     Do(Action::ToolDropper),
+                    Do(Action::ToolGuides),
                     Do(Action::ToolHand),
                     Do(Action::ToolZoom),
                     Sep,

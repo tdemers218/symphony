@@ -1,128 +1,827 @@
-//! Stage-space reference overlays shared by Camera and Drawing.
-use eframe::egui::{self, Pos2, Stroke, Vec2};
+//! Drawing guides on the canvas (DESIGN: guides belong to the shot's
+//! picture). The guides themselves live on the scene
+//! (`symphony_core::guide`); this draws them, lets the Guides tool drag
+//! their points, and holds the Guides tool's properties.
+//!
+//! Guide units are the Camera frame's: the frame is the stage's width by
+//! its height, centred, at any field of view. In the Camera view a guide
+//! maps to the view by the framing (`view_of`), so a guide stays put on
+//! the picture when the lens changes, and the lens can move its points.
+use eframe::egui::{self, Pos2, Rect, Stroke, Vec2};
+use symphony_core::guide::{self, Axis, Guide, GuideKind, Guides, Weight, P};
 use symphony_core::math::Affine;
-use symphony_ui::{theme, widgets};
+use symphony_ui::{form, theme, widgets};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Perspective {
-    #[default]
-    Off,
-    OnePoint,
-    TwoPoint,
+use crate::session::Session;
+
+/// What a drag on the canvas moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Handle {
+    /// The whole guide (its centre of vision, grid corner or middle).
+    Origin,
+    /// The horizon, up and down.
+    Horizon,
+    /// The horizon's turn.
+    Rotate,
+    /// A side vanishing point: 0 left, 1 right; 2 the third point.
+    Point(usize),
+    /// Panorama and fisheye: the bend.
+    Radius,
+    /// Grid and isometric: the cell size.
+    Spacing,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Guides {
-    pub perspective: Perspective,
-    horizon: f32,
-    centre: f32,
-    spread: f32,
-    axes: [bool; 2],
+#[derive(Clone, Debug)]
+struct Drag {
+    handle: Handle,
+    before: Guides,
+    grab: P,
+    start: Guide,
+    /// Dragging the marker of a point off the canvas moves it faster.
+    gain: f32,
 }
 
-impl Default for Guides {
-    fn default() -> Self {
-        Self {
-            perspective: Perspective::Off,
-            horizon: 0.0,
-            centre: 0.0,
-            spread: 0.7,
-            axes: [false; 2],
+/// The Camera frame (guide units) to the screen, given the canvas's
+/// scene-to-screen `view` and the Camera's `framing`.
+pub fn view_of(view: Affine, framing: f32) -> Affine {
+    let k = 1.0 / framing.max(1e-6);
+    view.compose(Affine::scale(k, k))
+}
+
+fn screen(m: Affine, p: P) -> Pos2 {
+    let (x, y) = m.apply(p[0], p[1]);
+    Pos2::new(x, y)
+}
+
+fn unscreen(m: Affine, p: Pos2) -> Option<P> {
+    let (x, y) = m.inverse()?.apply(p.x, p.y);
+    Some([x, y])
+}
+
+fn sub(a: P, b: P) -> P {
+    [a[0] - b[0], a[1] - b[1]]
+}
+
+fn dot(a: P, b: P) -> f32 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+/// The visible area in guide units.
+fn area_of(m: Affine, rect: Rect) -> [f32; 4] {
+    let Some(inv) = m.inverse() else {
+        return [-1e4, -1e4, 1e4, 1e4];
+    };
+    let pts = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ]
+    .map(|p| inv.apply(p.x, p.y));
+    let (mut a, mut b) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for (x, y) in pts {
+        a = [a[0].min(x), a[1].min(y)];
+        b = [b[0].max(x), b[1].max(y)];
+    }
+    [a[0], a[1], b[0], b[1]]
+}
+
+/// Draw the shown guides. `current` is emphasised (the Guides tool is
+/// in hand).
+pub fn paint(
+    painter: &egui::Painter,
+    guides: &Guides,
+    focal: f32,
+    m: Affine,
+    rect: Rect,
+    editing: bool,
+) {
+    if !guides.shown {
+        return;
+    }
+    let area = area_of(m, rect.expand(8.0));
+    paint_with(painter, guides, focal, area, |p| screen(m, p), editing);
+}
+
+/// Draw the shown guides through any mapping (the Stage view projects
+/// them onto the Camera's plane).
+pub fn paint_with(
+    painter: &egui::Painter,
+    guides: &Guides,
+    focal: f32,
+    area: [f32; 4],
+    to_screen: impl Fn(P) -> Pos2,
+    editing: bool,
+) {
+    if !guides.shown {
+        return;
+    }
+    let ink = theme::ACCENT_SELECT;
+    for (i, g) in guides.list.iter().enumerate() {
+        if !g.shown {
+            continue;
         }
+        let lit = !editing || i == guides.current;
+        let (strong, faint) = if lit { (0.8, 0.34) } else { (0.45, 0.16) };
+        for (line, weight) in g.lines(area, focal) {
+            let alpha = if weight == Weight::Strong {
+                strong
+            } else {
+                faint
+            };
+            let pts: Vec<Pos2> = line.iter().map(|&p| to_screen(p)).collect();
+            painter.add(egui::Shape::line(
+                pts,
+                Stroke::new(1.0, ink.gamma_multiply(alpha)),
+            ));
+        }
+        if !editing {
+            for vp in g.vanishing_points(focal) {
+                painter.rect_filled(
+                    Rect::from_center_size(to_screen(vp), Vec2::splat(5.0)),
+                    1.5,
+                    ink.gamma_multiply(strong),
+                );
+            }
+        }
+    }
+    let strong = Stroke::new(1.0, ink.gamma_multiply(0.8));
+    let [l, t, r, b] = area;
+    if guides.centre_lines[0] {
+        painter.line_segment([to_screen([l, 0.0]), to_screen([r, 0.0])], strong);
+    }
+    if guides.centre_lines[1] {
+        painter.line_segment([to_screen([0.0, t]), to_screen([0.0, b])], strong);
     }
 }
 
-impl Guides {
-    pub(super) fn vanishing_points(&self) -> impl Iterator<Item = [f32; 2]> {
-        let x = self.centre;
-        let y = self.horizon;
-        match self.perspective {
-            Perspective::Off => [None, None],
-            Perspective::OnePoint => [Some([x, y]), None],
-            Perspective::TwoPoint => [Some([x - self.spread, y]), Some([x + self.spread, y])],
-        }
-        .into_iter()
-        .flatten()
+/// Faint lines through the pointer along each direction a line drawn
+/// from there would follow (as Harmony shows them).
+pub fn paint_pointer_axes(
+    painter: &egui::Painter,
+    guides: &Guides,
+    focal: f32,
+    m: Affine,
+    rect: Rect,
+    at: Pos2,
+) {
+    if !(guides.shown && guides.snap) {
+        return;
     }
+    let Some(p) = unscreen(m, at) else {
+        return;
+    };
+    let ink = Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(0.5));
+    let reach = rect.size().length() / crate::views::guides::scale(m).max(1e-6);
+    for axis in guides.axes(p, focal) {
+        let pts: Vec<Pos2> = match axis {
+            Axis::Line { through, dir } => {
+                let d = norm(dir);
+                vec![
+                    screen(m, [through[0] - d[0] * reach, through[1] - d[1] * reach]),
+                    screen(m, [through[0] + d[0] * reach, through[1] + d[1] * reach]),
+                ]
+            }
+            Axis::Circle { centre, radius } => (0..=96)
+                .map(|i| {
+                    let a = i as f32 / 96.0 * std::f32::consts::TAU;
+                    screen(
+                        m,
+                        [centre[0] + radius * a.cos(), centre[1] + radius * a.sin()],
+                    )
+                })
+                .collect(),
+        };
+        painter.add(egui::Shape::dashed_line(&pts, ink, 4.0, 4.0));
+    }
+}
 
-    pub fn menu(&mut self, ui: &mut egui::Ui) {
-        let active = self.perspective != Perspective::Off || self.axes.contains(&true);
-        ui.menu_button(if active { "Guides: on" } else { "Guides" }, |ui| {
-            ui.set_min_width(176.0);
-            ui.label("Perspective");
-            widgets::segmented(
-                ui,
-                "guide-perspective",
-                &mut self.perspective,
-                &[
-                    (Perspective::Off, "Off"),
-                    (Perspective::OnePoint, "One point"),
-                    (Perspective::TwoPoint, "Two points"),
-                ],
-                false,
-            );
-            if self.perspective != Perspective::Off {
-                ui.add(egui::Slider::new(&mut self.horizon, -0.5..=0.5).text("Horizon"));
-                ui.add(egui::Slider::new(&mut self.centre, -1.0..=1.0).text("Centre"));
-                if self.perspective == Perspective::TwoPoint {
-                    ui.add(egui::Slider::new(&mut self.spread, 0.15..=2.0).text("Spread"));
+fn norm(a: P) -> P {
+    let l = dot(a, a).sqrt().max(1e-9);
+    [a[0] / l, a[1] / l]
+}
+
+pub(crate) fn scale(m: Affine) -> f32 {
+    symphony_vector::scale_of(m)
+}
+
+/// Where each of the current guide's handles is, in guide units, with
+/// screen-sized offsets made from `px` (guide units per screen pixel).
+fn handles(g: &Guide, focal: f32, px: f32) -> Vec<(Handle, P)> {
+    let (h, n) = g.basis();
+    let o = g.origin;
+    let at = |dir: P, d: f32| [o[0] + dir[0] * d, o[1] + dir[1] * d];
+    let mut out = vec![(Handle::Origin, o), (Handle::Rotate, at(h, 110.0 * px))];
+    let vps = g.vanishing_points(focal);
+    match g.kind {
+        GuideKind::OnePoint => {}
+        GuideKind::TwoPoint => {
+            out.push((Handle::Point(0), vps[0]));
+            out.push((Handle::Point(1), vps[1]));
+        }
+        GuideKind::ThreePoint => {
+            out.push((Handle::Point(0), vps[0]));
+            out.push((Handle::Point(1), vps[1]));
+            out.push((Handle::Point(2), vps[2]));
+        }
+        GuideKind::Grid => out.push((Handle::Spacing, at(h, g.spacing))),
+        GuideKind::Isometric => {
+            let (s, c) = g.iso_angle.to_radians().sin_cos();
+            let dir = [h[0] * c - n[0] * s, h[1] * c - n[1] * s];
+            out.push((Handle::Spacing, at(dir, g.spacing)));
+        }
+        GuideKind::Panorama => {
+            out.push((Handle::Radius, vps[1]));
+            out.push((Handle::Radius, vps[2]));
+        }
+        GuideKind::Fisheye => {
+            for &vp in &vps[1..] {
+                out.push((Handle::Radius, vp));
+            }
+        }
+    }
+    out
+}
+
+/// The Guides tool on the canvas: drag points, the horizon and the
+/// handles; markers at the edge stand for points off the canvas. Returns
+/// whether the pointer is busy with a guide.
+pub fn edit(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    painter: &egui::Painter,
+    s: &mut Session,
+    m: Affine,
+    rect: Rect,
+) -> bool {
+    let id = response.id.with("guide-drag");
+    let focal = s.guide_focal();
+    let px = 1.0 / scale(m).max(1e-6);
+    let pointer = response.hover_pos().or(response.interact_pointer_pos());
+    let (shift, primary_down) = ui.input(|i| (i.modifiers.shift, i.pointer.primary_down()));
+    let mut drag: Option<Drag> = ui.data(|d| d.get_temp(id));
+
+    let Some(g) = s.doc.guides.current().filter(|g| g.shown).cloned() else {
+        let text = if s.doc.guides.list.is_empty() {
+            "Add a guide in Tool Properties"
+        } else {
+            "Show the guide in Tool Properties to move its points"
+        };
+        hint(painter, rect, text);
+        return false;
+    };
+    let locked = s.doc.guides.locked || !s.doc.guides.shown;
+
+    // Handles on the canvas, and markers at the edge for points off it.
+    let inner = rect.shrink(16.0);
+    let mut targets: Vec<(Handle, Pos2, f32)> = Vec::new();
+    for (handle, p) in handles(&g, focal, px) {
+        let at = screen(m, p);
+        if inner.contains(at) {
+            targets.push((handle, at, 1.0));
+        } else if matches!(handle, Handle::Point(_) | Handle::Radius | Handle::Origin) {
+            targets.push((handle, edge_marker(inner, at), 3.0));
+        }
+    }
+    let near = |q: Pos2| {
+        targets
+            .iter()
+            .filter(|(_, at, _)| at.distance(q) < 11.0)
+            .min_by(|a, b| a.1.distance(q).total_cmp(&b.1.distance(q)))
+            .copied()
+    };
+    let on_horizon = |q: Pos2| {
+        g.kind.has_horizon() && {
+            let (h, _) = g.basis();
+            let a = screen(m, g.origin);
+            let b = screen(m, [g.origin[0] + h[0], g.origin[1] + h[1]]);
+            let d = (b - a).normalized();
+            let off = q - a;
+            (off.x * d.y - off.y * d.x).abs() < 5.0
+        }
+    };
+    let hovered = pointer.and_then(|q| {
+        near(q)
+            .map(|(h, _, gain)| (h, gain))
+            .or_else(|| on_horizon(q).then_some((Handle::Horizon, 1.0)))
+    });
+
+    if !locked {
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            if let (Some((handle, gain)), Some(q)) = (hovered, pointer) {
+                if let Some(grab) = unscreen(m, q) {
+                    drag = Some(Drag {
+                        handle,
+                        before: s.doc.guides.clone(),
+                        grab,
+                        start: g.clone(),
+                        gain,
+                    });
                 }
             }
-            ui.add_space(8.0);
-            ui.label("Centre lines");
-            widgets::checkbox(ui, &mut self.axes[0], "Horizontal");
-            widgets::checkbox(ui, &mut self.axes[1], "Vertical");
-            if ui.button("Reset guide settings").clicked() {
-                let perspective = self.perspective;
-                let axes = self.axes;
-                *self = Self {
-                    perspective,
-                    axes,
-                    ..Self::default()
-                };
+        }
+        if let (Some(d), Some(q)) = (drag.as_ref(), response.interact_pointer_pos()) {
+            if primary_down {
+                if let Some(p) = unscreen(m, q) {
+                    let moved = drag_to(&d.start, d.handle, d.grab, p, d.gain, focal, shift);
+                    if let Some(cur) = s.doc.guides.current_mut() {
+                        *cur = moved;
+                    }
+                }
+            }
+        }
+        if drag.is_some() && !primary_down {
+            if let Some(d) = drag.take() {
+                let after = s.doc.guides.clone();
+                s.doc.guides = d.before.clone();
+                s.set_guides(after, false);
+            }
+        }
+    } else {
+        drag = None;
+    }
+
+    // The handles, over the guide.
+    let current = s.doc.guides.current().cloned().unwrap_or(g);
+    let ink = theme::ACCENT_SELECT;
+    let ring = Stroke::new(1.5, theme::BG_BASE);
+    let horizon_busy = matches!(
+        drag.as_ref().map(|d| d.handle).or(hovered.map(|h| h.0)),
+        Some(Handle::Horizon)
+    );
+    if horizon_busy {
+        let (h, _) = current.basis();
+        let reach = rect.size().length() * px;
+        let o = current.origin;
+        painter.line_segment(
+            [
+                screen(m, [o[0] - h[0] * reach, o[1] - h[1] * reach]),
+                screen(m, [o[0] + h[0] * reach, o[1] + h[1] * reach]),
+            ],
+            Stroke::new(2.5, ink),
+        );
+    }
+    let busy = drag.as_ref().map(|d| d.handle);
+    for (handle, p) in handles(&current, focal, px) {
+        let at = screen(m, p);
+        let lit = busy == Some(handle) || hovered.is_some_and(|h| h.0 == handle);
+        let fill = if locked {
+            ink.gamma_multiply(0.45)
+        } else if lit {
+            theme::TEXT_PRIMARY
+        } else {
+            ink
+        };
+        if !inner.contains(at) {
+            if matches!(handle, Handle::Point(_) | Handle::Radius | Handle::Origin) {
+                paint_edge_marker(painter, inner, at, fill, ring);
+            }
+            continue;
+        }
+        match handle {
+            Handle::Rotate => {
+                painter.line_segment(
+                    [screen(m, current.origin), at],
+                    Stroke::new(1.0, ink.gamma_multiply(0.6)),
+                );
+                painter.circle(at, 5.0, fill, ring);
+            }
+            Handle::Origin => {
+                let r = Rect::from_center_size(at, Vec2::splat(11.0));
+                painter.rect(r, 2.0, fill, ring, egui::StrokeKind::Outside);
+                painter.line_segment(
+                    [at - Vec2::new(3.0, 0.0), at + Vec2::new(3.0, 0.0)],
+                    Stroke::new(1.0, theme::BG_BASE),
+                );
+                painter.line_segment(
+                    [at - Vec2::new(0.0, 3.0), at + Vec2::new(0.0, 3.0)],
+                    Stroke::new(1.0, theme::BG_BASE),
+                );
+            }
+            Handle::Spacing | Handle::Radius => {
+                painter.circle(at, 4.5, fill, ring);
+            }
+            Handle::Point(_) => {
+                let r = Rect::from_center_size(at, Vec2::splat(10.0));
+                painter.rect(r, 2.0, fill, ring, egui::StrokeKind::Outside);
+            }
+            Handle::Horizon => {}
+        }
+    }
+
+    // What the pointer does, and the angle while turning.
+    if let Some(handle) = busy.or(hovered.map(|h| h.0)) {
+        ui.ctx().set_cursor_icon(match handle {
+            Handle::Horizon => egui::CursorIcon::ResizeVertical,
+            Handle::Rotate => egui::CursorIcon::Alias,
+            _ if busy.is_some() => egui::CursorIcon::Grabbing,
+            _ => egui::CursorIcon::Grab,
+        });
+    }
+    let note = match busy {
+        Some(Handle::Rotate) => Some(format!("{:.1}°   Shift: 15° steps", -current.angle)),
+        Some(Handle::Point(_)) if current.follow_lens && current.kind.follows_lens() => {
+            Some("Corners stay square for the Camera's lens".to_owned())
+        }
+        Some(Handle::Spacing) => Some(format!("Cells {:.0} px", current.spacing)),
+        _ if locked => Some("Points are locked".to_owned()),
+        _ => None,
+    };
+    if let Some(note) = note {
+        hint(painter, rect, &note);
+    }
+    ui.data_mut(|d| match drag.clone() {
+        Some(v) => {
+            d.insert_temp(id, v);
+        }
+        None => d.remove::<Drag>(id),
+    });
+    drag.is_some() || hovered.is_some()
+}
+
+fn hint(painter: &egui::Painter, rect: Rect, text: &str) {
+    painter.text(
+        rect.center_top() + Vec2::new(0.0, 8.0),
+        egui::Align2::CENTER_TOP,
+        text,
+        theme::dense(),
+        theme::TEXT_PRIMARY,
+    );
+}
+
+/// Where the line from the canvas's middle to `at` (off the canvas)
+/// leaves `inner`.
+fn edge_marker(inner: Rect, at: Pos2) -> Pos2 {
+    let c = inner.center();
+    let d = at - c;
+    let tx = if d.x.abs() > 1e-3 {
+        (inner.width() / 2.0) / d.x.abs()
+    } else {
+        f32::MAX
+    };
+    let ty = if d.y.abs() > 1e-3 {
+        (inner.height() / 2.0) / d.y.abs()
+    } else {
+        f32::MAX
+    };
+    c + d * tx.min(ty).min(1.0)
+}
+
+/// A small arrow at the canvas's edge pointing at a point beyond it:
+/// drag it to move that point.
+fn paint_edge_marker(
+    painter: &egui::Painter,
+    inner: Rect,
+    at: Pos2,
+    fill: egui::Color32,
+    ring: Stroke,
+) {
+    let p = edge_marker(inner, at);
+    let d = (at - inner.center()).normalized();
+    let side = Vec2::new(-d.y, d.x);
+    let tip = p + d * 7.0;
+    let pts = vec![tip, p - d * 5.0 + side * 6.0, p - d * 5.0 - side * 6.0];
+    painter.add(egui::Shape::convex_polygon(pts, fill, ring));
+}
+
+/// The guide `start` with `handle` dragged from `grab` to `p`.
+fn drag_to(
+    start: &Guide,
+    handle: Handle,
+    grab: P,
+    p: P,
+    gain: f32,
+    focal: f32,
+    shift: bool,
+) -> Guide {
+    let mut g = start.clone();
+    let (h, n) = start.basis();
+    let delta = sub(p, grab);
+    let delta = [delta[0] * gain, delta[1] * gain];
+    match handle {
+        Handle::Origin => {
+            g.origin = [start.origin[0] + delta[0], start.origin[1] + delta[1]];
+        }
+        Handle::Horizon => {
+            let k = dot(delta, n);
+            g.origin = [start.origin[0] + n[0] * k, start.origin[1] + n[1] * k];
+        }
+        Handle::Rotate => {
+            let v = sub(p, start.origin);
+            let mut a = v[1].atan2(v[0]).to_degrees();
+            if shift {
+                a = (a / 15.0).round() * 15.0;
+            } else if a.abs() < 1.5 {
+                // A level horizon pulls: a nearly level one is level.
+                a = 0.0;
+            }
+            g.angle = a;
+        }
+        Handle::Point(i) => {
+            let (l, r, third) = start.resolved(focal);
+            let follow = start.follow_lens && start.kind.follows_lens();
+            match i {
+                0 | 1 => {
+                    let t = if i == 0 { l } else { r } + dot(delta, h);
+                    // A point can't sit on the centre of vision.
+                    let t = if t.abs() < 1.0 { t.signum() } else { t };
+                    if i == 0 {
+                        g.left = t;
+                        g.right = r;
+                    } else {
+                        g.right = t;
+                        g.left = if follow && start.kind == GuideKind::TwoPoint {
+                            -focal * focal / t
+                        } else {
+                            l
+                        };
+                    }
+                    if follow && start.kind == GuideKind::ThreePoint {
+                        g.third = third;
+                    }
+                }
+                _ => {
+                    let v = third + dot(delta, n);
+                    if follow {
+                        g.left = l;
+                        g.right = r;
+                        g.set_third_for_lens(v, focal);
+                    } else {
+                        g.third = if v.abs() < 1.0 { v.signum() } else { v };
+                    }
+                }
+            }
+        }
+        Handle::Radius => {
+            let v = sub(p, start.origin);
+            g.radius = dot(v, v).sqrt().max(10.0);
+        }
+        Handle::Spacing => {
+            let v = sub(p, start.origin);
+            g.spacing = dot(v, v).sqrt().max(2.0);
+        }
+    }
+    g
+}
+
+/// The canvas toolbar's guide controls: show them, and whether lines
+/// follow them.
+pub fn toolbar(ui: &mut egui::Ui, s: &mut Session) {
+    let mut guides = s.doc.guides.clone();
+    let any = !guides.list.is_empty() || guides.centre_lines.contains(&true);
+    widgets::toggle_button(ui, &mut guides.shown, "Guides").on_hover_text(if any {
+        "Show the drawing guides. Set them up with the Guides tool."
+    } else {
+        "No guides yet: pick the Guides tool to add one."
+    });
+    if guides.shown && any {
+        widgets::toggle_button(ui, &mut guides.snap, "Snap")
+            .on_hover_text("Lines you draw follow the guides.");
+    }
+    if guides != s.doc.guides {
+        s.set_guides(guides, false);
+    }
+}
+
+/// The Guides tool's properties (D3.25: how, essentials, sections).
+pub fn tool_ui(ui: &mut egui::Ui, s: &mut Session) {
+    form::how(
+        ui,
+        "Drag the points on the canvas to line the guide up with your drawing. Lines you draw follow it.",
+    );
+    let focal = s.guide_focal();
+    let (w, h) = (s.doc.settings.width as f32, s.doc.settings.height as f32);
+    let mut guides = s.doc.guides.clone();
+
+    // The list of guides.
+    form::heading(ui, "Guides");
+    let mut remove = None;
+    for (i, g) in guides.list.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            widgets::checkbox(ui, &mut g.shown, "Show")
+                .on_hover_text("Show this guide on the canvas");
+            let picked = i == guides.current;
+            if ui.selectable_label(picked, &g.name).clicked() {
+                guides.current = i;
+            }
+            if ui
+                .small_button("Delete")
+                .on_hover_text("Delete this guide")
+                .clicked()
+            {
+                remove = Some(i);
             }
         });
     }
+    if let Some(i) = remove {
+        guides.list.remove(i);
+        guides.current = guides.current.min(guides.list.len().saturating_sub(1));
+    }
+    ui.menu_button("Add guide", |ui| {
+        for kind in GuideKind::ALL {
+            if ui
+                .button(kind.title())
+                .on_hover_text(kind.about())
+                .clicked()
+            {
+                guides.list.push(Guide::new(kind, w, h, focal));
+                guides.current = guides.list.len() - 1;
+                guides.shown = true;
+                ui.close();
+            }
+        }
+    });
 
-    pub fn paint(&self, painter: &egui::Painter, view: Affine, width: f32, height: f32) {
-        let screen = |p: [f32; 2]| {
-            let (x, y) = view.apply(p[0] * width, p[1] * height);
-            Pos2::new(x, y)
-        };
-        self.paint_projected(painter, screen);
+    if let Some(g) = guides.list.get_mut(guides.current) {
+        guide_settings(ui, g, focal, w, s);
     }
 
-    pub(super) fn paint_projected(
-        &self,
-        painter: &egui::Painter,
-        screen: impl Fn([f32; 2]) -> Pos2,
-    ) {
-        let line = |a, b, ink| painter.line_segment([screen(a), screen(b)], ink);
-        let strong = Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(0.8));
-        let faint = Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(0.38));
-        if self.axes[0] {
-            line([-0.5, 0.0], [0.5, 0.0], strong);
+    form::section(ui, "guides-drawing", "Drawing with guides", true, |ui| {
+        form::toggle(
+            ui,
+            &mut guides.snap,
+            "Snap lines to guides",
+            Some("A line follows the guide direction closest to where it starts heading."),
+        );
+        form::toggle(
+            ui,
+            &mut guides.locked,
+            "Lock points",
+            Some("So a stray click can't move a guide while you draw."),
+        );
+        form::toggle(ui, &mut guides.shown, "Show guides", None);
+        form::row(ui, "Centre lines", None, |ui| {
+            widgets::checkbox(ui, &mut guides.centre_lines[0], "Across");
+            widgets::checkbox(ui, &mut guides.centre_lines[1], "Down");
+        });
+    });
+
+    let open = ui.make_persistent_id("guides-open");
+    if guides != s.doc.guides {
+        s.set_guides(guides, true);
+        ui.data_mut(|d| d.insert_temp(open, true));
+    }
+
+    // The Camera's lens, which shapes the perspective (D: what changes
+    // perspective is reachable here).
+    form::section(ui, "guides-camera", "Camera lens", false, |ui| {
+        let mut fov = s.doc.camera_fov.at(s.frame);
+        let mut lens = s.doc.camera.lens;
+        crate::views::node::lens_settings(ui, &mut fov, &mut lens);
+        if (fov - s.doc.camera_fov.at(s.frame)).abs() > 1e-4 || lens != s.doc.camera.lens {
+            s.set_camera_lens(fov, lens);
+            ui.data_mut(|d| d.insert_temp(open, true));
         }
-        if self.axes[1] {
-            line([0.0, -0.5], [0.0, 0.5], strong);
-        }
-        if self.perspective == Perspective::Off {
-            return;
-        }
-        line([-0.5, self.horizon], [0.5, self.horizon], strong);
-        for point in self.vanishing_points() {
-            for index in 0..=8 {
-                let x = index as f32 / 8.0 - 0.5;
-                line(point, [x, -0.5], faint);
-                line(point, [x, 0.5], faint);
+        hint_text(
+            ui,
+            "Two- and three-point guides that keep square corners follow this lens. The lens \
+             bends the picture after you draw, so draw straight lines on straight guides.",
+        );
+    });
+    // One undo step per slider drag or edit.
+    if ui.data(|d| d.get_temp::<bool>(open).unwrap_or(false)) && !ui.input(|i| i.pointer.any_down())
+    {
+        s.end_gesture();
+        ui.data_mut(|d| d.remove::<bool>(open));
+    }
+}
+
+fn hint_text(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .font(theme::dense())
+            .color(theme::TEXT_SECONDARY),
+    );
+}
+
+/// The current guide's own settings.
+fn guide_settings(ui: &mut egui::Ui, g: &mut Guide, focal: f32, width: f32, s: &mut Session) {
+    form::heading(ui, g.kind.title());
+    hint_text(ui, g.kind.about());
+    form::row(ui, "Name", None, |ui| {
+        ui.add(egui::TextEdit::singleline(&mut g.name).desired_width(140.0));
+    });
+    form::slider_row(
+        ui,
+        "Horizon angle",
+        Some("Drag the round handle on the canvas, or set it here."),
+        egui::Slider::new(&mut g.angle, -90.0..=90.0)
+            .fixed_decimals(1)
+            .suffix("°"),
+    );
+    if g.angle != 0.0 {
+        form::actions(ui, |ui| {
+            if ui
+                .button("Level the horizon")
+                .on_hover_text("Turn it back to level, keeping the points.")
+                .clicked()
+            {
+                g.angle = 0.0;
             }
-            let centre = screen(point);
-            painter.rect_filled(
-                egui::Rect::from_center_size(centre, Vec2::splat(6.0)),
-                2.0,
-                theme::ACCENT_SELECT,
+        });
+    }
+    match g.kind {
+        GuideKind::TwoPoint | GuideKind::ThreePoint => {
+            if g.kind == GuideKind::ThreePoint {
+                let mut down = g.third >= 0.0;
+                if form::choice(
+                    ui,
+                    "Looking",
+                    Some("Down: verticals meet below (bird's eye). Up: above (worm's eye)."),
+                    &mut down,
+                    &[(true, "Down"), (false, "Up")],
+                ) {
+                    g.third = g.third.abs() * if down { 1.0 } else { -1.0 };
+                }
+            }
+            let was = g.follow_lens;
+            form::toggle(
+                ui,
+                &mut g.follow_lens,
+                "Square corners for the lens",
+                Some("Moving one point swings the others, so boxes stay square for the Camera's lens."),
+            );
+            if g.follow_lens && !was {
+                // Take on the lens from where the points are now.
+                let (l, r, t) = g.resolved(focal);
+                (g.left, g.right, g.third) = (l, r, t);
+            }
+            if !g.follow_lens {
+                match g.implied_focal(focal) {
+                    Some(f) => {
+                        let fov = guide::fov_of_focal(width, f);
+                        let mm = symphony_core::camera::mm_of_fov(fov);
+                        form::value(ui, "Lens", &format!("{mm:.0} mm ({fov:.0}°)"));
+                        form::actions(ui, |ui| {
+                            if ui
+                                .button("Use this lens on the Camera")
+                                .on_hover_text(
+                                    "Sets the Camera's field of view to match these points.",
+                                )
+                                .clicked()
+                            {
+                                let lens = s.doc.camera.lens;
+                                s.set_camera_lens(fov.clamp(6.0, 150.0), lens);
+                                s.end_gesture();
+                            }
+                        });
+                    }
+                    None => form::value(ui, "Lens", "No lens makes these corners square"),
+                }
+            }
+        }
+        GuideKind::Grid => {
+            form::slider_row(
+                ui,
+                "Cell size",
+                None,
+                egui::Slider::new(&mut g.spacing, 4.0..=400.0)
+                    .logarithmic(true)
+                    .fixed_decimals(0)
+                    .suffix(" px"),
             );
         }
+        GuideKind::Isometric => {
+            form::slider_row(
+                ui,
+                "Cell size",
+                None,
+                egui::Slider::new(&mut g.spacing, 4.0..=400.0)
+                    .logarithmic(true)
+                    .fixed_decimals(0)
+                    .suffix(" px"),
+            );
+            form::choice(
+                ui,
+                "Angle",
+                Some("True isometric is 30°; pixel-art games use 26.57° (two across, one up)."),
+                &mut g.iso_angle,
+                &[(30.0, "30°"), (26.565, "2:1 game")],
+            );
+        }
+        GuideKind::Panorama | GuideKind::Fisheye => {
+            form::slider_row(
+                ui,
+                "Bend",
+                Some("Drag the outer points on the canvas: closer bends lines more."),
+                egui::Slider::new(&mut g.radius, 50.0..=8000.0)
+                    .logarithmic(true)
+                    .fixed_decimals(0)
+                    .suffix(" px"),
+            );
+        }
+        GuideKind::OnePoint => {}
+    }
+    let mut lines = g.density as f32;
+    if form::slider_row(
+        ui,
+        "Lines",
+        Some("How many guide lines fan out."),
+        egui::Slider::new(&mut lines, 4.0..=48.0).fixed_decimals(0),
+    )
+    .changed()
+    {
+        g.density = lines.round() as u32;
     }
 }
 
@@ -130,18 +829,80 @@ impl Guides {
 mod tests {
     use super::*;
 
+    fn two_point() -> (Guide, f32) {
+        let f = guide::focal_of_fov(1920.0, 60.0);
+        (Guide::new(GuideKind::TwoPoint, 1920.0, 1080.0, f), f)
+    }
+
     #[test]
-    fn perspective_points_share_the_horizon_and_can_extend_offstage() {
-        let guide = Guides {
-            perspective: Perspective::TwoPoint,
-            horizon: -0.2,
-            centre: 0.1,
-            spread: 0.8,
-            ..Default::default()
-        };
-        let points: Vec<_> = guide.vanishing_points().collect();
-        assert_eq!(points.len(), 2);
-        assert!(points[0][0] < -0.5 && points[1][0] > 0.5);
-        assert!(points.iter().all(|point| point[1] == guide.horizon));
+    fn dragging_a_point_keeps_the_horizon_level() {
+        let (g, f) = two_point();
+        let vp = g.vanishing_points(f)[0];
+        let moved = drag_to(
+            &g,
+            Handle::Point(0),
+            vp,
+            [vp[0] + 200.0, vp[1] + 90.0],
+            1.0,
+            f,
+            false,
+        );
+        let after = moved.vanishing_points(f);
+        assert_eq!(moved.angle, 0.0);
+        assert!((after[0][1] - g.origin[1]).abs() < 1e-3);
+        assert!((after[0][0] - (vp[0] + 200.0)).abs() < 1e-2);
+    }
+
+    #[test]
+    fn a_followed_lens_swings_the_other_point() {
+        let (g, f) = two_point();
+        let vp = g.vanishing_points(f)[1];
+        let moved = drag_to(
+            &g,
+            Handle::Point(1),
+            vp,
+            [vp[0] + 600.0, vp[1]],
+            1.0,
+            f,
+            false,
+        );
+        let (l, r, _) = moved.resolved(f);
+        assert!((l * r + f * f).abs() < 1e-2 * f * f, "{l} {r}");
+        assert!(r > g.right && l > g.left, "the other point comes in");
+    }
+
+    #[test]
+    fn a_nearly_level_horizon_settles_level() {
+        let (g, f) = two_point();
+        let o = g.origin;
+        let turned = drag_to(
+            &g,
+            Handle::Rotate,
+            o,
+            [o[0] + 100.0, o[1] + 1.5],
+            1.0,
+            f,
+            false,
+        );
+        assert_eq!(turned.angle, 0.0);
+        let steep = drag_to(
+            &g,
+            Handle::Rotate,
+            o,
+            [o[0] + 100.0, o[1] + 22.0],
+            1.0,
+            f,
+            true,
+        );
+        assert_eq!(steep.angle, 15.0);
+    }
+
+    #[test]
+    fn adding_a_guide_undoes_in_one_step() {
+        let mut s = Session::new_scene();
+        s.add_guide(GuideKind::ThreePoint);
+        assert_eq!(s.doc.guides.list.len(), 1);
+        s.undo();
+        assert!(s.doc.guides.list.is_empty());
     }
 }

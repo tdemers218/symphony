@@ -131,6 +131,7 @@ The Smart Chart keys work only while a chart is being edited; see [Smart Charts]
 | Line Editor | `N` | – |
 | Hand | `H` | – |
 | Zoom | `Z` | `Alt+Z` |
+| Guides | `Shift+G` | – |
 | Cutter | `C` | – |
 | Show selected points | `I` | – |
 | Smart Chart: key or breakdown | `Shift+B` | – |
