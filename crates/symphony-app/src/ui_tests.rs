@@ -232,6 +232,22 @@ fn brush_line(h: &mut Harness<'static, Rig>, a: (f32, f32), b: (f32, f32)) {
 }
 
 #[test]
+fn paint_presets_belong_to_pixel_and_leave_two_special_tools() {
+    use crate::views::panels::{presets_for_kind, BrushKind, SPECIAL};
+    let presets = crate::presets::Presets::default();
+    assert_eq!(SPECIAL.map(|(name, _)| name), ["Lasso Fill", "Smear"]);
+    for kind in BrushKind::ALL {
+        let list = presets_for_kind(&presets.brush, kind);
+        for name in ["Airbrush", "Watercolour Wash", "Watercolour Bloom"] {
+            assert_eq!(
+                list.iter().any(|p| p.name == name),
+                kind == BrushKind::Pixel
+            );
+        }
+    }
+}
+
+#[test]
 fn lasso_fills_on_the_move_event_before_lift() {
     let mut h = rig();
     let s = &mut h.state_mut().s;

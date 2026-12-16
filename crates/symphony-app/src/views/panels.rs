@@ -398,11 +398,7 @@ fn preset_list(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, tool: 
     let list = if pencil {
         presets.list(tool).to_vec()
     } else {
-        let mut list = brush_list(presets.list(tool), is_textured_vector(&current_settings));
-        if !s.pixel_brush {
-            list.retain(|p| p.settings.texture.is_none_or(|t| t.medium == Medium::Ink));
-        }
-        list
+        presets_for_kind(presets.list(tool), brush_kind(s))
     };
     let [r, g, b, a] = s.doc.swatch_rgba(s.swatch);
     let ink = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
@@ -614,6 +610,14 @@ fn export_presets(s: &mut Session, presets: &Presets) {
     });
 }
 
+pub fn presets_for_kind(all: &[Preset], kind: BrushKind) -> Vec<Preset> {
+    let mut list = brush_list(all, kind != BrushKind::Vector);
+    if kind != BrushKind::Pixel {
+        list.retain(|p| p.settings.texture.is_none_or(|t| t.medium == Medium::Ink));
+    }
+    list
+}
+
 /// Keep useful outline conversions alongside native vector presets.
 pub fn brush_list(all: &[Preset], textured: bool) -> Vec<Preset> {
     if textured {
@@ -663,39 +667,20 @@ pub enum BrushKind {
     Pixel,
 }
 
-use symphony_core::stroke::{Medium, StrokeTexture};
-pub const SPECIAL: [(&str, Option<Medium>); 5] = [
-    ("Lasso Fill", None),
-    ("Airbrush", Some(Medium::Airbrush)),
-    ("Watercolour Wash", Some(Medium::Wash)),
-    ("Watercolour Bloom", Some(Medium::Bloom)),
-    ("Smear", Some(Medium::Smear)),
-];
+use symphony_core::stroke::Medium;
+pub const SPECIAL: [(&str, Option<Medium>); 2] =
+    [("Lasso Fill", None), ("Smear", Some(Medium::Smear))];
 
 pub fn special_brush(s: &mut Session, presets: &mut Presets, medium: Option<Medium>) {
     s.tool = Tool::Brush;
     s.lasso_fill = medium.is_none();
     let Some(medium) = medium else { return };
     s.pixel_brush = true;
-    let (size, hardness, flow) = match medium {
-        Medium::Airbrush => (54., 0., 0.035),
-        Medium::Wash => (36., 0.65, 0.12),
-        Medium::Bloom => (48., 0.38, 0.16),
-        Medium::Smear => (28., 0.42, 0.35),
-        Medium::Ink => (14., 1., 1.),
-    };
-    s.brush.max_width = size;
-    s.brush.min_width = size * 0.35;
+    let b = presets::paint_settings(medium);
+    s.brush.max_width = b.max_width;
+    s.brush.min_width = b.min_width;
     s.brush.stencil = None;
-    s.brush.texture = Some(StrokeTexture {
-        medium,
-        hardness,
-        flow,
-        spacing: 0.09,
-        strength: 0.75,
-        opacity_by_pressure: [0.06, 0.32, 0.68, 1.],
-        ..Default::default()
-    });
+    s.brush.texture = b.texture;
     presets.set_current(PresetTool::Brush, None);
 }
 pub fn apply_preset(s: &mut Session, b: BrushSettings) {
@@ -730,6 +715,12 @@ pub fn brush_kind(s: &Session) -> BrushKind {
 /// brushes use the textured presets (their tips and grain are the dabs).
 pub fn select_kind(s: &mut Session, presets: &mut Presets, kind: BrushKind) {
     s.lasso_fill = false;
+    if kind == BrushKind::Pixel
+        && s.pixel_brush
+        && s.brush.texture.is_some_and(|t| t.medium != Medium::Smear)
+    {
+        return;
+    }
     if s.brush.texture.is_some_and(|t| t.medium != Medium::Ink) {
         s.brush.texture = None;
         presets.set_current(PresetTool::Brush, None);
@@ -875,24 +866,7 @@ fn brush_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, pen
             select_kind(s, presets, want);
         }
         if brush_kind(s) == BrushKind::Pixel {
-            let current = s.brush.texture.map_or(Medium::Ink, |t| t.medium);
-            let mut want = current;
-            form::choice(
-                ui,
-                "Paint",
-                None,
-                &mut want,
-                &[
-                    (Medium::Ink, "Ink"),
-                    (Medium::Airbrush, "Airbrush"),
-                    (Medium::Wash, "Watercolour Wash"),
-                    (Medium::Bloom, "Watercolour Bloom"),
-                    (Medium::Smear, "Smear"),
-                ],
-            );
-            if want != current {
-                special_brush(s, presets, Some(want));
-            }
+            let want = s.brush.texture.map_or(Medium::Ink, |t| t.medium);
             if let Some(t) = s
                 .brush
                 .texture

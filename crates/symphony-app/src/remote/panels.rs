@@ -148,9 +148,9 @@ fn brushes(c: Ctx) -> Value {
     let list = if pencil {
         c.presets.list(tool).clone()
     } else {
-        crate::views::panels::brush_list(
+        crate::views::panels::presets_for_kind(
             c.presets.list(tool),
-            crate::views::panels::is_textured_vector(&settings),
+            crate::views::panels::brush_kind(s),
         )
     };
     let current = c.presets.current(tool);
@@ -288,7 +288,7 @@ mod tests {
             .find(|p| p.name == name)
             .unwrap()
             .clone();
-        s.brush = p.settings;
+        crate::views::panels::apply_preset(&mut s, p.settings);
         presets.set_current(PresetTool::Brush, Some(name));
         let (_, state) = state(
             BRUSHES,

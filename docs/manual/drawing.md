@@ -101,7 +101,10 @@ Lift the pen to keep the filled vector shape. Choose **Return to Brush** to resu
 
 ### Airbrush, watercolour and Smear
 
-Choose a variant from the Brush button or search by name with `Tab`.
+Choose **Pixel** on the Brush button, then pick **Airbrush**, **Watercolour
+Wash** or **Watercolour Bloom** in Tool Properties under **Presets**.
+**Smear** has its own entry beside **Lasso Fill** on the Brush button.
+Search by name with `Tab` to go straight to any brush.
 These brushes paint pixels. They use the current colour and its opacity,
 except Smear, which moves existing pixel paint.
 

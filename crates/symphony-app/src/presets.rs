@@ -101,6 +101,43 @@ fn tapered() -> Stencil {
     s
 }
 
+use symphony_core::stroke::{Medium, StrokeTexture};
+
+pub fn paint_settings(medium: Medium) -> BrushSettings {
+    let (size, hardness, flow) = match medium {
+        Medium::Airbrush => (54., 0., 0.035),
+        Medium::Wash => (36., 0.65, 0.12),
+        Medium::Bloom => (48., 0.38, 0.16),
+        Medium::Smear => (28., 0.42, 0.35),
+        Medium::Ink => (14., 1., 1.),
+    };
+    let mut b = settings(size * 0.35, size, 0.3);
+    b.texture = Some(StrokeTexture {
+        medium,
+        hardness,
+        flow,
+        spacing: 0.09,
+        strength: 0.75,
+        opacity_by_pressure: [0.06, 0.32, 0.68, 1.],
+        ..Default::default()
+    });
+    b
+}
+
+fn paint_presets() -> [Preset; 4] {
+    [
+        ("Round Ink", Medium::Ink),
+        ("Airbrush", Medium::Airbrush),
+        ("Watercolour Wash", Medium::Wash),
+        ("Watercolour Bloom", Medium::Bloom),
+    ]
+    .map(|(name, medium)| {
+        let mut p = Preset::new(name, paint_settings(medium));
+        p.vector_conversion = Some(false);
+        p
+    })
+}
+
 fn expressive_brushes() -> [Preset; 3] {
     let mut nib = settings(1.2, 14.0, 0.3);
     nib.tips = Tips {
@@ -130,7 +167,7 @@ impl Default for Presets {
             end: Tip::Flat,
         };
         Presets {
-            brush_library_version: 1,
+            brush_library_version: 2,
             brush: vec![
                 p("Fine detail", settings(0.4, 3.0, 0.5)),
                 p("Inking", settings(0.6, 10.0, 0.4)),
@@ -139,6 +176,7 @@ impl Default for Presets {
             ]
             .into_iter()
             .chain(expressive_brushes())
+            .chain(paint_presets())
             .collect(),
             pencil: vec![
                 p("Clean line", settings(2.0, 3.0, 0.3)),
@@ -161,7 +199,13 @@ impl Presets {
                     self.brush.push(preset);
                 }
             }
-            self.brush_library_version = 1;
+        }
+        if self.brush_library_version < 2 {
+            for mut preset in paint_presets() {
+                preset.name = self.unique_name(PresetTool::Brush, &preset.name);
+                self.brush.push(preset);
+            }
+            self.brush_library_version = 2;
         }
     }
 
@@ -353,6 +397,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn existing_libraries_gain_pixel_presets_once() {
+        let mut library = Presets::default();
+        library.brush.truncate(1);
+        library.brush[0].name = "Airbrush".into();
+        library.brush_library_version = 1;
+        library.upgrade_builtin_brushes();
+        library.upgrade_builtin_brushes();
+        assert_eq!(library.brush.len(), 5);
+        assert_eq!(library.brush[0].settings.texture, None);
+        assert_eq!(library.brush[2].name, "Airbrush 2");
+        assert_eq!(
+            library.brush[2].settings.texture.unwrap().medium,
+            Medium::Airbrush
+        );
+    }
     #[test]
     fn names_stay_unique() {
         let mut p = Presets::default();

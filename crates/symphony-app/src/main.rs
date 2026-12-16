@@ -3623,7 +3623,7 @@ impl SymphonyApp {
                                         self.s.tool == tool
                                             && !self.s.lasso_fill
                                             && self.s.brush.texture.is_none_or(|t| {
-                                                t.medium == symphony_core::stroke::Medium::Ink
+                                                t.medium != symphony_core::stroke::Medium::Smear
                                             })
                                             && current == kind,
                                     ) {
@@ -4910,12 +4910,10 @@ impl SymphonyApp {
             );
         }
         for (title, medium) in panels::SPECIAL {
-            use symphony_core::stroke::Medium;
-            let words = match medium {
-                None => "freehand solid silhouette region fill brush",
-                Some(Medium::Wash | Medium::Bloom) => "watercolor wet pigment pixel brush",
-                Some(Medium::Smear) => "smudge blend drag pixel brush",
-                _ => "spray soft pixel brush",
+            let words = if medium.is_none() {
+                "freehand solid silhouette region fill brush"
+            } else {
+                "smudge blend drag pixel brush"
             };
             out.push(
                 Entry::new(
@@ -5094,6 +5092,12 @@ impl SymphonyApp {
         for (pencil, list) in [(false, &self.presets.brush), (true, &self.presets.pencil)] {
             for p in list {
                 let tool = if pencil { "Pencil" } else { "Brush" };
+                use symphony_core::stroke::Medium;
+                let aliases = match p.settings.texture.map(|t| t.medium) {
+                    Some(Medium::Airbrush) => "spray soft pixel brush",
+                    Some(Medium::Wash | Medium::Bloom) => "watercolor wet pigment pixel brush",
+                    _ => "",
+                };
                 out.push(
                     Entry::new(
                         &format!("{tool} preset {}", p.name),
@@ -5105,6 +5109,7 @@ impl SymphonyApp {
                         &format!("preset.{tool}.{}", p.name),
                     )
                     .words(p.source.as_deref().unwrap_or(""))
+                    .words(aliases)
                     .ctx(&[View::ToolProperties]),
                 );
             }
