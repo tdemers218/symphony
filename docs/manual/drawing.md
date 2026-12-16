@@ -130,6 +130,24 @@ separate lines.
 - Not yet: selecting and moving painted pixels, filling with the Paint
   tool on pixels, and blend modes per stroke.
 
+### Pixel art
+
+With **Pixel** picked, turn on **Pixel art** under the Brush's Kind. The
+Pixel brush then lays whole pixels with hard edges on a grid, for
+sprites and pixel animation. It's a setting of the scene, so every
+drawing in it shares the grid.
+
+- **Pixel size**: how many stage pixels one art pixel covers. **Art
+  size** shows what that makes: a 1920 × 1080 scene at size 6 is 320 ×
+  180 pixels. Exports stay full size, with sharp pixels.
+- The Brush's size is the line's width in pixels.
+- **Pixel perfect**: one-pixel lines lose the doubled pixel at each
+  corner, as pixel artists draw them.
+- The **Eraser** clears whole pixels.
+- Zoomed in far enough, a grid shows the pixels. Pixel art is shown and
+  exported without smoothing.
+- Undo takes back a whole stroke, as with any pixel brush.
+
 ## Eraser
 
 The Eraser removes the lines and paint it passes over, on the current art
@@ -246,6 +264,9 @@ guide"):
 | Horizontal pan | Horizontal lines curve: a background to pan across. |
 | Vertical pan | Vertical lines curve: a background to pan up or down. |
 | Fisheye | Every line curves around the middle, as through a fisheye lens. |
+| 360° loop | A full turn of a background: horizontal lines are waves, with vanishing points a quarter turn apart. Lines across the seam carry on at the other end. |
+| Symmetry | Lines are mirrored across, down, both ways (quarters), or turned around a centre (a kaleidoscope). |
+| Pattern | Lines repeat on a tile, so it joins with itself on every side: grid, half drop or brick. |
 
 A scene can have several guides, listed under **Scene guides**: `+` adds
 one, `−` removes the one you're editing, the eye shows or hides each, and
@@ -265,9 +286,17 @@ With the Guides tool, drag on the canvas:
   the guide back. **Level the horizon** in
   Tool Properties straightens it.
 - **Round points** on a pan or fisheye: how much the lines bend. On a
-  grid: the cell size. On a ruler: the spacing of its marks.
+  grid: the cell size. On a ruler: the spacing of its marks. On a
+  pattern: the tile's corner. On a 360° loop: a quarter turn.
 - **An arrow at the canvas's edge** stands for a point beyond it. Drag the
   arrow to move that point, without zooming out to find it.
+
+**Find a point from lines** (one, two and three points) lines a guide
+up with a sketch or a photo: click it in Tool Properties, then drag
+along two edges in your drawing that run toward the same vanishing
+point, such as the top and bottom of a window. The nearest point moves
+to where they meet, the horizon follows it, and one undo puts it back.
+`Esc` stops.
 
 **Lock points** keeps a stray click from moving a guide.
 
@@ -285,6 +314,35 @@ Camera's lens, focal length and field of view, the same settings as the
 Camera node. The lens bends the picture after you draw, so draw straight
 lines on straight guides.
 
+### Guides that copy your lines
+
+**Symmetry**, **Pattern** and **360° loop** copy each line you draw with
+the Brush, Pencil or Line tool while they're shown. The copies show as
+you draw, and the line and its copies undo in one step. The **Eraser**
+erases the copies too, and the **Paint** tool fills them, one undo step
+with its fill. **Copy lines**
+in the guide's settings turns copying off and keeps the guide.
+
+- **Symmetry**: **Mirror** picks **Across** (left to right), **Down**,
+  **Quarters** or **Around**. Around turns the line **Copies** times
+  around the centre; **Mirror each copy** makes a kaleidoscope. Drag the
+  middle square to move the centre and the round handle to turn it.
+- **Pattern**: draw in the strong tile, and the line repeats on every
+  tile. Lines that cross the tile's edge come back in on the other side,
+  so the tile joins. Set the **Tile width** and **Tile height**, or drag
+  the round handle at its corner. **Repeat** lines tiles up in a
+  **Grid**, a **Half drop** or like **Brick**. **Fill the stage** copies
+  across the whole stage; off, only the tiles around, enough to make it
+  join.
+- **360° loop**: **Full turn** is how wide 360° is (or drag the round
+  handle a quarter turn along). The strong upright lines are the seams.
+  Draw past one and the line carries on a full turn away, so panning the
+  Camera one full turn lands on the same picture and the background
+  loops.
+
+Symmetry and a pattern work together: each mirrored copy repeats on
+every tile.
+
 ### Draw along a guide
 
 With **Snap lines to guides** on (in the Guides tool's properties, or
@@ -292,7 +350,9 @@ search "Snap lines to guides"), lines from the **Brush**, **Pencil** and
 **Line** tools follow the guide direction closest to the way they start:
 toward a vanishing point, along the horizon, upright, or around a
 curve. Faint dashed lines through the pointer show the directions on
-offer. Turn it off, or search "Draw freely over guides", to draw freely
+offer. To pick one yourself, as in Harmony, press `←` or `→`: the
+picked direction turns bold and every line follows it. Pressing past the
+last goes back to the closest. Turn it off, or search "Draw freely over guides", to draw freely
 over them. **Show guides** shows or hides them all (search "Hide
 guides").
 

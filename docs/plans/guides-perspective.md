@@ -57,20 +57,42 @@ a ruler only helps if strokes snap to it.
    switch for the current one: ruler, one, two and three points (looking
    down or up), square grid, isometric (30° or 2:1 game), horizontal pan,
    vertical pan, fisheye. *Done.*
+7. **Guides that copy lines** (Tristan, 2026-12-16): Symmetry (across,
+   down, quarters, around with a kaleidoscope option; Harmony's
+   symmetry guides, Procreate's and Krita's radial), Pattern (a tile in
+   a grid, half drop or brick, filling the stage or just its neighbours
+   so it joins; Krita's wrap-around mode as a guide), and a 360° loop
+   (Harmony's 4-point continuous: horizontal lines are cosine waves a
+   turn long) whose seam carries lines a full turn on, so a looping
+   background joins. Copies show while drawing and undo with the line;
+   symmetry and pattern combine. *Done.*
 
 ## Next
 
-- Harmony's ←/→ to pick the axis, and a key to freeze the lines.
-- Align a guide to a sketch or photo: drag two lines along parallel
-  edges and the point lands where they meet (Clip Studio's guide lines,
-  fSpy). Then solve the lens from them.
-- A curve guide; symmetry guides (Harmony).
+- Done 2026-12-16: Harmony's ←/→ pick the axis; the Eraser and Paint
+  follow copying guides; **Find a point from lines** (Clip Studio's
+  guide lines): two sketched edges place the nearest vanishing point.
+- Solve the lens from a photo's edges (fSpy), three pairs at once.
+- A key to freeze the lines through the pointer (Harmony's Alt; Alt
+  bends the Line tool here, so it needs another key).
+- A curve guide. Eraser and Paint following symmetry. Showing a
+  pattern's tile repeated as a live preview of other layers too.
 - Floor and wall grids in perspective, with square cells for the lens.
-- Harmony's 4-point continuous (360°) and vertical pan.
 - Guides that follow the Camera when it pans and tilts over a long
   background.
 
-## Pixel art (noted for later)
+## Pixel art
+
+*Started 2026-12-16:* **Pixel art** under the Pixel brush (a scene
+setting, `Settings::pixel_art`): hard-edged whole pixels of a chosen
+size on a grid, brush size in pixels, **Pixel perfect** lines, an
+eraser that clears whole pixels, a grid at high zoom, and sharp sampling
+on the canvas and in exports, so a scene at full size is the scaled-up
+pixel art. Still to do from the list below: whole-pixel transforms, the
+Paint tool on pixels, small-canvas presets, and an export at the art's
+own size.
+
+The first notes:
 
 Pixel brushes today paint high-resolution textured pixels; pixel art
 needs its own options. Where each belongs, by D3 and D6.10:

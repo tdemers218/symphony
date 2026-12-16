@@ -8,7 +8,7 @@
 //! maps to the view by the framing (`view_of`), so a guide stays put on
 //! the picture when the lens changes, and the lens can move its points.
 use eframe::egui::{self, Pos2, Rect, Stroke, Vec2};
-use symphony_core::guide::{self, Axis, Guide, GuideKind, Guides, Weight, P};
+use symphony_core::guide::{self, Axis, Guide, GuideKind, Guides, Mirror, Repeat, Weight, P};
 use symphony_core::math::Affine;
 use symphony_ui::icons::{self, Icon};
 use symphony_ui::{form, theme, widgets};
@@ -30,6 +30,11 @@ enum Handle {
     Radius,
     /// Grid and isometric: the cell size.
     Spacing,
+    /// Pattern: the tile's far corner.
+    Tile,
+    /// 360° loop: the first quarter-turn point, which sets the turn's
+    /// width.
+    Turn,
 }
 
 #[derive(Clone, Debug)]
@@ -165,6 +170,7 @@ pub fn paint_pointer_axes(
     m: Affine,
     rect: Rect,
     at: Pos2,
+    choice: Option<usize>,
 ) {
     if !(guides.shown && guides.snap) {
         return;
@@ -172,9 +178,16 @@ pub fn paint_pointer_axes(
     let Some(p) = unscreen(m, at) else {
         return;
     };
-    let ink = Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(0.5));
     let reach = rect.size().length() / crate::views::guides::scale(m).max(1e-6);
-    for axis in guides.axes(p, focal) {
+    let axes = guides.axes(p, focal);
+    // The direction picked with the arrow keys is bold, the others faint.
+    let picked = choice.filter(|&i| i < axes.len());
+    for (i, axis) in axes.into_iter().enumerate() {
+        let ink = match picked {
+            Some(k) if k == i => Stroke::new(2.0, theme::ACCENT_SELECT),
+            Some(_) => Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(0.25)),
+            None => Stroke::new(1.0, theme::ACCENT_SELECT.gamma_multiply(0.5)),
+        };
         let pts: Vec<Pos2> = match axis {
             Axis::Line { through, dir } => {
                 let d = norm(dir);
@@ -182,6 +195,15 @@ pub fn paint_pointer_axes(
                     screen(m, [through[0] - d[0] * reach, through[1] - d[1] * reach]),
                     screen(m, [through[0] + d[0] * reach, through[1] + d[1] * reach]),
                 ]
+            }
+            Axis::Wave { .. } => {
+                let (u0, u1) = (p[0] - reach, p[0] + reach);
+                (0..=192)
+                    .map(|i| {
+                        let x = u0 + (u1 - u0) * i as f32 / 192.0;
+                        screen(m, axis.project([x, p[1]]))
+                    })
+                    .collect()
             }
             Axis::Circle { centre, radius } => (0..=96)
                 .map(|i| {
@@ -236,6 +258,15 @@ fn handles(g: &Guide, focal: f32, px: f32) -> Vec<(Handle, P)> {
             out.push((Handle::Radius, vps[2]));
         }
         GuideKind::Ruler => out.push((Handle::Spacing, at(h, g.spacing * 5.0))),
+        GuideKind::Symmetry => {}
+        GuideKind::Pattern => {
+            let far = at(h, g.tile[0]);
+            out.push((
+                Handle::Tile,
+                [far[0] + n[0] * g.tile[1], far[1] + n[1] * g.tile[1]],
+            ));
+        }
+        GuideKind::Loop => out.push((Handle::Turn, at(h, g.loop_width / 4.0))),
         GuideKind::Fisheye => {
             for &vp in &vps[1..] {
                 out.push((Handle::Radius, vp));
@@ -272,6 +303,10 @@ pub fn edit(
         hint(painter, rect, text);
         return false;
     };
+    if s.guide_find.is_some() {
+        find_point(ui, response, painter, s, m, rect, focal);
+        return true;
+    }
     let locked = s.doc.guides.locked || !s.doc.guides.shown;
 
     // Handles on the canvas, and markers at the edge for points off it.
@@ -310,7 +345,15 @@ pub fn edit(
 
     if !locked {
         if response.drag_started_by(egui::PointerButton::Primary) {
-            if let (Some((handle, gain)), Some(q)) = (hovered, pointer) {
+            // A drag starts once the pointer has moved a little: pick the
+            // handle, and measure the move, from where the button went down.
+            let pressed = ui.input(|i| i.pointer.press_origin()).or(pointer);
+            let picked = pressed.and_then(|q| {
+                near(q)
+                    .map(|(h, _, gain)| (h, gain))
+                    .or_else(|| on_horizon(q).then_some((Handle::Horizon, 1.0)))
+            });
+            if let (Some((handle, gain)), Some(q)) = (picked, pressed) {
                 if let Some(grab) = unscreen(m, q) {
                     drag = Some(Drag {
                         handle,
@@ -322,13 +365,14 @@ pub fn edit(
                 }
             }
         }
-        if let (Some(d), Some(q)) = (drag.as_ref(), response.interact_pointer_pos()) {
-            if primary_down {
-                if let Some(p) = unscreen(m, q) {
-                    let moved = drag_to(&d.start, d.handle, d.grab, p, d.gain, focal, shift);
-                    if let Some(cur) = s.doc.guides.current_mut() {
-                        *cur = moved;
-                    }
+        // Follow the pointer to where it is, also on the frame the button
+        // comes up: a move and a release can arrive together.
+        let latest = ui.input(|i| i.pointer.latest_pos());
+        if let (Some(d), Some(q)) = (drag.as_ref(), latest) {
+            if let Some(p) = unscreen(m, q) {
+                let moved = drag_to(&d.start, d.handle, d.grab, p, d.gain, focal, shift);
+                if let Some(cur) = s.doc.guides.current_mut() {
+                    *cur = moved;
                 }
             }
         }
@@ -406,7 +450,7 @@ pub fn edit(
                     Stroke::new(1.0, theme::BG_BASE),
                 );
             }
-            Handle::Spacing | Handle::Radius => {
+            Handle::Spacing | Handle::Radius | Handle::Tile | Handle::Turn => {
                 painter.circle(at, 4.5, fill, ring);
             }
             Handle::Point(_) => {
@@ -432,6 +476,11 @@ pub fn edit(
             Some("Corners stay square for the Camera's lens".to_owned())
         }
         Some(Handle::Spacing) => Some(format!("Cells {:.0} px", current.spacing)),
+        Some(Handle::Tile) => Some(format!(
+            "Tile {:.0} × {:.0} px",
+            current.tile[0], current.tile[1]
+        )),
+        Some(Handle::Turn) => Some(format!("A full turn is {:.0} px", current.loop_width)),
         _ if locked => Some("Points are locked".to_owned()),
         _ => None,
     };
@@ -445,6 +494,105 @@ pub fn edit(
         None => d.remove::<Drag>(id),
     });
     drag.is_some() || hovered.is_some()
+}
+
+/// Finding a vanishing point from a sketch: drag along two edges that
+/// run toward it, and the nearest point moves to where they meet.
+fn find_point(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    painter: &egui::Painter,
+    s: &mut Session,
+    m: Affine,
+    rect: Rect,
+    focal: f32,
+) {
+    let id = response.id.with("guide-find-line");
+    let mut lines = s.guide_find.clone().unwrap_or_default();
+    let mut current: Option<[P; 2]> = ui.data(|d| d.get_temp(id));
+    let (primary_down, escape) =
+        ui.input(|i| (i.pointer.primary_down(), i.key_pressed(egui::Key::Escape)));
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    if escape {
+        s.guide_find = None;
+        ui.data_mut(|d| d.remove::<[P; 2]>(id));
+        return;
+    }
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        let pressed = ui.input(|i| i.pointer.press_origin());
+        if let Some(p) = pressed
+            .or(response.interact_pointer_pos())
+            .and_then(|q| unscreen(m, q))
+        {
+            current = Some([p, p]);
+        }
+    }
+    let latest = ui.input(|i| i.pointer.latest_pos());
+    if let (Some(c), Some(q)) = (current.as_mut(), latest) {
+        if let Some(p) = unscreen(m, q) {
+            c[1] = p;
+        }
+    }
+    if !primary_down {
+        if let Some(c) = current.take() {
+            let long = screen(m, c[0]).distance(screen(m, c[1])) > 12.0;
+            if long {
+                lines.push(c);
+            }
+        }
+    }
+    // The edges, and where they run past the canvas, dashed.
+    let ink = theme::ACCENT_SELECT;
+    let reach = rect.size().length() / scale(m).max(1e-6);
+    for l in lines.iter().chain(current.iter()) {
+        painter.line_segment([screen(m, l[0]), screen(m, l[1])], Stroke::new(2.0, ink));
+        let d = norm(sub(l[1], l[0]));
+        let far = |k: f32| screen(m, [l[0][0] + d[0] * k, l[0][1] + d[1] * k]);
+        painter.add(egui::Shape::dashed_line(
+            &[far(-reach), far(reach)],
+            Stroke::new(1.0, ink.gamma_multiply(0.6)),
+            5.0,
+            4.0,
+        ));
+    }
+    if lines.len() >= 2 {
+        match guide::meet(lines[0], lines[1]) {
+            Some(at) => {
+                let mut guides = s.doc.guides.clone();
+                if let Some(g) = guides.current_mut() {
+                    g.place_point(at, focal);
+                }
+                s.set_guides(guides, false);
+                s.guide_find = None;
+            }
+            None => {
+                // Parallel on the page: they never meet. Try again.
+                lines.clear();
+                s.guide_find = Some(lines);
+                hint(
+                    painter,
+                    rect,
+                    "Those edges are parallel on the page. Drag two that close in.",
+                );
+                ui.data_mut(|d| d.remove::<[P; 2]>(id));
+                return;
+            }
+        }
+    } else {
+        let text = if lines.is_empty() {
+            "Drag along an edge in your sketch that runs toward the point (1 of 2)   Esc: cancel"
+        } else {
+            "Now a second edge running toward the same point (2 of 2)   Esc: cancel"
+        };
+        hint(painter, rect, text);
+        s.guide_find = Some(lines);
+    }
+    ui.data_mut(|d| match current {
+        Some(c) => {
+            d.insert_temp(id, c);
+        }
+        None => d.remove::<[P; 2]>(id),
+    });
 }
 
 fn hint(painter: &egui::Painter, rect: Rect, text: &str) {
@@ -563,6 +711,14 @@ fn drag_to(
         Handle::Radius => {
             let v = sub(p, start.origin);
             g.radius = dot(v, v).sqrt().max(10.0);
+        }
+        Handle::Tile => {
+            let v = sub(p, start.origin);
+            g.tile = [dot(v, h).abs().max(4.0), dot(v, n).abs().max(4.0)];
+        }
+        Handle::Turn => {
+            let v = sub(p, start.origin);
+            g.loop_width = (4.0 * dot(v, h).abs()).max(256.0);
         }
         Handle::Spacing => {
             let v = sub(p, start.origin);
@@ -755,6 +911,20 @@ fn guide_settings(
     s: &mut Session,
 ) {
     form::heading(ui, "This guide");
+    if matches!(
+        g.kind,
+        GuideKind::OnePoint | GuideKind::TwoPoint | GuideKind::ThreePoint
+    ) {
+        let mut finding = s.guide_find.is_some();
+        form::actions(ui, |ui| {
+            widgets::toggle_button(ui, &mut finding, "Find a point from lines").on_hover_text(
+                "Drag along two edges in your sketch that run toward a vanishing point; the nearest point moves to where they meet.",
+            );
+        });
+        if finding != s.guide_find.is_some() {
+            s.guide_find = finding.then(Vec::new);
+        }
+    }
     let mut kind = g.kind;
     form::row(ui, "Type", Some(g.kind.about()), |ui| {
         egui::ComboBox::from_id_salt("guide-kind")
@@ -916,12 +1086,109 @@ fn guide_settings(
                     .suffix(" px"),
             );
         }
+        GuideKind::Symmetry => {
+            form::choice(
+                ui,
+                "Mirror",
+                Some("Across: left to right. Down: top to bottom. Quarters: both. Around: turned copies, as a kaleidoscope."),
+                &mut g.mirror,
+                &[
+                    (Mirror::Across, "Across"),
+                    (Mirror::Down, "Down"),
+                    (Mirror::Quarters, "Quarters"),
+                    (Mirror::Radial, "Around"),
+                ],
+            );
+            if g.mirror == Mirror::Radial {
+                let mut copies = g.copies as f32;
+                if form::slider_row(
+                    ui,
+                    "Copies",
+                    Some("How many times the line goes around the centre."),
+                    egui::Slider::new(&mut copies, 2.0..=32.0).fixed_decimals(0),
+                )
+                .changed()
+                {
+                    g.copies = copies.round() as u32;
+                }
+                form::toggle(
+                    ui,
+                    &mut g.mirrored,
+                    "Mirror each copy",
+                    Some("A kaleidoscope: each turned copy is mirrored too."),
+                );
+            }
+        }
+        GuideKind::Pattern => {
+            form::slider_row(
+                ui,
+                "Tile width",
+                Some("Or drag the round handle at the tile's corner."),
+                egui::Slider::new(&mut g.tile[0], 8.0..=2000.0)
+                    .logarithmic(true)
+                    .fixed_decimals(0)
+                    .suffix(" px"),
+            );
+            form::slider_row(
+                ui,
+                "Tile height",
+                None,
+                egui::Slider::new(&mut g.tile[1], 8.0..=2000.0)
+                    .logarithmic(true)
+                    .fixed_decimals(0)
+                    .suffix(" px"),
+            );
+            form::choice(
+                ui,
+                "Repeat",
+                Some("Half drop: every other column drops half a tile. Brick: every other row slides half."),
+                &mut g.repeat,
+                &[
+                    (Repeat::Grid, "Grid"),
+                    (Repeat::HalfDrop, "Half drop"),
+                    (Repeat::Brick, "Brick"),
+                ],
+            );
+            form::toggle(
+                ui,
+                &mut g.fill,
+                "Fill the stage",
+                Some("Copies cover the whole stage. Off: only the tiles around, enough to make the tile join."),
+            );
+        }
+        GuideKind::Loop => {
+            form::slider_row(
+                ui,
+                "Full turn",
+                Some("How wide 360° is. Drag the round handle a quarter turn along."),
+                egui::Slider::new(&mut g.loop_width, 512.0..=40000.0)
+                    .logarithmic(true)
+                    .fixed_decimals(0)
+                    .suffix(" px"),
+            );
+            hint_text(
+                ui,
+                "Draw past a seam and the line carries on at the other end, so the turn joins. Pan the Camera one full turn to loop it.",
+            );
+        }
         GuideKind::OnePoint => {}
+    }
+    if g.kind.copies_lines() {
+        form::toggle(
+            ui,
+            &mut g.copy_lines,
+            "Copy lines",
+            Some("Lines you draw are copied by this guide while it's shown."),
+        );
     }
     let mut lines = g.density as f32;
     let fans = !matches!(
         g.kind,
-        GuideKind::Grid | GuideKind::Isometric | GuideKind::Ruler
+        GuideKind::Grid
+            | GuideKind::Isometric
+            | GuideKind::Ruler
+            | GuideKind::Symmetry
+            | GuideKind::Pattern
     );
     if fans
         && form::slider_row(

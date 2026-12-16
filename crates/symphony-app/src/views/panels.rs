@@ -602,6 +602,56 @@ pub fn select_brush_kind(s: &mut Session, presets: &mut Presets, textured: bool)
     }
 }
 
+/// Pixel art for the scene, where the Pixel brush is picked: whole,
+/// hard-edged pixels on a grid of the chosen size.
+fn pixel_art_controls(ui: &mut egui::Ui, s: &mut Session) {
+    use symphony_core::history::Edit;
+    let before = s.doc.settings.pixel_art;
+    let mut art = before;
+    form::toggle(
+        ui,
+        &mut art.on,
+        "Pixel art",
+        Some("Whole, hard-edged pixels on a grid, for sprites and pixel animation. For the whole scene."),
+    );
+    if art.on {
+        let mut size = art.size as f32;
+        if form::slider_row(
+            ui,
+            "Pixel size",
+            Some("How many stage pixels one art pixel covers. Exports stay full size and sharp."),
+            egui::Slider::new(&mut size, 1.0..=32.0)
+                .fixed_decimals(0)
+                .suffix(" px"),
+        )
+        .changed()
+        {
+            art.size = size.round().max(1.0) as u32;
+        }
+        let (w, h) = art.grid(s.doc.settings.width, s.doc.settings.height);
+        form::value(ui, "Art size", &format!("{w} × {h} pixels"));
+        form::toggle(
+            ui,
+            &mut art.perfect,
+            "Pixel perfect",
+            Some("One-pixel lines lose the doubled pixel at each corner."),
+        );
+        hint(
+            ui,
+            "The brush's size is the line's width in pixels. The Eraser clears whole pixels. The grid shows once pixels are big enough on screen.",
+        );
+    }
+    if art != before {
+        let edit = Edit::SetPixelArt { before, after: art };
+        if ui.input(|i| i.pointer.any_down()) {
+            s.history
+                .apply_merged(&mut s.doc, "Pixel art", "pixel-art", edit);
+        } else {
+            s.history.apply(&mut s.doc, "Pixel art", vec![edit]);
+        }
+    }
+}
+
 fn brush_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, pencil: bool) {
     let tool = if pencil {
         PresetTool::Pencil
@@ -649,6 +699,9 @@ fn brush_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, pen
         );
         if want != kind {
             select_kind(s, presets, want);
+        }
+        if brush_kind(s) == BrushKind::Pixel {
+            pixel_art_controls(ui, s);
         }
     }
     ui.add_space(6.0);

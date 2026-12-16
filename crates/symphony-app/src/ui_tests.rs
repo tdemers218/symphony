@@ -232,6 +232,26 @@ fn brush_line(h: &mut Harness<'static, Rig>, a: (f32, f32), b: (f32, f32)) {
 }
 
 #[test]
+fn colour_walls_clip_each_symmetry_copy_independently() {
+    let mut h = rig();
+    brush_line(&mut h, (100., -90.), (100., 90.));
+    let s = &mut h.state_mut().s;
+    s.set_art(symphony_core::stroke::ArtLayer::ColourArt);
+    s.colour_inside_lines = true;
+    s.add_guide(symphony_core::guide::GuideKind::Symmetry);
+    s.doc.guides.current_mut().unwrap().origin = [0., 0.];
+    s.doc.guides.snap = false;
+    brush_line(&mut h, (50., -40.), (150., -40.));
+    let st = strokes(&h, 0);
+    assert_eq!(st.len(), 3);
+    assert!(symphony_vector::hits(&st[1], 70., -40., 1.));
+    assert!(!symphony_vector::hits(&st[1], 130., -40., 1.));
+    assert!(symphony_vector::hits(&st[2], -130., -40., 1.));
+    h.state_mut().s.undo();
+    assert_eq!(strokes(&h, 0).len(), 1);
+}
+
+#[test]
 fn erasing_across_a_brush_line_splits_it_with_the_eraser_shape() {
     let mut h = rig();
     brush_line(&mut h, (-200.0, 0.0), (200.0, 0.0));
@@ -3818,4 +3838,156 @@ fn a_long_property_heading_reserves_a_help_target() {
         .rect();
     assert!(help.right() <= 184. && help.width() >= 23.);
     assert!(h.get_by_label(title).rect().right() <= help.left());
+}
+
+fn add_guide(h: &mut Harness<'static, Rig>, kind: symphony_core::guide::GuideKind) {
+    let s = &mut h.state_mut().s;
+    s.add_guide(kind);
+    let g = s.doc.guides.current_mut().unwrap();
+    g.origin = [0.0, 0.0];
+}
+
+#[test]
+fn a_symmetry_guide_mirrors_a_line_in_the_same_undo_step() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::Symmetry);
+    brush_line(&mut h, (50.0, -40.0), (150.0, -40.0));
+    let st = strokes(&h, 0);
+    assert_eq!(st.len(), 2);
+    let xs: Vec<f32> = st[1].points.iter().map(|p| p.x).collect();
+    assert!(xs.iter().all(|&x| (-151.0..=-49.0).contains(&x)), "{xs:?}");
+    h.state_mut().s.undo();
+    assert!(strokes(&h, 0).is_empty());
+}
+
+#[test]
+fn a_line_drawn_toward_a_vanishing_point_lands_on_its_ray() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::OnePoint);
+    // Wobbly, heading roughly for the point at the middle.
+    let pts: Vec<(f32, f32)> = (0..=20)
+        .map(|i| {
+            let t = i as f32 / 20.0;
+            let wobble = if i % 2 == 0 { 6.0 } else { -6.0 };
+            (400.0 - 300.0 * t, 300.0 - 225.0 * t + wobble * t)
+        })
+        .collect();
+    h.state_mut().s.tool = Tool::Brush;
+    drag(&mut h, &pts, 1.0, PenTool::Pen);
+    let st = strokes(&h, 0);
+    assert_eq!(st.len(), 1);
+    for p in &st[0].points {
+        // On the line from (400, 300) to the point at (0, 0).
+        let cross = p.x * 300.0 - p.y * 400.0;
+        assert!(cross.abs() / 500.0 < 1.5, "{p:?} is off the ray");
+    }
+}
+
+#[test]
+fn a_loop_carries_a_line_across_its_seam() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::Loop);
+    let width = h.state().s.doc.guides.list[0].loop_width;
+    h.state_mut().s.doc.guides.snap = false;
+    brush_line(&mut h, (0.0, 100.0), (120.0, 100.0));
+    let st = strokes(&h, 0);
+    assert!(st.len() >= 3, "the line and a copy a turn either side");
+    let starts: Vec<f32> = st.iter().map(|s| s.points[0].x).collect();
+    assert!(starts.iter().any(|x| (x - width).abs() < 1.0), "{starts:?}");
+    assert!(starts.iter().any(|x| (x + width).abs() < 1.0), "{starts:?}");
+}
+
+#[test]
+fn erasing_with_a_mirror_erases_the_mirrored_line_too() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::Symmetry);
+    h.state_mut().s.doc.guides.snap = false;
+    brush_line(&mut h, (60.0, -100.0), (60.0, 100.0));
+    assert_eq!(strokes(&h, 0).len(), 2);
+    // Across the right-hand line only; the left one goes with it.
+    erase_line(&mut h, (20.0, 0.0), (100.0, 0.0));
+    let st = strokes(&h, 0);
+    let left_cut = st
+        .iter()
+        .filter(|s| s.points.iter().all(|p| p.x < 0.0))
+        .count();
+    assert_eq!(
+        left_cut,
+        2,
+        "the mirrored line is cut in two as well: {}",
+        st.len()
+    );
+}
+
+#[test]
+fn a_fill_and_its_mirror_undo_together() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::Symmetry);
+    h.state_mut().s.doc.guides.snap = false;
+    draw_square(&mut h, 40.0, -60.0, 140.0, 60.0);
+    h.state_mut().s.tool = Tool::Paint;
+    click(&mut h, 90.0, 0.0);
+    assert_eq!(fills(&h, 0).len(), 2);
+    h.state_mut().s.undo();
+    assert!(fills(&h, 0).is_empty());
+    assert_eq!(strokes(&h, 0).len(), 2);
+}
+
+#[test]
+fn a_picked_guide_direction_wins_over_the_closest() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::OnePoint);
+    // One point's directions: along the horizon, upright, to the point.
+    h.state_mut().s.guide_axis = Some(1);
+    brush_line(&mut h, (100.0, 200.0), (300.0, 230.0));
+    let st = strokes(&h, 0);
+    assert!(
+        st[0].points.iter().all(|p| (p.x - 100.0).abs() < 0.5),
+        "upright, as picked: {:?}",
+        st[0].points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn two_sketched_edges_move_a_vanishing_point_where_they_meet() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::OnePoint);
+    h.state_mut().s.tool = Tool::Guides;
+    h.state_mut().s.guide_find = Some(Vec::new());
+    h.run_steps(1);
+    let at = |h: &Harness<'static, Rig>, x: f32, y: f32| h.state().canvas.to_screen(x, y);
+    let (a, b) = (at(&h, -300.0, 200.0), at(&h, -150.0, 125.0));
+    mouse_drag(&mut h, a, b, 6);
+    let (a, b) = (at(&h, -300.0, -100.0), at(&h, -150.0, -25.0));
+    mouse_drag(&mut h, a, b, 6);
+    let s = &h.state().s;
+    assert!(s.guide_find.is_none(), "done after two edges");
+    let o = s.doc.guides.list[0].origin;
+    assert!(
+        (o[0] - 0.0).abs() < 2.0 && (o[1] - 50.0).abs() < 2.0,
+        "{o:?}"
+    );
+    // One undo step puts it back.
+    h.state_mut().s.undo();
+    assert_eq!(h.state().s.doc.guides.list[0].origin, [0.0, 0.0]);
+}
+
+#[test]
+fn dragging_a_guide_point_moves_it_and_undoes_in_one_step() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::OnePoint);
+    h.state_mut().s.tool = Tool::Guides;
+    h.run_steps(1);
+    let at = |h: &Harness<'static, Rig>, x: f32, y: f32| h.state().canvas.to_screen(x, y);
+    let (a, b) = (at(&h, 0.0, 0.0), at(&h, 120.0, -80.0));
+    mouse_drag(&mut h, a, b, 8);
+    let o = h.state().s.doc.guides.list[0].origin;
+    assert!(
+        (o[0] - 120.0).abs() < 2.0 && (o[1] + 80.0).abs() < 2.0,
+        "{o:?}"
+    );
+    let steps = h.state().s.history.steps();
+    h.state_mut().s.undo();
+    assert_eq!(h.state().s.doc.guides.list[0].origin, [0.0, 0.0]);
+    assert!(steps >= 1);
 }

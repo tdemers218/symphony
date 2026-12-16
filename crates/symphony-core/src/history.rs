@@ -205,6 +205,10 @@ pub enum Edit {
         before: crate::doc::Bars,
         after: crate::doc::Bars,
     },
+    SetPixelArt {
+        before: crate::doc::PixelArt,
+        after: crate::doc::PixelArt,
+    },
     /// The scene's sound clips, before and after.
     SetSounds {
         before: Vec<crate::doc::SoundClip>,
@@ -563,6 +567,9 @@ impl Edit {
             Edit::SetBars { before, after } => {
                 s.settings.bars = if forward { *after } else { *before };
             }
+            Edit::SetPixelArt { before, after } => {
+                s.settings.pixel_art = if forward { *after } else { *before };
+            }
             Edit::SetSounds { before, after } => {
                 s.sounds = if forward {
                     after.clone()
@@ -637,6 +644,10 @@ impl Edit {
             }
             (Edit::SetGuides { after, .. }, Edit::SetGuides { after: a2, .. }) => {
                 after.clone_from(a2);
+                true
+            }
+            (Edit::SetPixelArt { after, .. }, Edit::SetPixelArt { after: a2, .. }) => {
+                *after = *a2;
                 true
             }
             (Edit::SetCameraFov { after, .. }, Edit::SetCameraFov { after: a2, .. }) => {
@@ -804,6 +815,30 @@ impl History {
         self.undo.push_back(step);
         self.redo.clear();
         self.trim();
+    }
+
+    /// How many steps can be undone.
+    pub fn steps(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Join the last `count` undo steps into one called `name`: a fill
+    /// and the copies a symmetry guide makes of it undo together.
+    pub fn join_last(&mut self, count: usize, name: &str) {
+        if count < 2 || self.undo.len() < count {
+            return;
+        }
+        let start = self.undo.len() - count;
+        let mut edits = Vec::new();
+        for step in self.undo.drain(start..) {
+            self.bytes = self.bytes.saturating_sub(step.bytes());
+            edits.extend(step.edits);
+        }
+        self.push(Step {
+            name: name.into(),
+            edits,
+            open: None,
+        });
     }
 
     /// Drop the oldest steps until within the step limit and memory budget

@@ -557,6 +557,7 @@ fn paint_image(
     scene: &Scene,
     img: symphony_core::stroke::PlacedImage,
     m: Affine,
+    sharp: bool,
 ) {
     let Some(src) = decoded_image(scene, img.media) else {
         return;
@@ -570,8 +571,13 @@ fn paint_image(
         .compose(Affine::translate(x, y))
         .compose(Affine::scale(sx, sy));
     let t = Transform::from_row(place.a, place.b, place.c, place.d, place.tx, place.ty);
+    // Pixel art keeps its pixels' hard edges at any scale.
     let paint = PixmapPaint {
-        quality: tiny_skia::FilterQuality::Bilinear,
+        quality: if sharp {
+            tiny_skia::FilterQuality::Nearest
+        } else {
+            tiny_skia::FilterQuality::Bilinear
+        },
         ..PixmapPaint::default()
     };
     pix.draw_pixmap(0, 0, src.as_ref().as_ref(), &paint, t, None);
@@ -610,7 +616,7 @@ fn paint_drawing(
             .as_deref()
             .and_then(|warp| warp.raster_transform())
             .map_or(m, |raster| view.compose(project).compose(raster));
-        paint_image(pix, scene, img, transform);
+        paint_image(pix, scene, img, transform, false);
     }
     // Pixel paint, over the picture and under the lines.
     if !d.paint.is_empty() {
@@ -620,7 +626,7 @@ fn paint_drawing(
             .and_then(|warp| warp.raster_transform())
             .map_or(m, |raster| view.compose(project).compose(raster));
         for tile in &d.paint {
-            paint_image(pix, scene, *tile, transform);
+            paint_image(pix, scene, *tile, transform, scene.settings.pixel_art.on);
         }
     }
     // Under Mesh Warps: draw the drawing bent (pictures aren't bent).

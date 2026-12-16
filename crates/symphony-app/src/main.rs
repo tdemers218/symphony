@@ -1073,6 +1073,42 @@ impl SymphonyApp {
                 Ok("Pencil") => s.tool = Tool::Pencil,
                 Ok("Eraser") => s.tool = Tool::Eraser,
                 Ok("Text") => s.tool = Tool::Text,
+                // Pixel art: the Pixel brush on a size-8 grid, with a ring
+                // and a cross painted (zoom in to see the grid).
+                Ok("PixelArt") => {
+                    s.tool = Tool::Brush;
+                    s.pixel_brush = true;
+                    let texture = symphony_core::stroke::StrokeTexture {
+                        spacing: 0.1,
+                        ..Default::default()
+                    };
+                    s.brush.texture = Some(texture);
+                    s.doc.settings.pixel_art.on = true;
+                    s.doc.settings.pixel_art.size = 8;
+                    let point = |x: f32, y: f32| symphony_core::stroke::Point {
+                        x,
+                        y,
+                        pressure: 1.0,
+                        width_offset: 0.0,
+                        pen: Default::default(),
+                    };
+                    let ring: Vec<_> = (0..=48)
+                        .map(|i| {
+                            let a = i as f32 / 48.0 * std::f32::consts::TAU;
+                            point(90.0 * a.cos(), 90.0 * a.sin())
+                        })
+                        .collect();
+                    for points in [
+                        ring,
+                        vec![point(-150.0, 120.0), point(150.0, -40.0)],
+                        vec![point(-40.0, -150.0), point(10.0, 150.0)],
+                    ] {
+                        let mut st = s.new_demo_stroke(1.0);
+                        st.texture = Some(texture);
+                        st.points = points;
+                        s.paint_stroke(s.selected, s.frame, st);
+                    }
+                }
                 // A two-point guide with its handles; GuidesNew: none yet,
                 // so the types show.
                 Ok(name @ ("Guides" | "GuidesNew")) => {
@@ -1081,7 +1117,17 @@ impl SymphonyApp {
                     if name == "Guides" {
                         let (w, h) = (s.doc.settings.width as f32, s.doc.settings.height as f32);
                         let f = s.guide_focal();
-                        s.doc.guides.list = vec![Guide::new(GuideKind::TwoPoint, w, h, f)];
+                        // SYMPHONY_SHOT_GUIDE: which kind, by its title.
+                        let kind = std::env::var("SYMPHONY_SHOT_GUIDE")
+                            .ok()
+                            .and_then(|t| GuideKind::ALL.into_iter().find(|k| k.title() == t))
+                            .unwrap_or(GuideKind::TwoPoint);
+                        let mut g = Guide::new(kind, w, h, f);
+                        if kind == GuideKind::Symmetry {
+                            g.mirror = symphony_core::guide::Mirror::Radial;
+                            g.mirrored = true;
+                        }
+                        s.doc.guides.list = vec![g];
                     }
                 }
                 // The Line tool's shapes, with one of each drawn.
@@ -2511,6 +2557,43 @@ impl SymphonyApp {
                 views::node::zoom_by_keyboard(&mut self.node_view, zoom_in);
                 ctx.request_repaint();
             }
+        }
+        // Drawing along guides: Left and Right pick which guide direction
+        // lines follow, as in Harmony; past the last, the closest again.
+        let guiding = matches!(self.s.tool, Tool::Brush | Tool::Pencil | Tool::Line)
+            && self.s.doc.guides.visible()
+            && self.s.doc.guides.snap
+            && self.s.edited_chart().is_none();
+        if guiding && (!symphony || canvas) && !control_focused {
+            use egui::{Key, Modifiers};
+            let (left, right) = ctx.input_mut(|i| {
+                (
+                    i.consume_key(Modifiers::NONE, Key::ArrowLeft),
+                    i.consume_key(Modifiers::NONE, Key::ArrowRight),
+                )
+            });
+            if left || right {
+                // How many directions a line has, away from the points.
+                let (w, h) = (
+                    self.s.doc.settings.width as f32,
+                    self.s.doc.settings.height as f32,
+                );
+                let n = self
+                    .s
+                    .doc
+                    .guides
+                    .axes([0.31 * w, 0.23 * h], self.s.guide_focal())
+                    .len();
+                self.s.guide_axis = match (self.s.guide_axis, right) {
+                    (None, true) => (n > 0).then_some(0),
+                    (None, false) => n.checked_sub(1),
+                    (Some(i), true) => Some(i + 1).filter(|&j| j < n),
+                    (Some(i), false) => i.checked_sub(1),
+                };
+                ctx.request_repaint();
+            }
+        } else if self.s.guide_axis.is_some() && !guiding {
+            self.s.guide_axis = None;
         }
         // Arrows nudge the edited Smart Chart's point on this frame (Shift:
         // 10), as they nudge a posed bone.
@@ -4133,6 +4216,13 @@ impl SymphonyApp {
                 GuideKind::Panorama => "panorama pan curvilinear horizontal pan background",
                 GuideKind::VerticalPan => "vertical pan curvilinear tilt up down tall background",
                 GuideKind::Ruler => "ruler straight edge parallel line angle",
+                GuideKind::Loop => {
+                    "360 loop panorama 4 point continuous wrap seam seamless background turn"
+                }
+                GuideKind::Symmetry => "symmetry mirror kaleidoscope radial mandala flip",
+                GuideKind::Pattern => {
+                    "pattern tile repeat seamless wallpaper fabric texture half drop brick"
+                }
                 GuideKind::Fisheye => "fisheye fish eye five point 5 point curvilinear wide",
             };
             out.push(

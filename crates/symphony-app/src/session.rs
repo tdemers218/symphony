@@ -589,6 +589,12 @@ pub struct Session {
     pub line_sculpt: LineSculpt,
     pub point_reduction: f32,
     pub show_selected_points: bool,
+    /// The guide direction lines follow, picked with the arrow keys as in
+    /// Harmony (its place among the directions); `None`: the closest.
+    pub guide_axis: Option<usize>,
+    /// Finding a vanishing point from a sketch: the edges dragged so far
+    /// (guide units). `None`: not finding one.
+    pub guide_find: Option<Vec<[[f32; 2]; 2]>>,
     pub cutter_mode: bool,
     pub line_points: Vec<(Id, usize)>,
     /// Lines pushed during the current drag, slimmed again on release.
@@ -749,6 +755,8 @@ impl Session {
             line_sculpt: LineSculpt::Push,
             point_reduction: 1.0,
             show_selected_points: false,
+            guide_axis: None,
+            guide_find: None,
             cutter_mode: false,
             line_points: Vec::new(),
             line_touched: Vec::new(),
@@ -1475,7 +1483,13 @@ impl Session {
                     e.insert(pix)
                 }
             };
-            if paint::erase(pix, t, discs) {
+            let art = self.doc.settings.pixel_art;
+            let erased = if art.on {
+                paint::erase_cells(pix, t, discs, art.size.max(1) as f32)
+            } else {
+                paint::erase(pix, t, discs)
+            };
+            if erased {
                 touched.push(t);
             }
         }
@@ -1544,10 +1558,19 @@ impl Session {
     /// Add a finished stroke. On an empty cell this creates the next
     /// numbered drawing there first, like Harmony, all in one undo step.
     pub fn commit_stroke(&mut self, layer: usize, frame: u32, stroke: Stroke) {
+        self.commit_strokes(layer, frame, vec![stroke]);
+    }
+
+    /// Add strokes (a line and the copies a symmetry, pattern or loop
+    /// guide makes of it) as one undo step.
+    pub fn commit_strokes(&mut self, layer: usize, frame: u32, strokes: Vec<Stroke>) {
         let Some(col) = self.doc.layers.get(layer).map(|l| l.column) else {
             return;
         };
-        let name = match stroke.kind {
+        let Some(kind) = strokes.first().map(|s| s.kind) else {
+            return;
+        };
+        let name = match kind {
             StrokeKind::Brush => "Brush stroke",
             StrokeKind::Pencil => "Pencil stroke",
             StrokeKind::Invisible => "Close gap",
@@ -1568,7 +1591,11 @@ impl Session {
                 id
             }
         };
-        edits.push(Edit::AddStroke { drawing, stroke });
+        edits.extend(
+            strokes
+                .into_iter()
+                .map(|stroke| Edit::AddStroke { drawing, stroke }),
+        );
         self.history.apply(&mut self.doc, name, edits);
     }
 
@@ -5913,6 +5940,47 @@ mod tests {
             .exposed(s.selected, s.frame)
             .is_none_or(|d| s.doc.drawings[&d].paint.is_empty());
         assert!(empty, "one undo step");
+    }
+
+    /// Every pixel of the drawing's paint tiles, as alpha.
+    fn paint_alphas(s: &Session) -> Vec<u8> {
+        let d = s.doc.exposed(s.selected, s.frame).expect("a drawing");
+        s.doc.drawings[&d]
+            .paint
+            .iter()
+            .filter_map(|t| symphony_render::paint::tile_pixels(&s.doc, Some(t)))
+            .flat_map(|p| p.data().chunks(4).map(|c| c[3]).collect::<Vec<_>>())
+            .collect()
+    }
+
+    #[test]
+    fn pixel_art_lays_whole_hard_edged_pixels() {
+        let mut s = Session::new_scene();
+        s.doc.settings.pixel_art.on = true;
+        s.doc.settings.pixel_art.size = 8;
+        let mut st = pixel_line(&mut s);
+        // A thin diagonal line.
+        st.min_width = 1.0;
+        st.max_width = 1.0;
+        for (i, p) in st.points.iter_mut().enumerate() {
+            p.y = i as f32 * 7.0;
+        }
+        s.paint_stroke(s.selected, s.frame, st);
+        let alphas = paint_alphas(&s);
+        let painted = alphas.iter().filter(|&&a| a > 0).count();
+        assert!(painted > 0);
+        assert!(alphas.iter().all(|&a| a == 0 || a == 255), "no soft edges");
+        // Whole cells: 8 stage pixels are 16 tile pixels a side.
+        let side = (8.0 * symphony_render::paint::SCALE) as usize;
+        assert_eq!(painted % (side * side), 0, "{painted} isn't whole cells");
+        // The eraser clears whole cells too.
+        let d = s.doc.exposed(s.selected, s.frame).unwrap();
+        s.erase(d, &[([0.0, 70.0], 3.0)]);
+        s.end_gesture();
+        let alphas = paint_alphas(&s);
+        assert!(alphas.iter().all(|&a| a == 0 || a == 255));
+        let left = alphas.iter().filter(|&&a| a > 0).count();
+        assert!(left < painted && left % (side * side) == 0);
     }
 
     #[test]

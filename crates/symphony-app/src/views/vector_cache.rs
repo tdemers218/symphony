@@ -202,6 +202,7 @@ impl VectorMeshes {
         scene: &symphony_core::doc::Scene,
         img: symphony_core::stroke::PlacedImage,
         m: Affine,
+        sharp: bool,
     ) {
         let [x, y, w, h] = img.rect;
         let corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)].map(|(px, py)| {
@@ -212,7 +213,9 @@ impl VectorMeshes {
             return;
         }
         let frame = self.frame;
-        let (texture, seen) = match self.images.entry(img.media) {
+        // Pixel art's tiles are sampled sharp, so their own entry.
+        let key = img.media ^ if sharp { 0x9E37_79B9_7F4A_7C15 } else { 0 };
+        let (texture, seen) = match self.images.entry(key) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
                 let Some(pix) = symphony_render::decoded_image(scene, img.media) else {
@@ -225,7 +228,11 @@ impl VectorMeshes {
                             [pix.width() as usize, pix.height() as usize],
                             pix.data(),
                         ),
-                        egui::TextureOptions::LINEAR,
+                        if sharp {
+                            egui::TextureOptions::NEAREST
+                        } else {
+                            egui::TextureOptions::LINEAR
+                        },
                     ),
                     frame,
                 ))

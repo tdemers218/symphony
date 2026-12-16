@@ -158,7 +158,11 @@ fn line_step(s: &mut Session, le: &mut LineDrag, to: (f32, f32), radius: f32, pr
 /// transforms, and the last stamp (scene space) so the path is continuous.
 struct Erasing {
     targets: Vec<(Id, Affine)>,
-    last: Option<symphony_vector::cut::Disc>,
+    /// The last stamp of the eraser and of each copy a guide makes of it.
+    last: Vec<Option<symphony_vector::cut::Disc>>,
+    /// Scene-space moves from the eraser to its copies (symmetry,
+    /// pattern, a loop's seam).
+    echoes: Vec<Affine>,
 }
 
 struct Active {
@@ -182,8 +186,10 @@ struct Active {
     /// Following a drawing guide: where the line started, in guide units,
     /// and the direction it settled on once it had moved far enough.
     guide: Option<GuideSnap>,
+    /// Copies the guides make of this line (symmetry, pattern, a loop's
+    /// seam), as moves in drawing-local units.
+    echoes: Vec<Affine>,
 }
-
 impl Active {
     /// One clip per new batch of samples. On lift the simplified path can
     /// change without changing its length, so always check that final path.
@@ -223,6 +229,91 @@ impl Active {
     }
 }
 
+/// The copies the shown guides make of a mark made now (a line, an
+/// erase, a fill), as moves in the canvas's scene units (guide units are
+/// those times `framing`).
+fn scene_echoes(s: &Session, framing: f32) -> Vec<Affine> {
+    let (w, h) = (s.doc.settings.width as f32, s.doc.settings.height as f32);
+    let k = framing.max(1e-6);
+    let (into, out) = (Affine::scale(k, k), Affine::scale(1.0 / k, 1.0 / k));
+    s.doc
+        .guides
+        .echoes([-w / 2.0, -h / 2.0, w / 2.0, h / 2.0])
+        .into_iter()
+        .map(|m| out.compose(m).compose(into))
+        .collect()
+}
+
+/// The same copies as moves in drawing-local units (`to_local` takes
+/// scene units there).
+fn echo_moves(s: &Session, to_local: Affine, framing: f32) -> Vec<Affine> {
+    let moves = scene_echoes(s, framing);
+    let Some(back) = to_local.inverse().filter(|_| !moves.is_empty()) else {
+        return Vec::new();
+    };
+    moves
+        .iter()
+        .map(|m| to_local.compose(*m).compose(back))
+        .collect()
+}
+
+/// `stroke` moved by `m` (drawing-local), as a new line.
+fn echoed(stroke: &Stroke, m: Affine, id: Id) -> Stroke {
+    let mut copy = stroke.clone();
+    copy.id = id;
+    for p in &mut copy.points {
+        (p.x, p.y) = m.apply(p.x, p.y);
+    }
+    for contour in &mut copy.shape {
+        for q in contour.iter_mut() {
+            let (x, y) = m.apply(q[0], q[1]);
+            *q = [x, y];
+        }
+    }
+    copy
+}
+
+/// Commit a finished line and the copies its guides make of it: vector
+/// lines in one undo step, pixel lines painted one by one.
+fn commit_with_echoes(s: &mut Session, state: &mut CanvasState, mut a: Active) {
+    let pixel = pixel_stroke(s, &a.stroke);
+    let mut strokes = Vec::with_capacity(1 + a.echoes.len());
+    // A reflected line may meet completely different ink. Transform the
+    // original path, never the mask that was built for the first side.
+    if a.walls.is_some() {
+        a.stroke.shape.clear();
+    }
+    let original = (!a.echoes.is_empty()).then(|| a.stroke.clone());
+    let mut moves = std::mem::take(&mut a.echoes).into_iter();
+    loop {
+        a.clip_colour(s, true);
+        if !a.blocked {
+            if let Some(live) = a
+                .live
+                .take()
+                .filter(|_| !pixel && a.stroke.shape.is_empty())
+            {
+                state.strokes.adopt(a.stroke.id, live);
+            }
+            strokes.push(a.stroke);
+        }
+        let Some(m) = moves.next() else {
+            break;
+        };
+        a.live = None;
+        a.stroke = echoed(original.as_ref().unwrap(), m, s.doc.ids.fresh());
+    }
+    if strokes.is_empty() {
+        s.note("Start on the side of the line you want to colour.");
+    } else if pixel {
+        for stroke in strokes {
+            s.paint_stroke(a.layer, a.frame, stroke);
+        }
+    } else {
+        s.commit_strokes(a.layer, a.frame, strokes);
+    }
+}
+
 #[derive(Clone, Copy)]
 struct GuideSnap {
     start: [f32; 2],
@@ -232,6 +323,8 @@ struct GuideSnap {
     focal: f32,
     /// How far, in guide units, a line goes before it picks a direction.
     settle: f32,
+    /// The direction picked with the arrow keys, if any.
+    choice: Option<usize>,
 }
 
 impl GuideSnap {
@@ -256,7 +349,7 @@ fn guided(
         if (d[0] * d[0] + d[1] * d[1]).sqrt() < snap.settle {
             return None;
         }
-        snap.axis = guides.pick_axis(snap.start, q, snap.focal);
+        snap.axis = guides.axis_at(snap.start, q, snap.focal, snap.choice);
     }
     snap.axis.map(|axis| snap.to_scene(axis.project(q)))
 }
@@ -401,6 +494,61 @@ fn follow_guide(
     a.to_local.apply(on.0, on.1)
 }
 
+/// Lines between art pixels (`size` drawing units) over the canvas, faint,
+/// when a pixel is at least 6 points across on screen.
+fn paint_pixel_grid(painter: &egui::Painter, local_to_screen: Affine, rect: Rect, size: f32) {
+    let on_screen = size * scale_of(local_to_screen);
+    let Some(inv) = local_to_screen.inverse().filter(|_| on_screen >= 6.0) else {
+        return;
+    };
+    let corners = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ]
+    .map(|p| inv.apply(p.x, p.y));
+    let lo = corners
+        .iter()
+        .fold([f32::MAX; 2], |a, p| [a[0].min(p.0), a[1].min(p.1)]);
+    let hi = corners
+        .iter()
+        .fold([f32::MIN; 2], |a, p| [a[0].max(p.0), a[1].max(p.1)]);
+    let (x0, x1) = ((lo[0] / size).floor() as i64, (hi[0] / size).ceil() as i64);
+    let (y0, y1) = ((lo[1] / size).floor() as i64, (hi[1] / size).ceil() as i64);
+    if x1 - x0 > 600 || y1 - y0 > 600 {
+        return;
+    }
+    // Fainter while pixels are still small.
+    let alpha = ((on_screen - 6.0) / 18.0).clamp(0.15, 0.45);
+    let ink = EStroke::new(1.0, theme::LINE_STRONG.gamma_multiply(alpha));
+    let at = |x: f32, y: f32| to_pos(local_to_screen.apply(x, y));
+    let painter = painter.with_clip_rect(rect);
+    for i in x0..=x1 {
+        let x = i as f32 * size;
+        painter.line_segment([at(x, lo[1]), at(x, hi[1])], ink);
+    }
+    for j in y0..=y1 {
+        let y = j as f32 * size;
+        painter.line_segment([at(lo[0], y), at(hi[0], y)], ink);
+    }
+}
+
+/// A smoothed point moved onto the guide direction the line settled on:
+/// the smoother can still let out a point it took before then.
+fn onto_guide(snap: Option<&GuideSnap>, to_local: Affine, mut p: Point) -> Point {
+    let (Some(snap), Some(back)) = (snap, to_local.inverse()) else {
+        return p;
+    };
+    let Some(axis) = snap.axis else {
+        return p;
+    };
+    let q = snap.to_guide(back.apply(p.x, p.y));
+    let (x, y) = snap.to_scene(axis.project(q));
+    (p.x, p.y) = to_local.apply(x, y);
+    p
+}
+
 /// The Line tool: a straight line's end moved onto the straight guide
 /// direction closest to it (not while Shift or Alt shape it).
 fn guide_line_end(
@@ -417,8 +565,9 @@ fn guide_line_end(
     };
     let q = snap.to_guide(scene);
     let far = (q[0] - snap.start[0]).hypot(q[1] - snap.start[1]) >= snap.settle;
-    if let Some(axis @ Axis::Line { .. }) =
-        guides.pick_axis(snap.start, q, snap.focal).filter(|_| far)
+    if let Some(axis @ Axis::Line { .. }) = guides
+        .axis_at(snap.start, q, snap.focal, snap.choice)
+        .filter(|_| far)
     {
         let (x, y) = snap.to_scene(axis.project(q));
         let (x, y) = to_local.apply(x, y);
@@ -2225,14 +2374,15 @@ pub fn ui(
                 state
                     .strokes
                     .vectors
-                    .paint_image(&painter, &s.doc, img, image_world);
+                    .paint_image(&painter, &s.doc, img, image_world, false);
             }
             // Pixel paint, over the picture and under the lines.
+            let sharp = s.doc.settings.pixel_art.on;
             for tile in &original.paint {
                 state
                     .strokes
                     .vectors
-                    .paint_image(&painter, &s.doc, *tile, image_world);
+                    .paint_image(&painter, &s.doc, *tile, image_world, sharp);
             }
             // Under a Mesh Warp: the bent copy, drawn with the warp's
             // outer transform (on the same plane).
@@ -2537,6 +2687,22 @@ pub fn ui(
         if let Some(back) = a.to_local.inverse() {
             let m = view.compose(back);
             let ink = colour(s, a.stroke.swatch);
+            // The copies the guides will make, as thin lines while drawing.
+            let width =
+                ((a.stroke.min_width + a.stroke.max_width) * 0.5 * scale_of(m)).clamp(1.0, 6.0);
+            for e in &a.echoes {
+                let at = m.compose(*e);
+                let pts: Vec<Pos2> = a
+                    .stroke
+                    .points
+                    .iter()
+                    .map(|p| to_pos(at.apply(p.x, p.y)))
+                    .collect();
+                painter.add(egui::Shape::line(
+                    pts,
+                    EStroke::new(width, ink.gamma_multiply(0.85)),
+                ));
+            }
             let turn = items
                 .iter()
                 .find(|(l, _, _)| *l == s.selected)
@@ -2634,6 +2800,22 @@ pub fn ui(
         navigating_now,
     );
 
+    // Pixel art: the grid of art pixels on the drawing, once they're big
+    // enough on screen to tell apart.
+    let art = s.doc.settings.pixel_art;
+    if art.on
+        && s.pixel_brush
+        && matches!(s.tool, Tool::Brush | Tool::Line | Tool::Eraser)
+        && projected_layer.is_some()
+    {
+        paint_pixel_grid(
+            &painter,
+            view.compose(layer_world),
+            rect,
+            art.size.max(1) as f32,
+        );
+    }
+
     // Pen input.
     let zoom_factor = ui.ctx().zoom_factor();
     let draws = matches!(
@@ -2672,7 +2854,16 @@ pub fn ui(
                 let local_px = px / scale_of(layer_world).max(1e-6);
                 let (lx, ly) = to_local.apply(sx, sy);
                 if !erasing && s.tool == Tool::Paint {
+                    // The fill and its guide copies (symmetry, pattern)
+                    // undo together.
+                    let before = s.history.steps();
                     s.paint_at(s.selected, s.frame, lx, ly, local_px);
+                    for m in echo_moves(s, to_local, state.framing) {
+                        let (ex, ey) = m.apply(lx, ly);
+                        s.paint_at(s.selected, s.frame, ex, ey, local_px);
+                    }
+                    let made = s.history.steps().saturating_sub(before);
+                    s.history.join_last(made, "Paint");
                     continue;
                 }
                 if !erasing && s.tool == Tool::Dropper {
@@ -2710,9 +2901,11 @@ pub fn ui(
                 if erasing {
                     let targets = eraser_targets(s, &items, layer_world);
                     if !targets.is_empty() {
+                        let echoes = scene_echoes(s, state.framing);
                         state.erasing = Some(Erasing {
                             targets,
-                            last: None,
+                            last: vec![None; echoes.len() + 1],
+                            echoes,
                         });
                         let r = eraser_radius(s, sm.pressure) * size_unit(s, px);
                         erase_at(s, state, (sx, sy), r);
@@ -2783,12 +2976,18 @@ pub fn ui(
                             kind != StrokeKind::Invisible && settings.texture.is_none()
                         }),
                         live: None,
+                        echoes: if matches!(s.tool, Tool::Brush | Tool::Pencil | Tool::Line) {
+                            echo_moves(s, to_local, state.framing)
+                        } else {
+                            Vec::new()
+                        },
                         guide: guide_snap.map(|(framing, focal)| GuideSnap {
                             start: [sx * framing, sy * framing],
                             axis: None,
                             framing,
                             focal,
                             settle: 10.0 * px * framing,
+                            choice: s.guide_axis,
                         }),
                         line: (s.tool == Tool::Line).then_some(LineDraft {
                             start: [first.x, first.y],
@@ -2835,7 +3034,9 @@ pub fn ui(
                         ),
                     };
                     if let Some(p) = a.smoother.push(raw, a.min_step) {
-                        a.stroke.points.push(p);
+                        a.stroke
+                            .points
+                            .push(onto_guide(a.guide.as_ref(), a.to_local, p));
                         // A thickness stencil ignores pressure; show it live.
                         if let Some(st) = &a.stencil {
                             apply_stencil(&mut a.stroke.points, st);
@@ -2889,14 +3090,7 @@ pub fn ui(
                     }
                     // A line is exactly its draft: no smoothing or thinning.
                     if a.stroke.points.len() >= 2 {
-                        if pixel_stroke(s, &a.stroke) {
-                            s.paint_stroke(a.layer, a.frame, a.stroke);
-                        } else {
-                            if let Some(live) = a.live.take() {
-                                state.strokes.adopt(a.stroke.id, live);
-                            }
-                            s.commit_stroke(a.layer, a.frame, a.stroke);
-                        }
+                        commit_with_echoes(s, state, a);
                     }
                 } else if let Some(mut a) = state.active.take() {
                     // Where the pen lifted is part of the line: without it,
@@ -2919,10 +3113,14 @@ pub fn ui(
                         },
                         a.min_step,
                     ) {
-                        a.stroke.points.push(p);
+                        a.stroke
+                            .points
+                            .push(onto_guide(a.guide.as_ref(), a.to_local, p));
                     }
                     if let Some(p) = a.smoother.finish() {
-                        a.stroke.points.push(p);
+                        a.stroke
+                            .points
+                            .push(onto_guide(a.guide.as_ref(), a.to_local, p));
                     }
                     if let Some(st) = &a.stencil {
                         apply_stencil(&mut a.stroke.points, st);
@@ -2940,23 +3138,16 @@ pub fn ui(
                             span,
                         );
                     }
-                    a.clip_colour(s, true);
-                    if a.blocked {
-                        s.note("Start on the side of the line you want to colour.");
-                    } else if a.stroke.kind == StrokeKind::Invisible {
+                    if a.stroke.kind == StrokeKind::Invisible {
                         // Close Gap: the rough stroke only says where; it isn't kept.
                         let reach = 40.0 * a.min_step / 0.5;
                         s.close_gap(a.layer, a.frame, &a.stroke.points, reach);
-                    } else if pixel_stroke(s, &a.stroke) {
-                        // Stamped into the drawing's pixels, shown at once.
-                        s.paint_stroke(a.layer, a.frame, a.stroke);
                     } else {
-                        // The live image stands in until the committed
-                        // stroke is stamped, so it never flickers.
-                        if let Some(live) = a.live.take().filter(|_| a.stroke.shape.is_empty()) {
-                            state.strokes.adopt(a.stroke.id, live);
-                        }
-                        s.commit_stroke(a.layer, a.frame, a.stroke);
+                        // Pixel lines are stamped into the drawing's
+                        // pixels; for vector lines the live image stands
+                        // in until the committed stroke is stamped, so it
+                        // never flickers. Guide copies go with them.
+                        commit_with_echoes(s, state, a);
                     }
                 }
                 if state.erasing.take().is_some() {
@@ -2993,6 +3184,10 @@ pub fn ui(
     let guide_view = super::guides::view_of(view, state.framing);
     let guide_focal = s.guide_focal();
     let guiding = s.tool == Tool::Guides;
+    if !guiding {
+        // Finding a point belongs to the Guides tool; another tool ends it.
+        s.guide_find = None;
+    }
     super::guides::paint(
         &painter,
         &s.doc.guides,
@@ -3016,6 +3211,7 @@ pub fn ui(
                 guide_view,
                 rect,
                 at,
+                s.guide_axis,
             );
         }
     }
@@ -3313,12 +3509,49 @@ fn erase_at(s: &mut Session, state: &mut CanvasState, scene_pt: (f32, f32), radi
     let Some(e) = state.erasing.as_mut() else {
         return;
     };
-    let (x, y) = scene_pt;
+    // The eraser, then each copy a guide makes of it (rigid moves, so the
+    // size stays).
+    let at: Vec<(f32, f32)> = std::iter::once(scene_pt)
+        .chain(e.echoes.iter().map(|m| m.apply(scene_pt.0, scene_pt.1)))
+        .collect();
+    // Each path erases on its own: stamps in one call join into one
+    // capsule, which would sweep between the copies.
+    let mut paths = Vec::new();
+    for (i, (x, y)) in at.into_iter().enumerate() {
+        let last = e.last.get(i).copied().flatten();
+        paths.push(stamps(last, x, y, radius));
+        if let Some(slot) = e.last.get_mut(i) {
+            *slot = Some(([x, y], radius.max(0.01)));
+        }
+    }
+    let targets = e.targets.clone();
+    for discs in paths {
+        for &(d, to_local) in &targets {
+            let k = scale_of(to_local);
+            let local: Vec<symphony_vector::cut::Disc> = discs
+                .iter()
+                .map(|(c, r)| {
+                    let (lx, ly) = to_local.apply(c[0], c[1]);
+                    ([lx, ly], r * k)
+                })
+                .collect();
+            s.erase(d, &local);
+        }
+    }
+}
+
+/// The eraser's stamps from its `last` one to (`x`, `y`), in path order:
+/// the eraser shape joins them into one smooth capsule, and pencil
+/// cutting checks along it.
+fn stamps(
+    last: Option<symphony_vector::cut::Disc>,
+    x: f32,
+    y: f32,
+    radius: f32,
+) -> Vec<symphony_vector::cut::Disc> {
     let here = ([x, y], radius.max(0.01));
-    // In path order, from the last stamp to this one: the eraser shape
-    // joins them into one smooth capsule, and pencil cutting checks along it.
     let mut discs = Vec::new();
-    if let Some((p, r)) = e.last {
+    if let Some((p, r)) = last {
         let len = (x - p[0]).hypot(y - p[1]);
         let step = (radius.min(r) * 0.5).max(0.01);
         let n = ((len / step).ceil() as usize).min(2000);
@@ -3331,19 +3564,7 @@ fn erase_at(s: &mut Session, state: &mut CanvasState, scene_pt: (f32, f32), radi
         }
     }
     discs.push(here);
-    e.last = Some(here);
-    let targets = e.targets.clone();
-    for (d, to_local) in targets {
-        let k = scale_of(to_local);
-        let local: Vec<symphony_vector::cut::Disc> = discs
-            .iter()
-            .map(|(c, r)| {
-                let (lx, ly) = to_local.apply(c[0], c[1]);
-                ([lx, ly], r * k)
-            })
-            .collect();
-        s.erase(d, &local);
-    }
+    discs
 }
 
 #[derive(Clone, Copy)]
