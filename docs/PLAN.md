@@ -185,6 +185,9 @@ continues.
 - ✅ Stabiliser, smoothing and pressure curve settings
 - ⬜ Auto-flatten, auto-merge, draw behind, and "Draw on Colour Art" options
 - ⬜ Auto close gap
+- ⬜ Optional endpoint snapping for clean line art. Snap the start or end
+  of a new stroke to a nearby line or endpoint, preview the contact and
+  allow a temporary bypass. Motion Assist must also work with snapping off.
 - ⬜ Snap to contour, snap to grid, snap to alignment guides
 - ✅ Art layers: Overlay, Line Art, Colour Art, Underlay (toolbar, L, :, P, preference)
 - ✅ **Sketch art layer** on each Drawing node. Edit sketches in their own

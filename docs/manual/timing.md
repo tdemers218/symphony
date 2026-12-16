@@ -188,6 +188,19 @@ Older projects recorded only geometry, pressure and swatch changes. Before
 updating an older assist with brush-only edits, duplicate the edited drawing
 to preserve it as a separate exposure.
 
+### Drawing one line in several passes
+
+You can draw a curve in several short strokes in one key and a single
+sweep in the next. Motion Assist checks nearby ends for a smooth
+continuation, including small gaps, overlaps and strokes drawn backwards.
+It can treat the pieces as one line when the other key has a different
+number of strokes and the full paths have a clear match. No snapping is
+required. The key drawings keep their separate strokes.
+
+In **Motion Assist Matches**, right-click a grouped line and choose
+**Separate Strokes** to break the match and pair the marks individually.
+This changes the matching only. You can undo it in one step.
+
 ### Fix which line matches which
 
 When an in-between looks wrong, a line has usually found the wrong

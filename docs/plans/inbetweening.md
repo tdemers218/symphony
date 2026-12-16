@@ -52,6 +52,18 @@ hand-edited and replacement exposures, holding through untouched cells.
 
 ## Matching
 
+**Fragmented lines.** Before ordinary assignment, search nearby endpoints
+by horizontal position. Only accept mutually unique continuations with
+compatible tangents, transverse offset, reach, brush, swatch and art layer.
+Reject cycles and leave erased outlines alone. Compare the assembled paths
+across keys by arc length. Reserve a chain only for different stroke counts
+and a unique close whole-path match on both sides. Existing pins win.
+Optional `Pair.parts` stores ordered IDs and direction per mark. Generated
+drawings use a continuous path, while the two source keys are untouched.
+The match editor exposes **Separate Strokes**. Test partial retracing and
+equal-count curves with different seam locations in a future pass.
+Optional drawing-time snapping is independent of tracking.
+
 Each line is resampled into 16 points by length, in a frame that cancels
 where each key sits and how big it is (each drawing's box, centred and
 scaled to 1). The cost of matching a line in A with one in B:

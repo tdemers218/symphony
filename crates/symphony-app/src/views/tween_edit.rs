@@ -166,7 +166,10 @@ pub fn ui(
                 continue;
             };
             let key = if second { b } else { a };
-            if let Some(points) = shape(key, pair.fill, id) {
+            let path = pair
+                .path(key, second)
+                .map(|points| points.into_iter().map(|p| [p.x, p.y]).collect());
+            if let Some(points) = path.or_else(|| shape(key, pair.fill, id)) {
                 drawn.push(Drawn {
                     pair: i,
                     pick: Pick {
@@ -344,9 +347,14 @@ pub fn ui(
     let menu = edit.menu;
     response.context_menu(|ui| {
         if let Some(i) = menu.filter(|&i| i < pairs.len()) {
-            let pair = pairs[i];
+            let pair = &pairs[i];
             let both = pair.a.is_some() && pair.b.is_some();
-            if both && ui.button("Part These Lines").clicked() {
+            let separate = if pair.is_chain() {
+                "Separate Strokes"
+            } else {
+                "Part These Lines"
+            };
+            if both && ui.button(separate).clicked() {
                 act = Some(Act::Unpair(i));
                 ui.close();
             }

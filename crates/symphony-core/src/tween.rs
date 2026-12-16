@@ -2,6 +2,7 @@
 //! docs/plans/inbetweening.md): which line in one key becomes which in the
 //! other, and the drawings between them. Deterministic maths only.
 
+mod chain;
 use crate::id::{Id, IdGen};
 use crate::stroke::{Drawing, Fill, Point, Stroke};
 use serde::{Deserialize, Serialize};
@@ -28,8 +29,11 @@ pub struct Tween {
 
 /// Which line (or paint zone) in the first key becomes which in the
 /// second. One side empty: it draws off or on.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pair {
+    /// Ordered stroke ids and direction on each key, when several marks trace one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parts: Option<Box<[chain::Parts; 2]>>,
     pub a: Option<Id>,
     pub b: Option<Id>,
     #[serde(default)]
@@ -342,10 +346,19 @@ fn hungarian(cost: &[Vec<f32>]) -> Vec<usize> {
 /// Match the lines and paint zones of `a` and `b`. Pinned pairs in
 /// `keep` stay; everything else is matched afresh.
 pub fn match_keys(a: &Drawing, b: &Drawing, keep: &[Pair]) -> Vec<Pair> {
-    let mut pairs: Vec<Pair> = keep.iter().filter(|p| p.pinned).copied().collect();
+    let mut pairs: Vec<Pair> = keep.iter().filter(|p| p.pinned).cloned().collect();
+    pairs.extend(chain::infer(a, b, &pairs));
     for fill in [false, true] {
-        let taken_a = |id: Id| pairs.iter().any(|p| p.fill == fill && p.a == Some(id));
-        let taken_b = |id: Id| pairs.iter().any(|p| p.fill == fill && p.b == Some(id));
+        let taken_a = |id: Id| {
+            pairs
+                .iter()
+                .any(|p| p.fill == fill && p.members(false).any(|x| x == id))
+        };
+        let taken_b = |id: Id| {
+            pairs
+                .iter()
+                .any(|p| p.fill == fill && p.members(true).any(|x| x == id))
+        };
         let left: Vec<Shape> = shapes(a, fill)
             .into_iter()
             .filter(|s| !taken_a(s.id))
@@ -411,6 +424,7 @@ pub fn match_keys(a: &Drawing, b: &Drawing, keep: &[Pair]) -> Vec<Pair> {
             if j < right.len() && costs[i][j] < UNMATCHED {
                 matched_b[j] = true;
                 pairs.push(Pair {
+                    parts: None,
                     a: Some(l.id),
                     b: Some(right[j].id),
                     fill,
@@ -419,6 +433,7 @@ pub fn match_keys(a: &Drawing, b: &Drawing, keep: &[Pair]) -> Vec<Pair> {
                 });
             } else {
                 pairs.push(Pair {
+                    parts: None,
                     a: Some(l.id),
                     b: None,
                     fill,
@@ -430,6 +445,7 @@ pub fn match_keys(a: &Drawing, b: &Drawing, keep: &[Pair]) -> Vec<Pair> {
         for (j, r) in right.iter().enumerate() {
             if !matched_b[j] {
                 pairs.push(Pair {
+                    parts: None,
                     a: None,
                     b: Some(r.id),
                     fill,
@@ -462,41 +478,58 @@ fn pins_without(
         .filter(|&(i, p)| {
             p.pinned
                 && Some(i) != skip
-                && !(p.fill == fill && ((a.is_some() && p.a == a) || (b.is_some() && p.b == b)))
+                && !(p.fill == fill
+                    && (p.members(false).any(|id| Some(id) == a)
+                        || p.members(true).any(|id| Some(id) == b)))
         })
-        .map(|(_, p)| *p)
+        .map(|(_, p)| p.clone())
         .collect()
 }
 
 /// Pair line (or paint zone) `ia` of key `a` with `ib` of key `b`, pinned
 /// so matching again keeps it. Their old partners are matched afresh.
 pub fn pin_pair(a: &Drawing, b: &Drawing, pairs: &[Pair], fill: bool, ia: Id, ib: Id) -> Vec<Pair> {
-    let find = |d: &Drawing, id: Id| shapes(d, fill).into_iter().find(|s| s.id == id);
-    let reversed = match (find(a, ia), find(b, ib)) {
-        (Some(l), Some(r)) => cost(&l, &r, fill).1,
-        _ => false,
-    };
     let mut keep = pins_without(pairs, None, fill, Some(ia), Some(ib));
-    keep.push(Pair {
-        a: Some(ia),
-        b: Some(ib),
-        fill,
-        reversed,
-        pinned: true,
-    });
+    let group = if fill {
+        None
+    } else {
+        chain::pin(a, b, pairs, ia, ib)
+    };
+    if let Some(p) = group {
+        keep.push(p);
+    } else {
+        let find = |d: &Drawing, id: Id| shapes(d, fill).into_iter().find(|s| s.id == id);
+        let reversed = match (find(a, ia), find(b, ib)) {
+            (Some(l), Some(r)) => cost(&l, &r, fill).1,
+            _ => false,
+        };
+        keep.push(Pair {
+            parts: None,
+            a: Some(ia),
+            b: Some(ib),
+            fill,
+            reversed,
+            pinned: true,
+        });
+    }
     match_keys(a, b, &keep)
 }
 
 /// Part pair `i`: each of its lines draws off or on by itself, pinned so
 /// matching again doesn't put them back together.
 pub fn unpair(a: &Drawing, b: &Drawing, pairs: &[Pair], i: usize) -> Vec<Pair> {
-    let Some(&p) = pairs.get(i) else {
+    let Some(p) = pairs.get(i) else {
         return pairs.to_vec();
     };
     let mut keep = pins_without(pairs, Some(i), p.fill, p.a, p.b);
-    for (side_a, side_b) in [(p.a, None), (None, p.b)] {
+    for (side_a, side_b) in p
+        .members(false)
+        .map(|id| (Some(id), None))
+        .chain(p.members(true).map(|id| (None, Some(id))))
+    {
         if side_a.is_some() || side_b.is_some() {
             keep.push(Pair {
+                parts: None,
                 a: side_a,
                 b: side_b,
                 fill: p.fill,
@@ -510,14 +543,14 @@ pub fn unpair(a: &Drawing, b: &Drawing, pairs: &[Pair], i: usize) -> Vec<Pair> {
 
 /// Run pair `i`'s second line the other way round (pinned).
 pub fn flip(a: &Drawing, b: &Drawing, pairs: &[Pair], i: usize) -> Vec<Pair> {
-    let Some(&p) = pairs.get(i) else {
+    let Some(p) = pairs.get(i) else {
         return pairs.to_vec();
     };
     let mut keep = pins_without(pairs, Some(i), p.fill, p.a, p.b);
     keep.push(Pair {
         reversed: !p.reversed,
         pinned: true,
-        ..p
+        ..p.clone()
     });
     match_keys(a, b, &keep)
 }
@@ -525,7 +558,7 @@ pub fn flip(a: &Drawing, b: &Drawing, pairs: &[Pair], i: usize) -> Vec<Pair> {
 /// Forget the animator's choice for pair `i`: Symphony matches its lines
 /// again like any other.
 pub fn release(a: &Drawing, b: &Drawing, pairs: &[Pair], i: usize) -> Vec<Pair> {
-    let Some(&p) = pairs.get(i) else {
+    let Some(p) = pairs.get(i) else {
         return pairs.to_vec();
     };
     match_keys(a, b, &pins_without(pairs, Some(i), p.fill, p.a, p.b))
@@ -946,9 +979,13 @@ pub fn blend(
     for pair in order {
         let made = match (stroke(a, pair.a), stroke(b, pair.b)) {
             (Some(sa), Some(sb)) => {
-                let n = sa.points.len().max(sb.points.len()).max(8);
-                let pa = resample(&sa.points, n);
-                let mut pb = resample(&sb.points, n);
+                let chain_a = pair.path(a, false);
+                let chain_b = pair.path(b, true);
+                let left = chain_a.as_deref().unwrap_or(&sa.points);
+                let right = chain_b.as_deref().unwrap_or(&sb.points);
+                let n = left.len().max(right.len()).max(8);
+                let pa = resample(left, n);
+                let mut pb = resample(right, n);
                 if pair.reversed {
                     pb.reverse();
                 }
@@ -1054,6 +1091,111 @@ mod tests {
         }
     }
 
+    #[test]
+    fn short_marks_match_one_line_in_both_directions_without_changing_keys() {
+        let a = drawing(
+            1,
+            vec![
+                line(13, &[[19., 0.], [30., 0.]]),
+                line(11, &[[0., 0.], [9., 0.]]),
+                line(12, &[[20., 0.], [10., 0.]]),
+            ],
+        );
+        let b = drawing(2, vec![line(21, &[[30., 20.], [0., 20.]])]);
+        for (from, to) in [(&a, &b), (&b, &a)] {
+            let before = (from.clone(), to.clone());
+            let pairs = match_keys(from, to, &[]);
+            assert_eq!(pairs.len(), 1);
+            assert!(pairs[0].is_chain());
+            let json = serde_json::to_string(&pairs).unwrap();
+            let saved: Vec<Pair> = serde_json::from_str(&json).unwrap();
+            assert_eq!(saved, pairs);
+            let (lines, _) = blend(from, to, &saved, 0.5, &mut IdGen::default());
+            assert_eq!(lines.len(), 1);
+            let p = &lines[0].points;
+            assert!((p[0].x - p.last().unwrap().x).abs() > 29.99);
+            assert!(p.iter().all(|q| (q.y - 10.).abs() < 0.001));
+            assert_eq!((&before.0, &before.1), (from, to));
+            let pinned = pin_pair(
+                from,
+                to,
+                &pairs,
+                false,
+                pairs[0].a.unwrap(),
+                pairs[0].b.unwrap(),
+            );
+            assert_eq!(pinned.len(), 1);
+            assert!(pinned[0].is_chain() && pinned[0].pinned);
+            let flipped = flip(from, to, &pairs, 0);
+            assert_eq!(flipped.len(), 1);
+            assert!(flipped[0].pinned && flipped[0].is_chain());
+            let parted = unpair(from, to, &pairs, 0);
+            assert_eq!(parted.len(), 4);
+            assert!(parted.iter().all(|p| p.pinned && !p.is_chain()));
+        }
+    }
+
+    #[test]
+    fn different_fragment_counts_follow_a_curve_and_manual_pins_win() {
+        let a = drawing(
+            1,
+            vec![
+                line(1, &[[0., 0.], [10., 1.]]),
+                line(2, &[[10., 1.], [20., 4.]]),
+                line(3, &[[20., 4.], [30., 9.]]),
+            ],
+        );
+        let b = drawing(
+            2,
+            vec![
+                line(4, &[[0., 10.], [15., 12.]]),
+                line(5, &[[15., 12.], [30., 19.]]),
+            ],
+        );
+        let pairs = match_keys(&a, &b, &[]);
+        assert_eq!(pairs.len(), 1);
+        assert!(pairs[0].is_chain());
+        let pinned = pin_pair(&a, &b, &pairs, false, Id(2), Id(4));
+        assert!(pinned
+            .iter()
+            .any(|p| p.pinned && p.a == Some(Id(2)) && p.b == Some(Id(4))));
+        assert_eq!(
+            pinned
+                .iter()
+                .flat_map(|p| p.members(false))
+                .filter(|&x| x == Id(2))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn separate_marks_stay_separate_at_forks_gaps_corners_and_style_changes() {
+        let whole = drawing(2, vec![line(21, &[[0., 10.], [20., 10.]])]);
+        let first = line(1, &[[0., 0.], [10., 0.]]);
+        let second = line(2, &[[10., 0.], [20., 0.]]);
+        let mut coloured = second.clone();
+        coloured.swatch = Id(9);
+        let mut other_art = second.clone();
+        other_art.art = ArtLayer::Overlay;
+        let mut erased = second.clone();
+        erased.shape.push(block(1., 1., 2.));
+        for others in [
+            vec![second, line(3, &[[10., 0.], [20., 1.]])],
+            vec![coloured],
+            vec![other_art],
+            vec![erased],
+            vec![line(2, &[[15., 0.], [20., 0.]])],
+            vec![line(2, &[[10., 0.], [10., 10.]])],
+        ] {
+            let mut lines = vec![first.clone()];
+            lines.extend(others);
+            assert!(!match_keys(&drawing(1, lines), &whole, &[])
+                .iter()
+                .any(Pair::is_chain));
+        }
+    }
+
     /// A face: a head outline and two eyes, moved by `dx`.
     fn face(id: u64, dx: f32, order: [u64; 3]) -> Drawing {
         let head = line(
@@ -1134,6 +1276,7 @@ mod tests {
         let a = face(1, 0.0, [10, 11, 12]);
         let b = face(2, 0.0, [20, 21, 22]);
         let pin = Pair {
+            parts: None,
             a: Some(Id(11)),
             b: Some(Id(22)),
             fill: false,

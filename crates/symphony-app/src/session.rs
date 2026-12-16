@@ -6340,6 +6340,36 @@ mod tests {
     }
 
     #[test]
+    fn fragmented_key_survives_undo_redo_and_project_reopen() {
+        let mut s = two_keys();
+        let a = s.doc.exposed(0, 1).unwrap();
+        let strokes = &mut s.doc.drawings.get_mut(&a).unwrap().strokes;
+        let mut right = strokes[0].clone();
+        right.id = s.doc.ids.fresh();
+        strokes[0].points[1].x = -0.5;
+        right.points[0].x = 0.5;
+        right.points.reverse();
+        strokes.push(right);
+        let original = strokes.clone();
+        s.make_inbetweens(2).unwrap();
+        assert!(s.doc.tweens[0].pairs[0].is_chain());
+        let mid = s.doc.exposed(0, 5).unwrap();
+        assert_eq!(s.doc.drawings[&mid].strokes.len(), 1);
+        s.undo();
+        assert_eq!(s.doc.exposed(0, 5), Some(a));
+        s.redo();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("marks.symphony");
+        symphony_io::save(&s.doc, &path).unwrap();
+        s.doc = symphony_io::open(&path).unwrap();
+        assert!(s.doc.tweens[0].pairs[0].is_chain());
+        s.frame = 5;
+        assert_eq!(s.update_inbetweens(), Ok(0));
+        assert_eq!(s.doc.drawings[&a].strokes, original);
+        assert_eq!(s.doc.drawings[&mid].strokes.len(), 1);
+    }
+
+    #[test]
     fn in_betweens_on_twos_fill_the_gap_and_undo_in_one_step() {
         let mut s = two_keys();
         let a = s.doc.exposed(0, 1).unwrap();
