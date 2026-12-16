@@ -67,6 +67,16 @@ their outlines.
    twos or threes between the key under the playhead and the next one, to
    update them after the keys change, and to remove them. Tests on
    drawings with known answers.
+   *Since 2026-12-16* (bdca3d9, Tristan's ask): the first key needn't be
+   held up to the second. A key is any frame whose drawing differs from
+   the one before, and the frames between can be empty. The playhead can
+   sit anywhere from a key up to the next one. Chosen Timeline cells get
+   in-betweens in every gap between keys inside them, on any number of
+   layers, in one undo step (`Session::make_inbetweens_in`, the cells menu
+   and Search). Gaps that are locked, already in-betweened or too short are
+   skipped, and the note says why. **Remove Frame From Scene** (`Shift+I`,
+   b5dfb97) is the opposite of Insert: frames, keys, charts and tweens
+   move earlier together.
 2. **See and fix the matches.** *Done 2026-12-13* (`views/tween_edit.rs`,
    `tween::{pin_pair, unpair, flip, release}`, `Session::retween`). An overlay on the Camera and Drawing views:
    A and B as onion skins, each pair in its own colour with a thread
@@ -86,6 +96,9 @@ their outlines.
 needs the same matches and the same way to fix them (carrying a cheek's
 shading from drawing to drawing). Then lighting
 ([lighting.md](lighting.md), step 5), then milestones 3 and 4.
+Lighting went to Codex on 2026-12-16, starting at its step 1 because
+step 5 carries the settings that steps 1–4 make. Claude goes on with
+milestone 3.
 
 ## Tests
 
