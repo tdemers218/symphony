@@ -181,9 +181,9 @@ fn paint_sample(
     }
 }
 
-fn preview(ui: &mut egui::Ui, s: &Session, b: &BrushSettings, pencil: bool) {
+fn preview(ui: &mut egui::Ui, s: &Session, b: &BrushSettings, pencil: bool, height: f32) {
     let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 56.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let p = ui.painter();
     p.rect_filled(
         rect,
@@ -948,6 +948,7 @@ pub fn tool_properties(
     // pinned at the top, so changing any setting below shows its effect
     // right away (D3.25).
     let (title, page, heading) = tool_page(s.tool);
+    let preview_height = (ui.available_height() * 0.14).clamp(28., 56.);
     padded(ui, |ui| {
         if form::header(ui, title, true) {
             s.manual_request = Some((page, Some(symphony_manual::anchor(heading))));
@@ -955,7 +956,7 @@ pub fn tool_properties(
         if matches!(s.tool, Tool::Brush | Tool::Line | Tool::Pencil) {
             let pencil = s.tool == Tool::Pencil;
             let b = if pencil { s.pencil } else { s.brush };
-            preview(ui, s, &b, pencil);
+            preview(ui, s, &b, pencil, preview_height);
         }
     });
     ui.separator();
@@ -1393,12 +1394,12 @@ pub fn colour(ui: &mut egui::Ui, s: &mut Session) {
                             }
                         });
                     ui.data_mut(|d| d.insert_temp(removal, (id, next)));
-                    ui.horizontal(|ui| {
-                        if ui.button("Cancel").clicked() {
-                            ui.data_mut(|d| d.remove::<(Id, Id)>(removal));
-                        }
+                    widgets::dialog_row(ui, |ui| {
                         if ui.button("Remove colour").clicked() {
                             s.delete_swatch(id, next);
+                            ui.data_mut(|d| d.remove::<(Id, Id)>(removal));
+                        }
+                        if ui.button("Cancel").clicked() || widgets::dialog_cancel(ui.ctx()) {
                             ui.data_mut(|d| d.remove::<(Id, Id)>(removal));
                         }
                     });

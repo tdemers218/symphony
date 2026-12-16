@@ -5620,6 +5620,7 @@ fn preview(ctx: &egui::Context, s: &Session, state: &mut NodeViewState) {
     }
     egui::Window::new("Display render")
         .constrain_to(crate::floating_window_bounds(ctx))
+        .default_size([640., 420.])
         .open(&mut state.preview_open)
         .collapsible(false)
         .show(ctx, |ui| {
@@ -5644,7 +5645,9 @@ fn preview(ctx: &egui::Context, s: &Session, state: &mut NodeViewState) {
                 }
             }
             if let Some(texture) = &state.preview {
-                ui.image(texture);
+                ui.add(
+                    egui::Image::new(texture).max_size(ui.available_size().max(Vec2::splat(1.))),
+                );
             } else {
                 ui.label("Couldn’t render the current frame.");
             }
@@ -8225,13 +8228,18 @@ pub fn library(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
                         ui.horizontal(|ui| {
                             if let Some(item) = item {
                                 let width = (ui.available_width() - 52.).max(28.);
-                                let label = ui.add_sized(
-                                    [width, theme::TOOLBAR_BUTTON],
-                                    egui::Label::new(title)
-                                        .halign(egui::Align::Min)
-                                        .wrap()
-                                        .sense(Sense::drag()),
-                                );
+                                let label = ui
+                                    .allocate_ui_with_layout(
+                                        Vec2::new(width, theme::TOOLBAR_BUTTON),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.set_width(width);
+                                            ui.add(
+                                                egui::Label::new(title).wrap().sense(Sense::drag()),
+                                            )
+                                        },
+                                    )
+                                    .inner;
                                 label.dnd_set_drag_payload(item.clone());
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),

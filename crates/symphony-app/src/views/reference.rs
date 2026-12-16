@@ -338,7 +338,7 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut BoardState) {
 
     let mut add_note = false;
     let mut fit = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui
             .button("Add pictures…")
             .on_hover_text("Or drop picture files on the board, or paste one (⌘V).")

@@ -672,11 +672,16 @@ impl Window {
             .constrain_to(crate::floating_window_bounds(ctx))
             .open(&mut open)
             .pivot(egui::Align2::CENTER_CENTER)
-            .default_pos(ctx.content_rect().center())
+            .default_pos(crate::floating_window_bounds(ctx).center())
+            .default_height(if recorded { 510. } else { 180. })
+            .max_height((crate::floating_window_bounds(ctx).height() - 64.).max(90.))
+            .vscroll(true)
             .resizable(false)
             .collapsible(false)
             .show(ctx, |ui| {
-                ui.set_width(420.0);
+                ui.set_width(
+                    420.0_f32.min((crate::floating_window_bounds(ctx).width() - 52.).max(200.)),
+                );
                 self.replay(ui, ctx);
                 if !recorded {
                     ui.label(if rec.on {
@@ -761,7 +766,8 @@ impl Window {
             .texture
             .as_ref()
             .map_or(egui::vec2(16.0, 9.0), |t| t.size_vec2());
-        let height = (width * size.y / size.x.max(1.0)).min(320.0);
+        let limit = (crate::floating_window_bounds(ctx).height() - 330.).clamp(96., 240.);
+        let height = (width * size.y / size.x.max(1.0)).min(limit);
         let shown = egui::vec2(height * size.x / size.y.max(1.0), height);
         ui.vertical_centered(|ui| match &p.texture {
             Some(t) => {
@@ -845,7 +851,7 @@ impl Window {
         if let Some(x) = &self.exporting {
             let frac = x.done as f32 / x.total.max(1) as f32;
             ui.add(egui::ProgressBar::new(frac).text(format!("Frame {} of {}", x.done, x.total)));
-            if ui.button("Cancel").clicked() {
+            if widgets::dialog_row(ui, |ui| ui.button("Cancel").clicked()) {
                 x.cancel.store(true, Ordering::SeqCst);
             }
             return;
@@ -869,7 +875,7 @@ impl Window {
             &[(false, "Full length"), (true, "30 seconds")],
             false,
         );
-        ui.horizontal(|ui| {
+        widgets::dialog_row(ui, |ui| {
             if codec.is_some() {
                 if widgets::primary_button(ui, "Export movie…", true).clicked() {
                     self.start(ctx, s, folder, codec.clone(), "mp4");

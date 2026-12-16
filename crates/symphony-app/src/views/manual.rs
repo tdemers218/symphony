@@ -568,17 +568,31 @@ pub fn ui(ui: &mut egui::Ui, state: &mut ManualState) {
             }
         }
         if !wide {
-            ui.menu_button(page.title(), |ui| {
-                egui::ScrollArea::vertical()
-                    .max_height(420.0)
-                    .show(ui, |ui| {
-                        page_list(ui, state);
-                    });
-            });
+            ui.menu_button(
+                if ui.available_width() < 330. {
+                    "Pages"
+                } else {
+                    page.title()
+                },
+                |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(420.0)
+                        .show(ui, |ui| {
+                            page_list(ui, state);
+                        });
+                },
+            );
         }
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-            ui.hyperlink_to("Open on the web", page.web_url(None))
-                .on_hover_text(page.web_url(None));
+            ui.hyperlink_to(
+                if ui.available_width() < 122. {
+                    "Web"
+                } else {
+                    "Open on the web"
+                },
+                page.web_url(None),
+            )
+            .on_hover_text(page.web_url(None));
         });
     });
     ui.separator();

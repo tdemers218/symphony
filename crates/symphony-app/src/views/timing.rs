@@ -116,6 +116,7 @@ impl TimingState {
         let mut open = true;
         let mut save = false;
         let mut remove = false;
+        let mut cancel = false;
         egui::Window::new(if *existing {
             "Edit bookmark"
         } else {
@@ -123,23 +124,28 @@ impl TimingState {
         })
         .constrain_to(crate::floating_window_bounds(ctx))
         .id(egui::Id::unique("timeline-bookmark"))
+        .default_width(320.)
+        .min_width(285.)
         .collapsible(false)
         .open(&mut open)
         .show(ctx, |ui| {
-            ui.label("Name");
-            ui.text_edit_singleline(&mut bookmark.name);
+            let name = ui.label("Name");
+            ui.text_edit_singleline(&mut bookmark.name)
+                .labelled_by(name.id);
             let max = s.length().max(bookmark.end).max(bookmark.start);
             ui.horizontal_wrapped(|ui| {
                 ui.add(
                     egui::DragValue::new(&mut bookmark.start)
                         .range(1..=max)
                         .prefix("Start "),
-                );
+                )
+                .accessible_name("Start frame");
                 ui.add(
                     egui::DragValue::new(&mut bookmark.end)
                         .range(bookmark.start..=max)
                         .prefix("End "),
-                );
+                )
+                .accessible_name("End frame");
             });
             let mut custom = bookmark.colour.is_some();
             if widgets::checkbox(ui, &mut custom, "Custom colour").changed() {
@@ -148,12 +154,14 @@ impl TimingState {
             if let Some(colour) = &mut bookmark.colour {
                 ui.color_edit_button_srgb(colour);
             }
-            ui.label("Notes");
-            ui.text_edit_multiline(&mut bookmark.notes);
-            ui.horizontal(|ui| {
+            let notes = ui.label("Notes");
+            ui.text_edit_multiline(&mut bookmark.notes)
+                .labelled_by(notes.id);
+            widgets::dialog_row(ui, |ui| {
                 save =
                     widgets::primary_button(ui, "Save bookmark", !bookmark.name.trim().is_empty())
                         .clicked();
+                cancel = ui.button("Cancel").clicked();
                 if *existing {
                     remove = ui.button("Remove").clicked();
                 }
@@ -166,7 +174,7 @@ impl TimingState {
         } else if remove {
             s.remove_bookmark(bookmark.id);
         }
-        if save || remove || !open {
+        if save || remove || cancel || !open {
             self.bookmark = None;
         }
     }
@@ -2539,8 +2547,25 @@ pub fn xsheet(ui: &mut egui::Ui, s: &mut Session, t: &mut TimingState, profile: 
 mod hierarchy_tests {
     use super::*;
 
-    /// A chart's Timeline track is a handle: dragging inside its span
-    /// moves the whole chart in time, as one undo step, without scrubbing.
+    #[test]
+    fn cancelling_a_new_bookmark_leaves_the_scene_untouched() {
+        use egui_kittest::kittest::Queryable;
+        let s = Session::new_scene();
+        let version = s.doc.version;
+        let mut t = TimingState::default();
+        t.new_bookmark(&s);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(Vec2::new(640., 480.))
+            .build_ui_state(|ui, (s, t)| t.bookmark_window(ui.ctx(), s), (s, t));
+        h.run_steps(4);
+        let cancel = h.get_by_label("Cancel");
+        assert!(cancel.rect().right() < h.get_by_label("Save bookmark").rect().left());
+        cancel.click();
+        h.run_steps(3);
+        assert!(h.state().1.bookmark.is_none());
+        assert_eq!(h.state().0.doc.version, version);
+    }
+
     #[test]
     fn dragging_a_block_moves_its_cells_and_its_end_stretches_it() {
         let mut session = Session::new_scene();
@@ -2622,6 +2647,8 @@ mod hierarchy_tests {
         assert_eq!(cells(&harness.state().0), on(&[1, 2, 3]));
     }
 
+    /// A chart's Timeline track is a handle: dragging inside its span
+    /// moves the whole chart in time, as one undo step, without scrubbing.
     #[test]
     fn dragging_a_chart_track_moves_the_chart_in_time() {
         use symphony_core::chart::{Chart, Role};

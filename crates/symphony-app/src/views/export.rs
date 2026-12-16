@@ -228,13 +228,19 @@ impl ExportDialog {
             return request;
         };
         let mut open = true;
+        let bounds = crate::floating_window_bounds(ctx);
         egui::Window::new(title(format))
-        .constrain_to(crate::floating_window_bounds(ctx))
+            .constrain_to(bounds)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(bounds.center())
+            .default_height(if format == Format::Mp4Movie { 395. } else { 365. })
+            .max_height((bounds.height() - 64.).max(90.))
+            .vscroll(true)
             .open(&mut open)
             .resizable(false)
             .collapsible(false)
             .show(ctx, |ui| {
-                ui.set_width(380.0);
+                ui.set_width(380.0_f32.min((bounds.width() - 52.).max(200.)));
                 let busy = self.running.is_some();
                 ui.add_enabled_ui(!busy, |ui| {
                     if let Some((_, id)) = &self.write_source {
@@ -243,16 +249,16 @@ impl ExportDialog {
                     }
                     ui.label("Output");
                     ui.horizontal(|ui| {
-                        let shown = self
-                            .path
-                            .as_ref()
-                            .map_or("Not chosen".to_owned(), |p| p.display().to_string());
-                        ui.label(
-                            egui::RichText::new(shown)
-                                .font(theme::dense())
-                                .color(theme::TEXT_SECONDARY),
-                        );
-                        if ui.button("Browse...").clicked() {
+                        let shown = self.path.as_ref().map_or_else(
+                            || "Not chosen".to_owned(), |p| p.display().to_string());
+                        let width = (ui.available_width() - 90.).max(40.);
+                        ui.allocate_ui(egui::vec2(width, theme::ROW), |ui| {
+                            ui.set_width(width);
+                            ui.add(egui::Label::new(egui::RichText::new(&shown)
+                                .font(theme::dense()).color(theme::TEXT_SECONDARY))
+                                .truncate()).on_hover_text(&shown);
+                        });
+                        if ui.button("Browse…").clicked() {
                             self.browse(s);
                         }
                     });
@@ -276,14 +282,14 @@ impl ExportDialog {
                     ui.horizontal(|ui| {
                         widgets::radio_value(ui, &mut self.all_frames, false, "Frames");
                         let len = s.length();
-                        ui.add(egui::DragValue::new(&mut self.first).range(1..=len));
+                        ui.add(egui::DragValue::new(&mut self.first).range(1..=len)).accessible_name("First frame");
                         ui.label("to");
-                        ui.add(egui::DragValue::new(&mut self.last).range(1..=len));
+                        ui.add(egui::DragValue::new(&mut self.last).range(1..=len)).accessible_name("Last frame");
                     });
                     ui.add_space(6.0);
                     if format == Format::Mp4Movie {
                         ui.horizontal(|ui| {
-                            ui.label("Movie frame rate");
+                            let rate_label = ui.label("Movie frame rate");
                             egui::ComboBox::from_id_salt("movie-rate").selected_text(
                                 self.movie_fps.map_or_else(|| format!("Scene rate ({} fps)", s.doc.settings.fps),
                                     |rate| format!("{rate} fps"))
@@ -292,10 +298,10 @@ impl ExportDialog {
                                 for rate in widgets::FRAME_RATES {
                                     ui.selectable_value(&mut self.movie_fps, Some(rate), format!("{rate:.0} fps"));
                                 }
-                            });
+                            }).response.labelled_by(rate_label.id);
                         });
                     }
-                    ui.label("Resolution");
+                    let resolution = ui.label("Resolution");
                     let (w, h) = (s.doc.settings.width, s.doc.settings.height);
                     egui::ComboBox::from_id_salt("export-scale")
                         .selected_text(scale_label(self.scale, w, h))
@@ -303,7 +309,7 @@ impl ExportDialog {
                             for k in [1.0, 0.5, 0.25] {
                                 ui.selectable_value(&mut self.scale, k, scale_label(k, w, h));
                             }
-                        });
+                        }).response.labelled_by(resolution.id);
                     widgets::checkbox(ui, &mut self.include_sketch, "Include Sketch")
                         .on_hover_text("Also draw the Sketch art layer (it's left out by default).");
                 });
@@ -318,7 +324,7 @@ impl ExportDialog {
                         egui::ProgressBar::new(frac)
                             .text(format!("Rendering frame {} of {}", r.done, r.total)),
                     );
-                    if ui.button("Cancel").clicked() {
+                    if widgets::dialog_row(ui, |ui| ui.button("Cancel").clicked()) {
                         r.cancel.store(true, Ordering::SeqCst);
                     }
                 } else {
@@ -383,7 +389,7 @@ impl ExportDialog {
                     );
                     let label = if needs_codec { "Download codec and export" } else { "Export" };
                     let ready = self.path.is_some() && !downloading && !self.export_when_ready;
-                    if symphony_ui::widgets::primary_button(ui, label, ready)
+                    if widgets::dialog_row(ui, |ui| widgets::primary_button(ui, label, ready))
                         .on_disabled_hover_text(if downloading { "Downloading the codec" } else { "Choose where to save first" })
                         .clicked()
                     {
@@ -416,6 +422,31 @@ fn scale_label(k: f32, w: u32, h: u32) -> String {
 mod write_tests {
     use super::*;
     use symphony_core::graph::NodeKind;
+
+    #[test]
+    fn long_export_path_keeps_browse_and_range_in_view() {
+        use egui_kittest::kittest::Queryable;
+        let session = Session::new_scene();
+        let mut dialog = ExportDialog::default();
+        dialog.open(Format::PngSequence, &session);
+        dialog.path = Some(PathBuf::from(
+            "long project folder/".repeat(16) + "shot.png",
+        ));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(650., 500.))
+            .build_ui_state(
+                |ui, (s, dialog)| {
+                    dialog.ui(ui.ctx(), s, None, false);
+                },
+                (session, dialog),
+            );
+        h.run_steps(5);
+        let browse = h.get_by_label("Browse…").rect();
+        let range = h.get_by_label("Export range").rect();
+        assert!(
+            browse.max.x < 650. && range.min.y > browse.max.y && range.min.y - browse.max.y < 75.
+        );
+    }
 
     #[test]
     fn write_export_uses_its_branch_and_leaves_camera_untouched() {

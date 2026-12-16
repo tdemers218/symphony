@@ -148,15 +148,21 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
         .inner_margin(egui::Margin::same(INSET))
         .show(ui, |ui| {
             let fit = Fit::of(ui);
-            if fit == Fit::Wide {
+            if fit == Fit::Wide || (ui.available_width() >= 435. && ui.available_height() < 310.) {
                 // The picture beside everything else; very wide, the
                 // settings get a column of their own.
                 let three = ui.available_width() >= 1000.0;
-                let side_width = if three { 640.0 } else { 340.0 };
+                let side_width = if three {
+                    640.0
+                } else if fit == Fit::Wide {
+                    340.
+                } else {
+                    270.
+                };
                 ui.horizontal_top(|ui| {
                     let side = (ui.available_width() - side_width)
                         .min(ui.available_height())
-                        .max(160.0);
+                        .max(48.0);
                     picture(ui, state, side);
                     // What was picked comes first: it's what the Lab is for.
                     ui.vertical(|ui| {
@@ -177,7 +183,7 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
                                     });
                                 } else {
                                     picked(ui, s, state);
-                                    goes_with(ui, s, state, 320.0);
+                                    goes_with(ui, s, state, ui.available_width().min(320.));
                                     ui.separator();
                                     controls(ui, s, state, true);
                                 }
@@ -185,9 +191,10 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
                     });
                 });
             } else {
+                let limit = (ui.available_height() - 32.).clamp(96., 420.);
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    let side = ui.available_width().min(420.0);
-                    picture(ui, state, side);
+                    let side = ui.available_width().min(limit);
+                    ui.vertical_centered(|ui| picture(ui, state, side));
                     picked(ui, s, state);
                     let width = ui.available_width().min(420.0);
                     goes_with(ui, s, state, width);

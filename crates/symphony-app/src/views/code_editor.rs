@@ -759,7 +759,7 @@ fn toolbar(
     manual: &mut bool,
 ) {
     let ctx = ui.ctx().clone();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let motion = matches!(target, CodeTarget::Motion(..));
         ui.menu_button("Start from", |ui| {
             let (empty, template, examples): (_, _, &[(&str, &str)]) = if motion {

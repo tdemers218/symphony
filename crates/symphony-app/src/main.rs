@@ -1098,6 +1098,27 @@ impl SymphonyApp {
                     workspace = w;
                 }
             }
+            // Compare every dockable view in a short split and a wide one.
+            if let Ok(review) = std::env::var("SYMPHONY_SHOT_REVIEW") {
+                use View::*;
+                let (views, split) = match review.as_str() {
+                    "art" => ([Drawing, Timeline, ToolProperties, Colour], 0.76),
+                    "curves" => ([Function, Xsheet, LayerProperties, UndoHistory], 0.65),
+                    "resources" => ([Manual, Reference, Library, NodeLibrary], 0.7),
+                    "stage" => ([Camera, Node, Multiplane, ColourLab], 0.5),
+                    _ => panic!("unknown review layout"),
+                };
+                workspace = Workspace::Default;
+                let mut dock = DockState::new(vec![views[0]]);
+                let tree = dock.main_surface_mut();
+                let [left, right] =
+                    tree.split_right(egui_dock::NodeIndex::root(), split, vec![views[2]]);
+                tree.split_below(left, 0.5, vec![views[1]]);
+                tree.split_below(right, 0.5, vec![views[3]]);
+                if let Some((_, layout)) = layouts.iter_mut().find(|(w, _)| *w == workspace) {
+                    *layout = dock;
+                }
+            }
             // SYMPHONY_SHOT_PAINT: the Paint tool with a protected colour,
             // to review the paint options and the protection marker.
             // Bring a named tab to the front for design review.
@@ -1623,11 +1644,22 @@ impl SymphonyApp {
                 timing.fold(id);
             }
         }
+        let review_dialog = shot
+            .as_ref()
+            .and_then(|_| std::env::var("SYMPHONY_SHOT_DIALOG").ok());
+        let mut export = export::ExportDialog::default();
+        match review_dialog.as_deref() {
+            Some("export") => export.open(symphony_render::Format::Mp4Movie, &s),
+            Some("bookmark") => timing.new_bookmark(&s),
+            Some("preview") => node::show_render_preview(&mut node_view),
+            Some("properties") => node::show_camera_properties(&mut s, &mut node_view),
+            _ => {}
+        }
         SymphonyApp {
             perf_run: perf::Run::from_env(),
             perf_open: std::env::var_os("SYMPHONY_PERF_OPEN").map(PathBuf::from),
             tool_dock,
-            tool_options_open: false,
+            tool_options_open: review_dialog.as_deref() == Some("tools"),
             save_dialog: std::env::var_os("SYMPHONY_SHOT_SAVE").map(|_| {
                 (
                     save_dialog::SaveDialog::new("Untitled scene".into(), None),
@@ -1685,7 +1717,7 @@ impl SymphonyApp {
             tool_holds: Default::default(),
             deferred_tap: None,
             timing,
-            export: Default::default(),
+            export,
             timelapse: timelapse::Window::opened(
                 std::env::var_os("SYMPHONY_SHOT_TIMELAPSE").is_some(),
             ),
@@ -1753,7 +1785,7 @@ impl SymphonyApp {
             video_import: None,
             player: Default::default(),
             shot_imported: false,
-            show_licences: false,
+            show_licences: review_dialog.as_deref() == Some("licences"),
             crash_report: crash_offer,
             versions: if shot_recover {
                 None
@@ -7231,14 +7263,15 @@ impl SymphonyApp {
                 .constrain_to(floating_window_bounds(&ctx))
             .open(&mut open)
             .collapsible(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(floating_window_bounds(&ctx).center())
             .default_size([560.0, 480.0])
             .show(&ctx, |ui| {
                 ui.label("Symphony is free software under the GNU General Public License, version 3 or later.");
                 ui.separator();
                 ui.heading("OpenH264");
                 ui.label(codec::NOTICE);
-                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(ui.available_height().max(72.)).show(ui, |ui| {
                     ui.label(egui::RichText::new(codec::LICENSE).font(theme::dense()));
                     ui.separator();
                     ui.heading("Bricolage Grotesque");
