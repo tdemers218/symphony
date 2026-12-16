@@ -114,6 +114,7 @@ impl<Tab> DockArea<'_, Tab> {
             )
         });
 
+        let pending_split = state.pending_split.take();
         state.preview = None;
         state.tab_slot = None;
         if hover_data.is_none() || drag_data.is_none() {
@@ -124,7 +125,21 @@ impl<Tab> DockArea<'_, Tab> {
             state.set_drag_and_drop(source, hover, ui.ctx(), style);
             let tab_dst = self.show_drag_drop_overlay(ui, &mut state, tab_viewer);
             if let Some(TabDestination::Node(path, crate::TabInsert::Split(edge))) = &tab_dst {
-                state.preview = Some((*path, *edge));
+                // Symphony: a quick pass over a split button should only light
+                // it up. Physical edges have already waited for their dwell.
+                // Never defer the drop itself or the panel under the pointer.
+                const DELAY: f64 = 0.10;
+                let now = ui.input(|i| i.time);
+                let since = state.edge_hover.or(pending_split)
+                    .filter(|(p, e, _)| p == path && e == edge)
+                    .map_or(now, |(_, _, start)| start);
+                state.pending_split = Some((*path, *edge, since));
+                let remaining = DELAY - (now - since);
+                if remaining <= 0.0 {
+                    state.preview = Some((*path, *edge));
+                } else {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+                }
             }
             if let Some(TabDestination::Node(path, insert)) = &tab_dst {
                 state.tab_slot = match insert {

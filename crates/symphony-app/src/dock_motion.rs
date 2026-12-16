@@ -329,6 +329,20 @@ mod tests {
                         .width()
                 };
                 h.run_steps(2);
+                if split && !edge {
+                    assert!(width(&h.state().0) > 970.);
+                    // Leave before the delay, then return. The old timer
+                    // must not cause an immediate resize on re-entry.
+                    h.input_mut()
+                        .events
+                        .push(Event::PointerMoved(pos2(500., 325.)));
+                    h.run_steps(8);
+                    assert!(width(&h.state().0) > 970.);
+                    h.input_mut().events.push(Event::PointerMoved(target));
+                    h.run_steps(4);
+                    assert!(width(&h.state().0) > 970.);
+                    h.run_steps(6);
+                }
                 if split && !edge && animated {
                     assert!(
                         (510.0..980.0).contains(&width(&h.state().0)),

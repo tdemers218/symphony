@@ -9,6 +9,7 @@ licence file. Cargo uses them through `[patch.crates-io]` in the root
 From crates.io. Symphony's changes, marked `// Symphony:` in the code:
 
 - `src/widgets/dock_area/` tracks a 160 ms edge hover in transient state.
+  Split buttons wait 100 ms before reflow, with no extra delay on edges or release.
   The receiving leaf resizes its child UI for a reversible split preview.
   Hit testing keeps the original bounds until release. Outside the tab
   strip the dragged view renders once in a foreground UI with its original

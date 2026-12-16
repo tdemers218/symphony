@@ -122,9 +122,10 @@ Harmony. **Reset this workspace** puts it back to its preset.
   the insertion point. Release to keep the new order.
 - Drag a tab over another view, including when returning a floating panel.
   Once you leave the tab strip, the panel follows the pointer with its
-  contents visible. Pause near an edge and the other view makes room. Drag away to restore
-  it, or release to tile the views. For an immediate preview, point at a
-  directional docking button. Use the centre button or tab strip to stack
+  contents visible. Pause near an edge and the other view makes room.
+  Drag away to restore it, or release to tile the views. Directional docking
+  buttons highlight immediately. Hold briefly to preview the split or
+  release right away to dock. Use the centre button or tab strip to stack
   views instead.
   You can interact with the panel as soon as you release it. Turn off
   **Interface animations** in Preferences to skip the settling motion.
