@@ -157,7 +157,13 @@ gets in-betweens, all in one undo step.
 
 Symphony matches each line in the first key with its line in the second,
 whatever order you drew them in and whichever way round, and blends
-them. Paint zones blend their outlines too. A line only in the first key
+them. Paint zones blend their outlines too. A shadow that moves or
+stretches keeps its sharp corners. Cutouts follow their positions within
+the shadow, even if you drew them in a different order. A cutout that
+appears or disappears grows or closes locally. Check the middle frames
+when similar cutouts cross, and draw a breakdown to guide the change.
+
+A line only in the first key
 draws off over the in-betweens, and a line only in the second draws on.
 The in-betweens are ordinary drawings: redraw over them, swap them or
 delete lines like any other. The whole set undoes in one step.

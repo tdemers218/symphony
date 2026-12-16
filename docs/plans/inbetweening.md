@@ -11,8 +11,9 @@ terms and project format. See the [artist workflow](../manual/timing.md#motion-a
 
 1. Move a hard-edged shadow with cutouts over a fixed background. Verify
    sharp corners, transparent holes and no jitter when winding changes.
-   Translated contours now retain their vertices. Next, match holes by
-   position within their parent and flag ambiguous splits for review.
+   Automated tests cover translation, stretch, reversed winding, reordered
+   holes, disappearing holes and dense patterns. Next, test rotation and
+   concave boundaries, then flag ambiguous splits for review.
 2. Test a painted highlight that changes size and a trail that fades.
    Give artists a scrub preview and a choice of fade or draw-on for
    unmatched marks. Preserve palette links and leave unrelated layers alone.
@@ -75,9 +76,16 @@ their outlines.
   come from A.
 - **A line in A only:** shortens toward its middle as `t` grows. **In B
   only:** grows from its middle.
-- **A matched paint zone:** translated rings preserve every vertex. For
-  changing shapes, sample each ring once at 64 points, align the start and
-  winding by index and blend. Equal numbers of holes pair by order.
+- **A matched paint zone.** Translation and independent positive X/Y scale
+  preserve the original vertices when every point verifies the transform.
+  Otherwise sample both rings at 64 points, align start and winding and blend.
+- **Shadow cutouts.** Compare centres and sizes relative to the outer
+  bounds. A one-to-one assignment can leave holes unmatched. Above 96
+  combined cutouts, use a bounded neighbourhood in sorted order to avoid
+  a large assignment matrix. Unmatched holes contract or expand around
+  their relative positions. This is a geometric estimate. It cannot tell
+  identical features apart when they cross or guarantee containment on
+  concave silhouettes.
 
 ## Milestones
 
@@ -128,3 +136,21 @@ milestone 3.
 - A pinned pair stays even when another match would be cheaper.
 - Update leaves an in-between the animator changed as it is.
 - Undo removes a whole set of in-betweens in one step.
+
+## Deferred research — Assisted Tracking
+
+Keep the default tracker deterministic and fully usable without any model.
+If revisited, investigate distilling an appropriately licensed teacher
+into a small, optional local correspondence model. Its only outputs would
+be candidate pin locations, matched reference points, visibility and
+confidence. Artists can reject or correct suggestions. Preserve manual
+pins and abstain on occlusion or ambiguity. The existing engine alone
+evaluates motion, spacing and artwork.
+
+Start with synthetic vector deformations, authored rigs and stylised
+renders with known point trajectories. Test on withheld styles, crossed
+limbs and occlusions. Compare against the deterministic baseline by
+correction time and false matches. Verify training and redistribution
+rights first. Follow the [AI policy](../AI-POLICY.md) including explicit
+opt-in, separate download, offline operation and no training on user art.
+No implementation or model download is planned in this phase.

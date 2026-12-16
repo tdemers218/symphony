@@ -550,9 +550,43 @@ fn middle(points: &[Point], keep: f32) -> Vec<Point> {
     all[cut..all.len() - cut].to_vec()
 }
 
+#[derive(Clone, Copy)]
+struct Bounds {
+    min: [f32; 2],
+    size: [f32; 2],
+}
+
+impl Bounds {
+    fn of(points: &[[f32; 2]]) -> Option<Self> {
+        let mut min = *points.first()?;
+        let mut max = min;
+        for p in points {
+            for axis in 0..2 {
+                if !p[axis].is_finite() {
+                    return None;
+                }
+                min[axis] = min[axis].min(p[axis]);
+                max[axis] = max[axis].max(p[axis]);
+            }
+        }
+        let size = [max[0] - min[0], max[1] - min[1]];
+        size.iter()
+            .all(|x| x.is_finite() && *x > 0.)
+            .then_some(Self { min, size })
+    }
+
+    fn relative(self, p: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|i| (p[i] - self.min[i]) / self.size[i])
+    }
+
+    fn at(self, p: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|i| self.min[i] + p[i] * self.size[i])
+    }
+}
+
 /// Preserve every corner on a moving shadow, including cutouts. Starting
 /// vertex and winding may differ. Verify every edge before taking this path.
-fn translated(a: &[[f32; 2]], b: &[[f32; 2]], t: f32) -> Option<Vec<[f32; 2]>> {
+fn scaled_ring(a: &[[f32; 2]], b: &[[f32; 2]], t: f32) -> Option<Vec<[f32; 2]>> {
     let n = a.len();
     if n != b.len() || n == 0 {
         return None;
@@ -567,26 +601,33 @@ fn translated(a: &[[f32; 2]], b: &[[f32; 2]], t: f32) -> Option<Vec<[f32; 2]>> {
             .unwrap()
     };
     let (i, j) = (anchor(a), anchor(b));
-    let dx = b[j][0] - a[i][0];
-    let dy = b[j][1] - a[i][1];
+    let (ba, bb) = (Bounds::of(a)?, Bounds::of(b)?);
+    let map = |p| bb.at(ba.relative(p));
     for reverse in [false, true] {
         if (0..n).all(|k| {
-            let p = a[(i + k) % n];
+            let p = map(a[(i + k) % n]);
             let q = b[if reverse {
                 (j + n - k) % n
             } else {
                 (j + k) % n
             }];
-            (q[0] - p[0] - dx).abs() < 0.0001 && (q[1] - p[1] - dy).abs() < 0.0001
+            (q[0] - p[0]).abs() < 0.0001 && (q[1] - p[1]).abs() < 0.0001
         }) {
-            return Some(a.iter().map(|p| [p[0] + dx * t, p[1] + dy * t]).collect());
+            return Some(
+                a.iter()
+                    .map(|&p| {
+                        let q = map(p);
+                        [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]
+                    })
+                    .collect(),
+            );
         }
     }
     None
 }
 
 fn blend_ring(a: &[[f32; 2]], b: &[[f32; 2]], t: f32) -> Vec<[f32; 2]> {
-    if let Some(points) = translated(a, b, t) {
+    if let Some(points) = scaled_ring(a, b, t) {
         return points;
     }
     // Resample each ring once, then compare circular offsets by index.
@@ -622,6 +663,113 @@ fn blend_ring(a: &[[f32; 2]], b: &[[f32; 2]], t: f32) -> Vec<[f32; 2]> {
             [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]
         })
         .collect()
+}
+
+struct Cutout<'a> {
+    ring: &'a [[f32; 2]],
+    centre: [f32; 2],
+    size: [f32; 2],
+}
+
+fn cutouts(fill: &Fill, parent: Bounds) -> Vec<Cutout<'_>> {
+    let mut holes: Vec<_> = fill
+        .contours
+        .iter()
+        .skip(1)
+        .filter_map(|ring| {
+            let bounds = Bounds::of(ring)?;
+            let centre = parent.relative(bounds.at([0.5; 2]));
+            let size = std::array::from_fn(|i| bounds.size[i] / parent.size[i]);
+            (ring.len() >= 3 && centre.iter().chain(&size).all(|v| v.is_finite()))
+                .then_some(Cutout { ring, centre, size })
+        })
+        .collect();
+    holes.sort_by(|a, b| {
+        a.centre[0]
+            .total_cmp(&b.centre[0])
+            .then_with(|| a.centre[1].total_cmp(&b.centre[1]))
+    });
+    holes
+}
+
+fn cutout_cost(a: &Cutout<'_>, b: &Cutout<'_>) -> f32 {
+    let distance = (a.centre[0] - b.centre[0]).hypot(a.centre[1] - b.centre[1]);
+    let size = (a.size[0] - b.size[0]).abs() + (a.size[1] - b.size[1]).abs();
+    (distance + 0.35 * size).min(1.)
+}
+
+/// Pair holes in the coordinate system of their parent shadow. A dummy
+/// partner lets a hole close locally instead of sliding across the artwork.
+fn blend_contours(a: &Fill, b: &Fill, t: f32) -> Option<Vec<Vec<[f32; 2]>>> {
+    let (oa, ob) = (a.contours.first()?, b.contours.first()?);
+    let mut out = vec![blend_ring(oa, ob, t)];
+    if a.contours.len() == 1 && b.contours.len() == 1 {
+        return Some(out);
+    }
+    let (Some(pa), Some(pb)) = (Bounds::of(oa), Bounds::of(ob)) else {
+        return Some(out);
+    };
+    let left = cutouts(a, pa);
+    let right = cutouts(b, pb);
+    let n = left.len() + right.len();
+    const LIMIT: f32 = 0.4;
+    // Bound cubic assignment for heavily perforated artwork. The fallback
+    // visits only the nearest neighbours in sorted horizontal order.
+    let mut used = vec![false; right.len()];
+    let assignment = if n <= 96 {
+        let mut cost = vec![vec![0.; n]; n];
+        for (i, row) in cost.iter_mut().enumerate() {
+            for (j, c) in row.iter_mut().enumerate() {
+                *c = match (left.get(i), right.get(j)) {
+                    (Some(l), Some(r)) => cutout_cost(l, r),
+                    (None, None) => 0.,
+                    _ => LIMIT / 2.,
+                };
+            }
+        }
+        Some(hungarian(&cost))
+    } else {
+        None
+    };
+    fn close(out: &mut Vec<Vec<[f32; 2]>>, hole: &Cutout<'_>, other: Bounds, amount: f32) {
+        if amount < 1. {
+            let end = other.at(hole.centre);
+            out.push(
+                hole.ring
+                    .iter()
+                    .map(|p| {
+                        [
+                            p[0] + (end[0] - p[0]) * amount,
+                            p[1] + (end[1] - p[1]) * amount,
+                        ]
+                    })
+                    .collect(),
+            );
+        }
+    }
+    for (i, l) in left.iter().enumerate() {
+        let candidate = if let Some(ref indices) = assignment {
+            Some(indices[i])
+        } else {
+            let mid = right.partition_point(|r| r.centre < l.centre);
+            (mid.saturating_sub(12)..(mid + 12).min(right.len()))
+                .filter(|&j| !used[j])
+                .min_by(|&j, &k| cutout_cost(l, &right[j]).total_cmp(&cutout_cost(l, &right[k])))
+        };
+        if let Some(j) = candidate.filter(|&j| j < right.len() && cutout_cost(l, &right[j]) < LIMIT)
+        {
+            used[j] = true;
+            out.push(blend_ring(l.ring, right[j].ring, t));
+        } else {
+            close(&mut out, l, pb, t);
+        }
+    }
+    for (j, r) in right.iter().enumerate() {
+        if !used[j] {
+            close(&mut out, r, pa, 1. - t);
+        }
+    }
+    Some(out)
 }
 
 /// The in-between at `t` (0: `a`, 1: `b`) as lines and paint, with fresh
@@ -687,15 +835,9 @@ pub fn blend(
         let (fa, fb) = (fill(a, pair.a), fill(b, pair.b));
         let made = match (fa, fb) {
             (Some(fa), Some(fb)) => {
-                let (Some(oa), Some(ob)) = (fa.contours.first(), fb.contours.first()) else {
+                let Some(contours) = blend_contours(fa, fb, t) else {
                     continue;
                 };
-                let mut contours = vec![blend_ring(oa, ob, t)];
-                if fa.contours.len() == fb.contours.len() {
-                    for (ha, hb) in fa.contours[1..].iter().zip(&fb.contours[1..]) {
-                        contours.push(blend_ring(ha, hb, t));
-                    }
-                }
                 Fill {
                     id: ids.fresh(),
                     linked: None,
@@ -904,6 +1046,70 @@ mod tests {
         assert!((strokes[0].points[0].x - 50.0).abs() < 1e-3);
     }
 
+    fn block(x: f32, y: f32, size: f32) -> Vec<[f32; 2]> {
+        vec![[x, y], [x + size, y], [x + size, y + size], [x, y + size]]
+    }
+
+    fn shadow(holes: Vec<Vec<[f32; 2]>>) -> Fill {
+        let mut contours = vec![block(0., 0., 100.)];
+        contours.extend(holes);
+        Fill {
+            id: Id(1),
+            swatch: Id(2),
+            art: ArtLayer::default(),
+            linked: None,
+            contours,
+        }
+    }
+
+    #[test]
+    fn shadow_cutouts_follow_parent_translation_and_stretch_in_any_order() {
+        let a = shadow(vec![block(10., 20., 10.), block(75., 50., 10.)]);
+        let mut b = a.clone();
+        b.contours.swap(1, 2);
+        for ring in &mut b.contours {
+            ring.reverse();
+            ring.rotate_left(1);
+            for p in ring {
+                p[0] = p[0] * 2. + 300.;
+                p[1] = p[1] * 0.5 - 50.;
+            }
+        }
+        for step in 0..=10 {
+            let t = step as f32 / 10.;
+            let mut result = a.clone();
+            result.contours = blend_contours(&a, &b, t).unwrap();
+            assert!(result.contours.iter().all(|r| r.len() == 4));
+            for (x, y, paint) in [(15., 25., false), (80., 55., false), (50., 40., true)] {
+                assert_eq!(
+                    result.contains(x * (1. + t) + 300. * t, y * (1. - 0.5 * t) - 50. * t),
+                    paint
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn losing_one_hole_keeps_the_others_open() {
+        let a = shadow(vec![block(10., 20., 10.), block(75., 50., 10.)]);
+        let b = shadow(vec![block(75., 50., 10.)]);
+        let mut result = a.clone();
+        result.contours = blend_contours(&a, &b, 0.5).unwrap();
+        assert!(!result.contains(76., 51.));
+        assert!(!result.contains(15., 25.));
+        assert!(result.contains(11., 21.));
+        assert_eq!(blend_contours(&a, &b, 1.).unwrap().len(), 2);
+        assert_eq!(blend_contours(&b, &a, 0.).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn dense_vertical_cutouts_do_not_depend_on_storage_order() {
+        let a = shadow((0..80).map(|i| block(10., i as f32, 0.5)).collect());
+        let mut b = a.clone();
+        b.contours[1..].reverse();
+        assert_eq!(blend_contours(&a, &b, 0.5).unwrap(), a.contours);
+    }
+
     #[test]
     fn sharp_shadow_preserves_vertices_after_winding_and_start_change() {
         let a = [[0., 0.], [22., 3.], [0.25, 4.], [0., 17.]];
@@ -912,7 +1118,7 @@ mod tests {
         b.rotate_left(2);
         assert_eq!(blend_ring(&a, &b, 0.5), a.map(|[x, y]| [x + 9., y - 1.]));
         b[1][0] += 1.;
-        assert!(translated(&a, &b, 0.5).is_none());
+        assert!(scaled_ring(&a, &b, 0.5).is_none());
         assert_eq!(blend_ring(&a, &b, 0.5).len(), OUTLINE);
     }
 
