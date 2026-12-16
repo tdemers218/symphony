@@ -355,7 +355,7 @@ pub fn glass_modal(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Deb
 }
 
 /// Paint a keyboard focus ring inside a custom control's target.
-pub(crate) fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
+pub fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
     if response.enabled() && response.has_focus() {
         ui.painter().rect_stroke(
             response.rect,

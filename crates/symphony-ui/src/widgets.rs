@@ -360,6 +360,8 @@ pub fn segmented<T: PartialEq + Copy>(
         let highlight = ui.painter().add(egui::Shape::Noop);
         let mut extent: Option<Rect> = None;
         let mut chosen = None;
+        let mut previous: Option<(T, egui::Id, Rect)> = None;
+        let mut advance = false;
         for &(value, label) in options {
             let selected = *current == value;
             let galley =
@@ -380,6 +382,46 @@ pub fn segmented<T: PartialEq + Copy>(
                     Sense::hover()
                 },
             );
+            // Arrows belong to a focused strip only along its own axis.
+            // Keep Tab available to Symphony's command search.
+            if enabled && (response.has_focus() || response.clicked() || advance) {
+                if advance || response.clicked() {
+                    response.request_focus();
+                }
+                ui.memory_mut(|m| {
+                    m.set_focus_lock_filter(
+                        response.id,
+                        egui::EventFilter {
+                            horizontal_arrows: !vertical,
+                            vertical_arrows: vertical,
+                            ..Default::default()
+                        },
+                    )
+                });
+                if advance {
+                    *current = value;
+                    changed = true;
+                    response.scroll_to_me(None);
+                    advance = false;
+                } else {
+                    let (back, next) = if vertical {
+                        (egui::Key::ArrowUp, egui::Key::ArrowDown)
+                    } else {
+                        (egui::Key::ArrowLeft, egui::Key::ArrowRight)
+                    };
+                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, back)) {
+                        if let Some((prior, focus, bounds)) = previous {
+                            ui.memory_mut(|m| m.request_focus(focus));
+                            ui.scroll_to_rect(bounds, None);
+                            *current = prior;
+                            changed = true;
+                        }
+                    } else {
+                        advance = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, next));
+                    }
+                }
+            }
+            previous = Some((value, response.id, rect));
             extent = Some(extent.map_or(rect, |e| e.union(rect)));
             if selected {
                 chosen = Some(rect);

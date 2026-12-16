@@ -1299,12 +1299,14 @@ pub fn colour(ui: &mut egui::Ui, s: &mut Session) {
         if form::header(ui, &s.doc.palette.name, true) {
             s.manual_request = Some(("colour", Some(symphony_manual::anchor("The palette"))));
         }
-        ui.horizontal(|ui| {
+        let compact = ui.available_width() < 178.;
+        let mode_label = if compact { "Grid" } else { "Swatches" };
+        ui.horizontal_wrapped(|ui| {
             widgets::segmented(
                 ui,
                 "colour-mode",
                 &mut tiles,
-                &[(false, "List"), (true, "Swatches")],
+                &[(false, "List"), (true, mode_label)],
                 false,
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1535,16 +1537,23 @@ fn swatch_row(
         ui.painter()
             .rect_filled(rect, radius, ui.visuals().widgets.hovered.weak_bg_fill);
     }
+    theme::focus_ring(ui, &row);
     let chip_rect =
         egui::Rect::from_min_size(rect.min + egui::vec2(inset, inset), egui::vec2(CHIP, CHIP));
     picker::paint_swatch_chip(ui, chip_rect, sw, CHIP_RADIUS);
     let mut chip = ui
         .interact(chip_rect, ui.scope_id().with("chip"), egui::Sense::click())
+        .accessible_name(format!(
+            "{} {}",
+            if inline { "Select" } else { "Edit" },
+            sw.name
+        ))
         .on_hover_text(if inline {
             picker::opacity_tip(sw.opacity)
         } else {
             format!("Edit colour · {}", picker::opacity_tip(sw.opacity))
         });
+    theme::focus_ring(ui, &chip);
     let mut rgba = sw.rgba();
     // With the editor already in the view, the chip just picks the colour.
     let mut toggle = (chip.clicked() && !inline).then_some(egui::SetOpenCommand::Toggle);
@@ -1592,19 +1601,16 @@ fn swatch_row(
     } else {
         ui.visuals().text_color()
     };
-    let galley = ui.painter().layout(
-        sw.name.clone(),
-        egui::TextStyle::Body.resolve(ui.style()),
+    widgets::fitted_text(
+        ui,
+        ui.painter(),
+        name_rect.left_center(),
+        egui::Align2::LEFT_CENTER,
+        &sw.name,
+        theme::body(),
         text,
-        name_rect.width().max(0.0),
+        name_rect.width().max(0.),
     );
-    let at = egui::pos2(
-        name_rect.left(),
-        name_rect.center().y - galley.size().y / 2.0,
-    );
-    ui.painter()
-        .with_clip_rect(name_rect)
-        .galley(at, galley, text);
     if row.double_clicked() {
         ui.data_mut(|d| d.insert_temp(rename, (sw.id, sw.name.clone())));
     }
@@ -1660,6 +1666,7 @@ fn swatch_tiles(
                     );
                     ui.painter().rect_filled(bar, 1.0, theme::STATE_DANGER);
                 }
+                theme::focus_ring(ui, &tile);
                 let mut tile = tile.on_hover_text(if sw.protected {
                     format!(
                         "{} · protected · {}",

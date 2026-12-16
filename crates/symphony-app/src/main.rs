@@ -3111,8 +3111,10 @@ impl SymphonyApp {
                 self.menus(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut ws = self.workspace;
+                    let room = ui.available_width();
                     egui::ComboBox::from_id_salt("workspace")
-                        .width(170.0)
+                        .width((room - 86.).clamp(70., 170.))
+                        .truncate()
                         .selected_text(ws.title())
                         .show_ui(ui, |ui| {
                             for w in Workspace::ALL {
@@ -3123,11 +3125,16 @@ impl SymphonyApp {
                                 *self.layout_mut() = self.workspace.preset();
                                 self.maximised = None;
                             }
-                        });
+                        })
+                        .response
+                        .accessible_name("Workspace")
+                        .on_hover_text(format!("Workspace · {}", ws.title()));
                     if ws != self.workspace {
                         self.switch_workspace(ws);
                     }
-                    ui.colored_label(theme::TEXT_SECONDARY, "Workspace");
+                    if ui.available_width() >= 164. {
+                        ui.colored_label(theme::TEXT_SECONDARY, "Workspace");
+                    }
                     let space = ui
                         .available_rect_before_wrap()
                         .shrink2(egui::vec2(6.0, 0.0));

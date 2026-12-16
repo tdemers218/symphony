@@ -16,18 +16,34 @@ pub const LABEL_WIDTH: f32 = 104.0;
 pub fn header(ui: &mut egui::Ui, title: &str, help: bool) -> bool {
     let mut asked = false;
     ui.horizontal(|ui| {
-        ui.label(
-            egui::RichText::new(title)
-                .font(egui::FontId::proportional(theme::SIZE_HEADING))
-                .color(theme::TEXT_PRIMARY),
-        );
+        let reserved = if help {
+            theme::TOOLBAR_BUTTON + ui.spacing().item_spacing.x
+        } else {
+            0.
+        };
+        let width = (ui.available_width() - reserved).max(1.);
+        ui.allocate_ui(egui::vec2(width, theme::TOOLBAR_BUTTON), |ui| {
+            ui.set_width(width);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(title)
+                        .font(egui::FontId::proportional(theme::SIZE_HEADING))
+                        .color(theme::TEXT_PRIMARY),
+                )
+                .truncate(),
+            )
+            .on_hover_text(title);
+        });
         if help {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                asked = ui
-                    .small_button("?")
-                    .on_hover_text(format!("Open the manual at {title}"))
-                    .clicked();
-            });
+            let tip = format!("Open the manual at {title}");
+            asked = ui
+                .add_sized(
+                    egui::Vec2::splat(theme::TOOLBAR_BUTTON),
+                    egui::Button::new("?"),
+                )
+                .accessible_name(&tip)
+                .on_hover_text(tip)
+                .clicked();
         }
     });
     ui.add_space(2.0);

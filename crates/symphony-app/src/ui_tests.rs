@@ -3753,3 +3753,69 @@ fn locked_art_survives_selection_commands_and_erase_through_layers() {
     h.state_mut().s.redo();
     assert_eq!(strokes(&h, bottom).len(), 1);
 }
+
+#[test]
+fn focused_segments_move_on_their_own_axis_and_stop_at_the_ends() {
+    for (vertical, next, back) in [
+        (false, egui::Key::ArrowRight, egui::Key::ArrowLeft),
+        (true, egui::Key::ArrowDown, egui::Key::ArrowUp),
+    ] {
+        let mut h = Harness::builder()
+            .with_size(Vec2::new(340., 190.))
+            .build_ui_state(
+                move |ui, value| {
+                    symphony_ui::widgets::segmented(
+                        ui,
+                        "keys",
+                        value,
+                        &[(0, "First"), (1, "Second"), (2, "Third")],
+                        vertical,
+                    );
+                },
+                0,
+            );
+        h.run_steps(2);
+        h.get_by_label("First").click();
+        h.run_steps(3);
+        for (key, expected) in [
+            (next, 1),
+            (next, 2),
+            (next, 2),
+            (back, 1),
+            (back, 0),
+            (back, 0),
+        ] {
+            h.key_press(key);
+            h.run_steps(3);
+            assert_eq!(*h.state(), expected);
+        }
+    }
+}
+
+#[test]
+fn palette_actions_clear_the_mode_switch_in_a_small_dock() {
+    let mut h = Harness::builder()
+        .with_size(Vec2::new(182., 350.))
+        .build_ui_state(crate::views::panels::colour, Session::new_scene());
+    h.run_steps(3);
+    let grid = h.get_by_label("Grid").rect();
+    let add = h.get_by_label("Add colour").rect();
+    assert!(!grid.intersects(add));
+    assert!(h.get_by_label("Remove colour").rect().right() <= 182.);
+}
+
+#[test]
+fn a_long_property_heading_reserves_a_help_target() {
+    let title = "A production palette with an unusually long name";
+    let mut h = Harness::builder()
+        .with_size(Vec2::new(184., 180.))
+        .build_ui(|ui| {
+            symphony_ui::form::header(ui, title, true);
+        });
+    h.run_steps(3);
+    let help = h
+        .get_by_label(&format!("Open the manual at {title}"))
+        .rect();
+    assert!(help.right() <= 184. && help.width() >= 23.);
+    assert!(h.get_by_label(title).rect().right() <= help.left());
+}
