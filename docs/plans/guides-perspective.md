@@ -81,7 +81,18 @@ a ruler only helps if strokes snap to it.
 - Guides that follow the Camera when it pans and tilts over a long
   background.
 
-## Pixel art (noted for later)
+## Pixel art
+
+*Started 2026-12-16:* **Pixel art** under the Pixel brush (a scene
+setting, `Settings::pixel_art`): hard-edged whole pixels of a chosen
+size on a grid, brush size in pixels, **Pixel perfect** lines, an
+eraser that clears whole pixels, a grid at high zoom, and sharp sampling
+on the canvas and in exports, so a scene at full size is the scaled-up
+pixel art. Still to do from the list below: whole-pixel transforms, the
+Paint tool on pixels, small-canvas presets, and an export at the art's
+own size.
+
+The first notes:
 
 Pixel brushes today paint high-resolution textured pixels; pixel art
 needs its own options. Where each belongs, by D3 and D6.10:

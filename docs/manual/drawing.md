@@ -130,6 +130,24 @@ separate lines.
 - Not yet: selecting and moving painted pixels, filling with the Paint
   tool on pixels, and blend modes per stroke.
 
+### Pixel art
+
+With **Pixel** picked, turn on **Pixel art** under the Brush's Kind. The
+Pixel brush then lays whole pixels with hard edges on a grid, for
+sprites and pixel animation. It's a setting of the scene, so every
+drawing in it shares the grid.
+
+- **Pixel size**: how many stage pixels one art pixel covers. **Art
+  size** shows what that makes: a 1920 × 1080 scene at size 6 is 320 ×
+  180 pixels. Exports stay full size, with sharp pixels.
+- The Brush's size is the line's width in pixels.
+- **Pixel perfect**: one-pixel lines lose the doubled pixel at each
+  corner, as pixel artists draw them.
+- The **Eraser** clears whole pixels.
+- Zoomed in far enough, a grid shows the pixels. Pixel art is shown and
+  exported without smoothing.
+- Undo takes back a whole stroke, as with any pixel brush.
+
 ## Eraser
 
 The Eraser removes the lines and paint it passes over, on the current art

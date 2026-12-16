@@ -1481,7 +1481,13 @@ impl Session {
                     e.insert(pix)
                 }
             };
-            if paint::erase(pix, t, discs) {
+            let art = self.doc.settings.pixel_art;
+            let erased = if art.on {
+                paint::erase_cells(pix, t, discs, art.size.max(1) as f32)
+            } else {
+                paint::erase(pix, t, discs)
+            };
+            if erased {
                 touched.push(t);
             }
         }
@@ -5925,6 +5931,47 @@ mod tests {
             .exposed(s.selected, s.frame)
             .is_none_or(|d| s.doc.drawings[&d].paint.is_empty());
         assert!(empty, "one undo step");
+    }
+
+    /// Every pixel of the drawing's paint tiles, as alpha.
+    fn paint_alphas(s: &Session) -> Vec<u8> {
+        let d = s.doc.exposed(s.selected, s.frame).expect("a drawing");
+        s.doc.drawings[&d]
+            .paint
+            .iter()
+            .filter_map(|t| symphony_render::paint::tile_pixels(&s.doc, Some(t)))
+            .flat_map(|p| p.data().chunks(4).map(|c| c[3]).collect::<Vec<_>>())
+            .collect()
+    }
+
+    #[test]
+    fn pixel_art_lays_whole_hard_edged_pixels() {
+        let mut s = Session::new_scene();
+        s.doc.settings.pixel_art.on = true;
+        s.doc.settings.pixel_art.size = 8;
+        let mut st = pixel_line(&mut s);
+        // A thin diagonal line.
+        st.min_width = 1.0;
+        st.max_width = 1.0;
+        for (i, p) in st.points.iter_mut().enumerate() {
+            p.y = i as f32 * 7.0;
+        }
+        s.paint_stroke(s.selected, s.frame, st);
+        let alphas = paint_alphas(&s);
+        let painted = alphas.iter().filter(|&&a| a > 0).count();
+        assert!(painted > 0);
+        assert!(alphas.iter().all(|&a| a == 0 || a == 255), "no soft edges");
+        // Whole cells: 8 stage pixels are 16 tile pixels a side.
+        let side = (8.0 * symphony_render::paint::SCALE) as usize;
+        assert_eq!(painted % (side * side), 0, "{painted} isn't whole cells");
+        // The eraser clears whole cells too.
+        let d = s.doc.exposed(s.selected, s.frame).unwrap();
+        s.erase(d, &[([0.0, 70.0], 3.0)]);
+        s.end_gesture();
+        let alphas = paint_alphas(&s);
+        assert!(alphas.iter().all(|&a| a == 0 || a == 255));
+        let left = alphas.iter().filter(|&&a| a > 0).count();
+        assert!(left < painted && left % (side * side) == 0);
     }
 
     #[test]

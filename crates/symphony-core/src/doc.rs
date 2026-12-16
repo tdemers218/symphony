@@ -22,6 +22,9 @@ pub struct Settings {
     /// shape. Drawn in the Camera view and in exports.
     #[serde(default, skip_serializing_if = "Bars::is_off")]
     pub bars: Bars,
+    /// Pixel art: the Pixel brush lays whole, hard-edged pixels on a grid.
+    #[serde(default, skip_serializing_if = "PixelArt::is_off")]
+    pub pixel_art: PixelArt,
 }
 
 impl Default for Settings {
@@ -32,7 +35,41 @@ impl Default for Settings {
             fps: 24.0,
             length: 48,
             bars: Bars::default(),
+            pixel_art: PixelArt::default(),
         }
+    }
+}
+
+/// Pixel art on a scene: one art pixel is `size` stage pixels square, so
+/// a 1920 × 1080 scene at size 6 is 320 × 180 pixel art that still
+/// exports sharp at full size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PixelArt {
+    pub on: bool,
+    pub size: u32,
+    /// Lines lose the doubled pixels at their corners (one pixel wide).
+    pub perfect: bool,
+}
+
+impl Default for PixelArt {
+    fn default() -> Self {
+        PixelArt {
+            on: false,
+            size: 6,
+            perfect: true,
+        }
+    }
+}
+
+impl PixelArt {
+    pub fn is_off(&self) -> bool {
+        !self.on && *self == PixelArt::default()
+    }
+
+    /// The art's size in pixels for a stage `width` × `height`.
+    pub fn grid(&self, width: u32, height: u32) -> (u32, u32) {
+        let s = self.size.max(1);
+        (width.div_ceil(s), height.div_ceil(s))
     }
 }
 

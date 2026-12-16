@@ -96,6 +96,9 @@ pub fn tile_pixels(scene: &Scene, tile: Option<&PlacedImage>) -> Option<Pixmap> 
 /// Stamp `stroke` (a textured stroke) into the tiles under it, in its
 /// colour. Returns the tiles it changed, with their new pixels.
 pub fn bake(scene: &Scene, paint: &[PlacedImage], stroke: &Stroke) -> Vec<([i32; 2], Pixmap)> {
+    if scene.settings.pixel_art.on {
+        return bake_cells(scene, paint, stroke);
+    }
     let Some(tex) = stroke.texture else {
         return Vec::new();
     };
@@ -161,6 +164,193 @@ pub fn bake(scene: &Scene, paint: &[PlacedImage], stroke: &Stroke) -> Vec<([i32;
         }
     }
     out
+}
+
+/// The art pixels (cells `size` drawing units square) a line through
+/// `points` covers, one pixel wide, in order and without repeats. With
+/// `perfect`, an L-shaped corner loses its middle pixel, as pixel
+/// artists draw lines (Aseprite's pixel-perfect mode).
+pub fn line_cells(points: &[[f32; 2]], size: f32, perfect: bool) -> Vec<[i32; 2]> {
+    let cell = |p: [f32; 2]| [(p[0] / size).floor() as i32, (p[1] / size).floor() as i32];
+    let mut out: Vec<[i32; 2]> = Vec::new();
+    let push = |c: [i32; 2], out: &mut Vec<[i32; 2]>| {
+        if out.last() != Some(&c) {
+            out.push(c);
+        }
+    };
+    let Some(&first) = points.first() else {
+        return out;
+    };
+    push(cell(first), &mut out);
+    for w in points.windows(2) {
+        // Bresenham from cell to cell.
+        let (a, b) = (cell(w[0]), cell(w[1]));
+        let (dx, dy) = ((b[0] - a[0]).abs(), -(b[1] - a[1]).abs());
+        let (sx, sy) = ((b[0] - a[0]).signum(), (b[1] - a[1]).signum());
+        let (mut x, mut y, mut err) = (a[0], a[1], dx + dy);
+        loop {
+            push([x, y], &mut out);
+            if [x, y] == b {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 >= dy {
+                err += dy;
+                x += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y += sy;
+            }
+        }
+    }
+    if perfect {
+        let mut kept: Vec<[i32; 2]> = Vec::with_capacity(out.len());
+        for (i, &c) in out.iter().enumerate() {
+            if let (Some(&prev), Some(&next)) = (kept.last(), out.get(i + 1)) {
+                let touches =
+                    |p: [i32; 2], q: [i32; 2]| (p[0] - q[0]).abs() + (p[1] - q[1]).abs() == 1;
+                let diagonal = (prev[0] - next[0]).abs() == 1 && (prev[1] - next[1]).abs() == 1;
+                if diagonal && touches(prev, c) && touches(c, next) {
+                    continue;
+                }
+            }
+            kept.push(c);
+        }
+        out = kept;
+    }
+    out
+}
+
+/// A pixel-art stroke: whole cells in its colour, hard-edged, as wide as
+/// the brush in cells (at least one).
+fn bake_cells(scene: &Scene, paint: &[PlacedImage], stroke: &Stroke) -> Vec<([i32; 2], Pixmap)> {
+    let art = scene.settings.pixel_art;
+    let size = art.size.max(1) as f32;
+    let pts: Vec<[f32; 2]> = stroke.points.iter().map(|p| [p.x, p.y]).collect();
+    // As wide as the brush's widest point, in whole cells.
+    let width = stroke
+        .points
+        .iter()
+        .map(|p| stroke.point_width(p))
+        .fold(0.0f32, f32::max);
+    let n = ((width / size).round() as i32).max(1);
+    let line = line_cells(&pts, size, art.perfect && n == 1);
+    let mut cells = std::collections::BTreeSet::new();
+    let (lo, hi) = (-(n - 1) / 2, n / 2);
+    for c in line {
+        for dy in lo..=hi {
+            for dx in lo..=hi {
+                cells.insert([c[0] + dx, c[1] + dy]);
+            }
+        }
+    }
+    fill_cells(scene, paint, &cells, scene.swatch_rgba(stroke.swatch), size)
+}
+
+/// Fill `cells` (each `size` drawing units square) with a flat colour.
+fn fill_cells(
+    scene: &Scene,
+    paint: &[PlacedImage],
+    cells: &std::collections::BTreeSet<[i32; 2]>,
+    [r, g, b, alpha]: [u8; 4],
+    size: f32,
+) -> Vec<([i32; 2], Pixmap)> {
+    if cells.is_empty() {
+        return Vec::new();
+    }
+    let side = size * SCALE;
+    let span = |c: i32| {
+        (
+            (c as f32 * side).round() as i32,
+            ((c + 1) as f32 * side).round() as i32,
+        )
+    };
+    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for c in cells {
+        let (a, b) = span(c[0]);
+        let (u, v) = span(c[1]);
+        (x0, x1, y0, y1) = (x0.min(a), x1.max(b), y0.min(u), y1.max(v));
+    }
+    let a = u32::from(alpha);
+    let mut out = Vec::new();
+    for t in covered_tiles([x0, y0, x1, y1]) {
+        let existing = paint.iter().find(|p| tile_of(p) == t);
+        let Some(mut pix) = tile_pixels(scene, existing) else {
+            continue;
+        };
+        let (ox, oy) = (t[0] * TILE as i32, t[1] * TILE as i32);
+        let data = pix.data_mut();
+        let mut changed = false;
+        for c in cells {
+            let (cx0, cx1) = span(c[0]);
+            let (cy0, cy1) = span(c[1]);
+            for py in cy0.max(oy)..cy1.min(oy + TILE as i32) {
+                for px in cx0.max(ox)..cx1.min(ox + TILE as i32) {
+                    let i = (((py - oy) * TILE as i32 + (px - ox)) * 4) as usize;
+                    // Source-over at full coverage: no soft edges.
+                    let inv = 255 - a;
+                    for (k, src) in [r, g, b].into_iter().enumerate() {
+                        data[i + k] =
+                            ((u32::from(src) * a + u32::from(data[i + k]) * inv) / 255) as u8;
+                    }
+                    data[i + 3] = (a + u32::from(data[i + 3]) * inv / 255) as u8;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            out.push((t, pix));
+        }
+    }
+    out
+}
+
+/// Pixel art's eraser: clears whole cells (`size` drawing units square)
+/// whose middle the eraser covers, or the cell under it when it's smaller
+/// than one.
+pub fn erase_cells(pix: &mut Pixmap, t: [i32; 2], discs: &[([f32; 2], f32)], size: f32) -> bool {
+    let side = size * SCALE;
+    let (ox, oy) = (t[0] * TILE as i32, t[1] * TILE as i32);
+    let mut cells = std::collections::BTreeSet::new();
+    for &(c, r) in discs {
+        let (cx, cy) = ((c[0] / size).floor() as i32, (c[1] / size).floor() as i32);
+        cells.insert([cx, cy]);
+        let reach = (r / size).ceil() as i32;
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                let mid = [
+                    (cx + dx) as f32 * size + size / 2.0,
+                    (cy + dy) as f32 * size + size / 2.0,
+                ];
+                if (mid[0] - c[0]).hypot(mid[1] - c[1]) <= r {
+                    cells.insert([cx + dx, cy + dy]);
+                }
+            }
+        }
+    }
+    let data = pix.data_mut();
+    let mut changed = false;
+    for c in cells {
+        let (x0, x1) = (
+            (c[0] as f32 * side).round() as i32,
+            ((c[0] + 1) as f32 * side).round() as i32,
+        );
+        let (y0, y1) = (
+            (c[1] as f32 * side).round() as i32,
+            ((c[1] + 1) as f32 * side).round() as i32,
+        );
+        for py in y0.max(oy)..y1.min(oy + TILE as i32) {
+            for px in x0.max(ox)..x1.min(ox + TILE as i32) {
+                let i = (((py - oy) * TILE as i32 + (px - ox)) * 4) as usize;
+                if data[i + 3] != 0 {
+                    data[i..i + 4].fill(0);
+                    changed = true;
+                }
+            }
+        }
+    }
+    changed
 }
 
 /// The tiles a pixel rectangle [x0, y0, x1, y1) touches.
@@ -302,5 +492,33 @@ mod tests {
         assert_eq!(key_of(&a), key_of(&b));
         b.fill(tiny_skia::Color::WHITE);
         assert_ne!(key_of(&a), key_of(&b));
+    }
+}
+
+#[cfg(test)]
+mod pixel_art_tests {
+    use super::*;
+
+    #[test]
+    fn a_diagonal_line_steps_one_cell_at_a_time() {
+        let cells = line_cells(&[[0.5, 0.5], [30.5, 18.5]], 6.0, false);
+        assert_eq!(cells.first(), Some(&[0, 0]));
+        assert_eq!(cells.last(), Some(&[5, 3]));
+        for w in cells.windows(2) {
+            let d = ((w[1][0] - w[0][0]).abs(), (w[1][1] - w[0][1]).abs());
+            assert!(d.0 <= 1 && d.1 <= 1, "a gap between {:?}", w);
+        }
+    }
+
+    #[test]
+    fn pixel_perfect_drops_the_corner_of_an_l() {
+        // Right one, then down one: an L whose corner doubles the line.
+        let l = [[0.5, 0.5], [6.5, 0.5], [6.5, 6.5]];
+        let rough = line_cells(&l, 6.0, false);
+        assert_eq!(rough, vec![[0, 0], [1, 0], [1, 1]]);
+        let clean = line_cells(&l, 6.0, true);
+        assert_eq!(clean, vec![[0, 0], [1, 1]]);
+        // A straight run keeps every cell.
+        assert_eq!(line_cells(&[[0.5, 0.5], [18.5, 0.5]], 6.0, true).len(), 4);
     }
 }

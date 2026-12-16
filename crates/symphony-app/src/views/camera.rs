@@ -435,6 +435,46 @@ fn follow_guide(
     a.to_local.apply(on.0, on.1)
 }
 
+/// Lines between art pixels (`size` drawing units) over the canvas, faint,
+/// when a pixel is at least 6 points across on screen.
+fn paint_pixel_grid(painter: &egui::Painter, local_to_screen: Affine, rect: Rect, size: f32) {
+    let on_screen = size * scale_of(local_to_screen);
+    let Some(inv) = local_to_screen.inverse().filter(|_| on_screen >= 6.0) else {
+        return;
+    };
+    let corners = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ]
+    .map(|p| inv.apply(p.x, p.y));
+    let lo = corners
+        .iter()
+        .fold([f32::MAX; 2], |a, p| [a[0].min(p.0), a[1].min(p.1)]);
+    let hi = corners
+        .iter()
+        .fold([f32::MIN; 2], |a, p| [a[0].max(p.0), a[1].max(p.1)]);
+    let (x0, x1) = ((lo[0] / size).floor() as i64, (hi[0] / size).ceil() as i64);
+    let (y0, y1) = ((lo[1] / size).floor() as i64, (hi[1] / size).ceil() as i64);
+    if x1 - x0 > 600 || y1 - y0 > 600 {
+        return;
+    }
+    // Fainter while pixels are still small.
+    let alpha = ((on_screen - 6.0) / 18.0).clamp(0.15, 0.45);
+    let ink = EStroke::new(1.0, theme::LINE_STRONG.gamma_multiply(alpha));
+    let at = |x: f32, y: f32| to_pos(local_to_screen.apply(x, y));
+    let painter = painter.with_clip_rect(rect);
+    for i in x0..=x1 {
+        let x = i as f32 * size;
+        painter.line_segment([at(x, lo[1]), at(x, hi[1])], ink);
+    }
+    for j in y0..=y1 {
+        let y = j as f32 * size;
+        painter.line_segment([at(lo[0], y), at(hi[0], y)], ink);
+    }
+}
+
 /// A smoothed point moved onto the guide direction the line settled on:
 /// the smoother can still let out a point it took before then.
 fn onto_guide(snap: Option<&GuideSnap>, to_local: Affine, mut p: Point) -> Point {
@@ -2275,14 +2315,15 @@ pub fn ui(
                 state
                     .strokes
                     .vectors
-                    .paint_image(&painter, &s.doc, img, image_world);
+                    .paint_image(&painter, &s.doc, img, image_world, false);
             }
             // Pixel paint, over the picture and under the lines.
+            let sharp = s.doc.settings.pixel_art.on;
             for tile in &original.paint {
                 state
                     .strokes
                     .vectors
-                    .paint_image(&painter, &s.doc, *tile, image_world);
+                    .paint_image(&painter, &s.doc, *tile, image_world, sharp);
             }
             // Under a Mesh Warp: the bent copy, drawn with the warp's
             // outer transform (on the same plane).
@@ -2696,6 +2737,22 @@ pub fn ui(
         layer_world,
         navigating_now,
     );
+
+    // Pixel art: the grid of art pixels on the drawing, once they're big
+    // enough on screen to tell apart.
+    let art = s.doc.settings.pixel_art;
+    if art.on
+        && s.pixel_brush
+        && matches!(s.tool, Tool::Brush | Tool::Line | Tool::Eraser)
+        && projected_layer.is_some()
+    {
+        paint_pixel_grid(
+            &painter,
+            view.compose(layer_world),
+            rect,
+            art.size.max(1) as f32,
+        );
+    }
 
     // Pen input.
     let zoom_factor = ui.ctx().zoom_factor();

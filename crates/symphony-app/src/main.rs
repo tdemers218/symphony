@@ -1073,6 +1073,42 @@ impl SymphonyApp {
                 Ok("Pencil") => s.tool = Tool::Pencil,
                 Ok("Eraser") => s.tool = Tool::Eraser,
                 Ok("Text") => s.tool = Tool::Text,
+                // Pixel art: the Pixel brush on a size-8 grid, with a ring
+                // and a cross painted (zoom in to see the grid).
+                Ok("PixelArt") => {
+                    s.tool = Tool::Brush;
+                    s.pixel_brush = true;
+                    let texture = symphony_core::stroke::StrokeTexture {
+                        spacing: 0.1,
+                        ..Default::default()
+                    };
+                    s.brush.texture = Some(texture);
+                    s.doc.settings.pixel_art.on = true;
+                    s.doc.settings.pixel_art.size = 8;
+                    let point = |x: f32, y: f32| symphony_core::stroke::Point {
+                        x,
+                        y,
+                        pressure: 1.0,
+                        width_offset: 0.0,
+                        pen: Default::default(),
+                    };
+                    let ring: Vec<_> = (0..=48)
+                        .map(|i| {
+                            let a = i as f32 / 48.0 * std::f32::consts::TAU;
+                            point(90.0 * a.cos(), 90.0 * a.sin())
+                        })
+                        .collect();
+                    for points in [
+                        ring,
+                        vec![point(-150.0, 120.0), point(150.0, -40.0)],
+                        vec![point(-40.0, -150.0), point(10.0, 150.0)],
+                    ] {
+                        let mut st = s.new_demo_stroke(1.0);
+                        st.texture = Some(texture);
+                        st.points = points;
+                        s.paint_stroke(s.selected, s.frame, st);
+                    }
+                }
                 // A two-point guide with its handles; GuidesNew: none yet,
                 // so the types show.
                 Ok(name @ ("Guides" | "GuidesNew")) => {

@@ -205,6 +205,10 @@ pub enum Edit {
         before: crate::doc::Bars,
         after: crate::doc::Bars,
     },
+    SetPixelArt {
+        before: crate::doc::PixelArt,
+        after: crate::doc::PixelArt,
+    },
     /// The scene's sound clips, before and after.
     SetSounds {
         before: Vec<crate::doc::SoundClip>,
@@ -563,6 +567,9 @@ impl Edit {
             Edit::SetBars { before, after } => {
                 s.settings.bars = if forward { *after } else { *before };
             }
+            Edit::SetPixelArt { before, after } => {
+                s.settings.pixel_art = if forward { *after } else { *before };
+            }
             Edit::SetSounds { before, after } => {
                 s.sounds = if forward {
                     after.clone()
@@ -637,6 +644,10 @@ impl Edit {
             }
             (Edit::SetGuides { after, .. }, Edit::SetGuides { after: a2, .. }) => {
                 after.clone_from(a2);
+                true
+            }
+            (Edit::SetPixelArt { after, .. }, Edit::SetPixelArt { after: a2, .. }) => {
+                *after = *a2;
                 true
             }
             (Edit::SetCameraFov { after, .. }, Edit::SetCameraFov { after: a2, .. }) => {
