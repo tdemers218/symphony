@@ -114,10 +114,17 @@ impl<Tab> DockArea<'_, Tab> {
             )
         });
 
+        state.preview = None;
+        if hover_data.is_none() || drag_data.is_none() {
+            state.edge_hover = None;
+        }
         if let (Some(source), Some(hover)) = (drag_data, hover_data) {
             let style = self.style.as_ref().unwrap();
             state.set_drag_and_drop(source, hover, ui.ctx(), style);
             let tab_dst = self.show_drag_drop_overlay(ui, &mut state, tab_viewer);
+            if let Some(TabDestination::Node(path, crate::TabInsert::Split(edge))) = &tab_dst {
+                state.preview = Some((*path, *edge));
+            }
             if ui.input(|i| i.pointer.primary_released())
                 && let Some(destination) = tab_dst
             {
@@ -320,6 +327,9 @@ impl<Tab> DockArea<'_, Tab> {
         }
 
         let window_bounds = self.window_bounds.unwrap();
+        if drag_state.is_on_title_bar() {
+            state.edge_hover = None;
+        }
         match (style.overlay.overlay_type, drag_state.is_on_title_bar()) {
             (OverlayType::HighlightedAreas, _) | (_, true) => drag_state.resolve_traditional(
                 ui,
@@ -329,6 +339,7 @@ impl<Tab> DockArea<'_, Tab> {
                 window_bounds,
             ),
             (OverlayType::Widgets, false) => drag_state.resolve_icon_based(
+                &mut state.edge_hover,
                 ui,
                 style,
                 allowed_splits,

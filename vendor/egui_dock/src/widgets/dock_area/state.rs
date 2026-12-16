@@ -6,6 +6,9 @@ use crate::{NodePath, Style, SurfaceIndex};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct State {
+    // Symphony: preview geometry is transient and never enters the saved tree.
+    pub edge_hover: Option<(NodePath, crate::Split, f64)>,
+    pub preview: Option<(NodePath, crate::Split)>,
     pub drag_start: Option<Pos2>,
     pub last_hover_pos: Option<Pos2>,
     pub dnd: Option<DragDropState>,
@@ -25,6 +28,8 @@ impl State {
     }
 
     pub(super) fn reset_drag(&mut self) {
+        self.edge_hover = None;
+        self.preview = None;
         self.dnd = None;
         self.window_fade = None;
         self.drag_start = None;

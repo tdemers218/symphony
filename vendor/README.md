@@ -8,6 +8,9 @@ licence file. Cargo uses them through `[patch.crates-io]` in the root
 
 From crates.io. Symphony's changes, marked `// Symphony:` in the code:
 
+- `src/widgets/dock_area/` tracks a 160 ms edge hover in transient state.
+  The receiving leaf resizes its child UI for a reversible split preview.
+  Hit testing keeps the original bounds until release.
 - `src/widgets/tab_viewer.rs` and `src/widgets/dock_area/show/mod.rs`:
   `on_tab_move` reports a committed drop or Eject before the source leaf
   is removed. Symphony animates the moved view, including single-tab

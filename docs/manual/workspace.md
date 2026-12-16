@@ -119,8 +119,10 @@ Harmony. **Reset this workspace** puts it back to its preset.
 ## Arrange views
 
 - Drag a tab over another view, including when returning a floating panel.
-  Hover over an edge target to preview the half it will occupy. Release
-  there to tile the views, or use the centre target or tab strip to stack them.
+  Pause near an edge and the other view makes room. Drag away to restore
+  it, or release to tile the views. For an immediate preview, point at a
+  directional docking button. Use the centre button or tab strip to stack
+  views instead.
   You can interact with the panel as soon as you release it. Turn off
   **Interface animations** in Preferences to skip the settling motion.
 - Right-click a tab for **Eject** (float it in its own window),

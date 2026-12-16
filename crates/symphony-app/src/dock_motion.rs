@@ -213,7 +213,7 @@ mod tests {
 
     #[test]
     fn redock_single_floating_panel() {
-        for split in [true, false] {
+        for (split, edge) in [(true, false), (false, false), (true, true)] {
             for animated in [true, false] {
                 let mut dock = DockState::new(vec![View::Camera]);
                 let floating = dock.add_window(vec![View::Colour]);
@@ -253,6 +253,9 @@ mod tests {
                 if split {
                     target.x += style.overlay.max_button_size + style.overlay.button_spacing;
                 }
+                if edge {
+                    target.x = 975.;
+                }
                 let button = |pos, pressed| Event::PointerButton {
                     pos,
                     button: PointerButton::Primary,
@@ -269,7 +272,30 @@ mod tests {
                         .push(Event::PointerMoved(at.lerp(target, i as f32 / 12.)));
                     h.run_steps(1);
                 }
+                let width = |dock: &DockState<View>| {
+                    dock.leaf(dock.find_tab(&View::Camera).unwrap().node_path())
+                        .unwrap()
+                        .viewport
+                        .width()
+                };
                 h.run_steps(4);
+                if split && !edge && animated {
+                    assert!((550.0..980.0).contains(&width(&h.state().0)));
+                }
+                if edge {
+                    assert!(width(&h.state().0) > 900.);
+                    h.run_steps(20);
+                    assert!(width(&h.state().0) < 550.);
+                    h.input_mut()
+                        .events
+                        .push(Event::PointerMoved(pos2(760., 330.)));
+                    h.run_steps(20);
+                    assert!(width(&h.state().0) > 900.);
+                    h.input_mut().events.push(Event::PointerMoved(target));
+                }
+                h.run_steps(24);
+                assert_eq!(width(&h.state().0) < 550., split);
+                assert_eq!(h.state().1.moved, 0);
                 h.input_mut().events.push(button(target, false));
                 h.run_steps(2);
                 let (dock, viewer) = h.state();

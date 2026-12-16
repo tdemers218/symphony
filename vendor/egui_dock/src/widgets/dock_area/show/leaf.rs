@@ -44,6 +44,28 @@ impl<Tab> DockArea<'_, Tab> {
             return;
         }
 
+        // Symphony: reflow only the child UI. Hit testing and serialization
+        // continue to use the full leaf until the pointer is released.
+        let mut rect = rect;
+        if !collapsed && (state.drag_start.is_some() || ui.input(|i| i.pointer.primary_released())) {
+            use crate::Split;
+            let time = if state.drag_start.is_some() { ui.style().animation_time } else { 0.0 };
+            let half = rect.size() * 0.5;
+            for edge in [Split::Left, Split::Right, Split::Above, Split::Below] {
+                let target = if state.preview == Some((path, edge)) { 1.0 } else { 0.0 };
+                let t = ui.ctx().animate_value_with_time(
+                    self.id.with(("dock-room", path, edge)), target, time,
+                );
+                let t = t * t * (3.0 - 2.0 * t);
+                match edge {
+                    Split::Left => rect.min.x += half.x * t,
+                    Split::Right => rect.max.x -= half.x * t,
+                    Split::Above => rect.min.y += half.y * t,
+                    Split::Below => rect.max.y -= half.y * t,
+                }
+            }
+        }
+
         let ui = &mut ui.new_child(
             UiBuilder::new()
                 .max_rect(rect)
@@ -1507,15 +1529,16 @@ impl<Tab> DockArea<'_, Tab> {
             // Use rect.contains instead of response.hovered as the dragged tab covers
             // the underlying responses.
             if state.drag_start.is_some() && rect.contains(pointer) && is_dragged_valid {
-                let on_title_bar = tabbar_rect.contains(pointer);
+                let strip = Rect::from_min_size(rect.min, vec2(rect.width(), tabbar_rect.height()));
+                let on_title_bar = strip.contains(pointer);
                 let (dst, tab) = {
-                    match self.tab_hover_rect {
+                    match self.tab_hover_rect.filter(|_| on_title_bar) {
                         Some((rect, tab_index)) => {
                             (TreeComponent::Tab((path, tab_index).into()), Some(rect))
                         }
                         None => (
                             TreeComponent::Node(path),
-                            on_title_bar.then_some(tabbar_rect),
+                            on_title_bar.then_some(strip),
                         ),
                     }
                 };

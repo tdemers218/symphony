@@ -205,6 +205,7 @@ impl DragDropState {
 
     pub(super) fn resolve_icon_based(
         &mut self,
+        edge_hover: &mut Option<(crate::NodePath, Split, f64)>,
         ui: &Ui,
         style: &Style,
         allowed_splits: AllowedSplits,
@@ -268,6 +269,41 @@ impl DragDropState {
                     {
                         destination = Some(TabDestination::Node(path, TabInsert::Split(split)))
                     }
+                }
+            }
+        }
+        // Symphony: pausing at the physical edge is equivalent to aiming at
+        // its split button. Keep the hit area fixed as the contents slide.
+        let previous = edge_hover.take();
+        let r = self.hover.rect;
+        if !hovering_buttons && r.contains(pointer)
+            && let TreeComponent::Node(path) = self.hover.dst
+            && self.drag.src.node_address() != self.hover.dst.node_address()
+        {
+            let x = (r.width() * 0.18).min(64.0);
+            let y = (r.height() * 0.18).min(64.0);
+            let nearest = [
+                (Split::Left, pointer.x - r.left(), x),
+                (Split::Right, r.right() - pointer.x, x),
+                (Split::Above, pointer.y - r.top(), y + style.tab_bar.height),
+                (Split::Below, r.bottom() - pointer.y, y),
+            ].into_iter().filter(|(edge, distance, limit)| {
+                distance <= limit && match allowed_splits {
+                    AllowedSplits::None => false,
+                    AllowedSplits::TopBottomOnly => edge.is_top_bottom(),
+                    AllowedSplits::LeftRightOnly => edge.is_left_right(),
+                    AllowedSplits::All => true,
+                }
+            }).min_by(|a,b| a.1.total_cmp(&b.1));
+            if let Some((edge, _, _)) = nearest {
+                let now = ui.input(|i| i.time);
+                let since = previous.filter(|&(p,e,_)| p == path && e == edge)
+                    .map_or(now, |(_,_,t)| t);
+                *edge_hover = Some((path, edge, since));
+                if now - since >= 0.16 {
+                    destination = Some(TabDestination::Node(path, TabInsert::Split(edge)));
+                } else {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(0.16 - (now - since)));
                 }
             }
         }
