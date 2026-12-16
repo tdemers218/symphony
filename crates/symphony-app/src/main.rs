@@ -3209,7 +3209,12 @@ impl SymphonyApp {
                     if ws != self.workspace {
                         self.switch_workspace(ws);
                     }
-                    if ui.available_width() >= 164. {
+                    if symphony_ui::adaptive::past(
+                        ui.ctx(),
+                        egui::Id::unique("workspace-caption"),
+                        ui.available_width(),
+                        164.,
+                    ) {
                         ui.colored_label(theme::TEXT_SECONDARY, "Workspace");
                     }
                     let space = ui
@@ -7439,11 +7444,19 @@ impl SymphonyApp {
         layout.translations.tab_context_menu.close_button = "Remove".into();
         self.hovered_view = None;
         let perf_dock = std::time::Instant::now();
-        let compact_properties = layout.iter_leaves().any(|(_, leaf)| {
-            leaf.tabs.contains(&View::ToolProperties)
-                && leaf.tabs.contains(&View::LayerProperties)
-                && !leaf.tabs.contains(&View::Node)
-                && leaf.rect().width() < 256.
+        // Tool and Node Properties sharing a narrow leaf shorten their tab
+        // names; the change holds near its width (adaptive::past).
+        let shared = layout
+            .iter_leaves()
+            .filter(|(_, leaf)| {
+                leaf.tabs.contains(&View::ToolProperties)
+                    && leaf.tabs.contains(&View::LayerProperties)
+                    && !leaf.tabs.contains(&View::Node)
+            })
+            .map(|(_, leaf)| leaf.rect().width())
+            .reduce(f32::min);
+        let compact_properties = shared.is_some_and(|width| {
+            !symphony_ui::adaptive::past(&ctx, egui::Id::unique("compact-properties"), width, 256.)
         });
         let mut viewer = Viewer {
             compact_properties,

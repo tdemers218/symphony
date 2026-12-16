@@ -148,10 +148,28 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
         .inner_margin(egui::Margin::same(INSET))
         .show(ui, |ui| {
             let fit = Fit::of(ui);
-            if fit == Fit::Wide || (ui.available_width() >= 435. && ui.available_height() < 310.) {
+            // Breakpoints that hold near their edge, and a cross-fade
+            // when the arrangement changes.
+            let past = |what: &str, value: f32, at: f32| {
+                symphony_ui::adaptive::past(
+                    ui.ctx(),
+                    ui.make_persistent_id(("lab", what)),
+                    value,
+                    at,
+                )
+            };
+            let beside = fit == Fit::Wide
+                || (past("beside", ui.available_width(), 435.)
+                    && !past("tall", ui.available_height(), 310.));
+            let three = past("three", ui.available_width(), 1000.0);
+            symphony_ui::adaptive::fade_on_change(
+                ui,
+                ui.make_persistent_id("lab-layout"),
+                u64::from(beside) * 2 + u64::from(three),
+            );
+            if beside {
                 // The picture beside everything else; very wide, the
                 // settings get a column of their own.
-                let three = ui.available_width() >= 1000.0;
                 let side_width = if three {
                     640.0
                 } else if fit == Fit::Wide {

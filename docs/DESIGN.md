@@ -606,27 +606,33 @@ and animation state.
   a drag, acknowledge a valid connection, and settle when it snaps
   into place. Tabs, toggles, and docking targets can respond just as
   deliberately. Keep motion close to the interaction and let it settle
-  when the action ends. Brief transitions last 240 ms or less.
+  when the action ends. Brief transitions move most of the way within
+  240 ms. Things that move or change size ride springs, as on iOS: a
+  spring keeps its speed when its target changes mid-flight, so a
+  reversal turns round instead of stopping dead, and it comes to rest
+  gently (within about half a second) instead of at a fixed end.
 - **D9.4 One motion per kind of action** (`symphony_ui::motion`), never
   written ad hoc, so the same action always moves the same way:
   - **Appear** (140 ms, ease-out): something opening. A plain fade: it
     doesn't grow, rise or slide.
   - **Dismiss** (110 ms, ease-in): something closing, the reverse of Appear,
     and quicker.
-  - **Expand** (180 ms, ease-out): something changing size, like a list
+  - **Expand** (spring, no bounce): something changing size, like a list
     gaining results or a panel growing.
-  - **Select** (150 ms, ease-in-out): a selection or state changing, like
+  - **Select** (snappy spring, barely a bounce): a selection or state changing, like
     tabs and toggles. Colours blend. The highlight itself slides only on
     window tabs and on switches of two or three choices (Vector / Textured
     Vector / Pixel). With four or more, or in tool strips and lists, it
     moves at once.
-  - **Settle** (220 ms, ease-out with a slight overshoot): something landing
+  - **Settle** (spring with a small overshoot): something landing
     in place, like a docked view, a snapped divider or a dropped item.
-  - **Reflow** (240 ms, a critically damped spring, no overshoot): a layout
+  - **Reflow** (a smooth spring, no overshoot): a layout
     rearranging for its room (Tristan, 2026-12-16: "smooth and buttery
     like iOS"). A row's control glides from beside its label to under it,
     two columns slide into one, and a bar that folds into a menu fades into
-    its new shape. Breakpoints hold until the width is 12 px past them
+    its new shape. A view changes layout as one, like an iPhone changing
+    size class, not section by section, and moving blocks keep the layout
+    they end in, so text doesn't rewrap as it travels. Breakpoints hold until the width is 12 px past them
     (`adaptive::HYSTERESIS`), so a scrollbar coming and going can't make a
     layout flicker. Views draw inside `adaptive::scope`; new adaptive
     layouts use `Fit::of`, `adaptive::wider`/`past`, `adaptive::columns`

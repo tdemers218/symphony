@@ -278,8 +278,13 @@ pub fn choice<T: PartialEq + Copy>(
                     + 18.0
             })
             .sum();
-        let stacked = needed > ui.available_width();
-        widgets::segmented(ui, ("form-choice", label), current, options, stacked)
+        // Stacking holds near the point where it changes, and the choices
+        // cross-fade into their new arrangement.
+        let key = ui.make_persistent_id(("form-choice-stacked", label));
+        let stacked = !crate::adaptive::past(ui.ctx(), key, ui.available_width(), needed);
+        crate::adaptive::crossfade(ui, key.with("fade"), u64::from(stacked), |ui| {
+            widgets::segmented(ui, ("form-choice", label), current, options, stacked)
+        })
     })
 }
 

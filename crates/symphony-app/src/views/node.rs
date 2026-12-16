@@ -2249,7 +2249,12 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
     let mut thumbnail_budget = !s.playing && !ui.input(|i| i.pointer.any_down());
     let mut visible_selection = None;
     let stack_height = (ui.available_height() - 34.0).max(0.0);
-    let compact = stack_height < 300.;
+    let compact = !symphony_ui::adaptive::past(
+        ui.ctx(),
+        ui.make_persistent_id("layer-stack-compact"),
+        stack_height,
+        300.,
+    );
     let drawing_height = if compact { 28. } else { 42. };
     let thumb_size = if compact { 24. } else { 32. };
     egui::ScrollArea::vertical()
@@ -2722,7 +2727,7 @@ fn layer_stack(ui: &mut egui::Ui, s: &mut Session, state: &mut NodeViewState) {
     }
     if let Some(id) = target.filter(|id| Some(*id) == selected_node(s)) {
         ui.horizontal(|ui| {
-            if ui.available_width() >= 146. {
+            if symphony_ui::adaptive::wider(ui, "layer-links-inline", 146.) {
                 layer_relationships(ui, s, state, id);
             } else {
                 ui.menu_button("Links", |ui| layer_relationships(ui, s, state, id));
@@ -3242,7 +3247,7 @@ fn bone_drawings(
     let new = ui
         .horizontal_wrapped(|ui| {
             if !available.is_empty() {
-                let label = if ui.available_width() < 220.0 {
+                let label = if !symphony_ui::adaptive::wider(ui, "attach-label", 220.0) {
                     "Attach…"
                 } else {
                     "Attach drawing"

@@ -395,7 +395,9 @@ mod tests {
                     h.run_steps(1);
                     assert!(h.state().1.landing.is_none());
                 }
-                h.run_steps(24);
+                // As long as the landing's spring takes to rest, at 60 fps.
+                let frames = (Motion::Settle.seconds() * 60.0).ceil() as usize + 4;
+                h.run_steps(frames);
                 assert!(h.state().1.landing.is_none());
             }
         }

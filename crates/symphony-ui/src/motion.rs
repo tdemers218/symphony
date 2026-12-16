@@ -1,18 +1,26 @@
 //! Symphony's motion vocabulary (DESIGN §9): one named motion per kind of
 //! action, used everywhere, so the same action always moves the same way.
 //!
-//! | Motion    | For                                            | Time   | Curve          |
-//! |-----------|------------------------------------------------|--------|----------------|
-//! | `Appear`  | something opening (a fade): popups, hints      | 140 ms | ease-out cubic |
-//! | `Dismiss` | something closing                              | 110 ms | ease-in quad   |
-//! | `Expand`  | something growing or shrinking: lists, sizes   | 180 ms | ease-out quart |
-//! | `Select`  | a selection or state changing: tabs, toggles   | 150 ms | ease-in-out    |
-//! | `Settle`  | something landing in place: drops, snaps       | 220 ms | ease-out back  |
-//! | `Reflow`  | a layout rearranging for its space             | 240 ms | spring, no bounce |
+//! Things that move or change size ride springs, as on iOS: a spring keeps
+//! its speed when its target changes mid-flight (drag a panel back across a
+//! breakpoint and the layout turns round smoothly instead of stopping dead
+//! and starting again), and it eases in to rest without a fixed end time.
+//! Fades stay on short timed curves, since opacity has nothing to carry.
 //!
-//! With interface animations off (or the OS "reduce motion" setting) every
-//! motion finishes at once. Motion never delays input (D9.2): values move
-//! towards where they're going, and input acts on the final state.
+//! | Motion    | For                                          | How                          |
+//! |-----------|----------------------------------------------|------------------------------|
+//! | `Appear`  | something opening (a fade): popups, hints    | 140 ms ease-out cubic        |
+//! | `Dismiss` | something closing                            | 110 ms ease-in quad          |
+//! | `Expand`  | something growing or shrinking: lists, sizes | spring, no bounce            |
+//! | `Select`  | a selection or state changing: tabs, toggles | snappy spring, barely a bounce |
+//! | `Settle`  | something landing in place: drops, snaps     | spring with a small overshoot |
+//! | `Reflow`  | a layout rearranging for its room            | smooth spring, no bounce     |
+//!
+//! Each spring moves 90% of the way within about 240 ms (D9.1) and comes
+//! to rest gently after. With interface animations off (or the OS "reduce
+//! motion" setting) every motion finishes at once. Motion never delays
+//! input (D9.2): values move towards where they're going, and input acts
+//! on the final state.
 
 use egui::{self, Id};
 
@@ -30,37 +38,94 @@ pub enum Motion {
     Reflow,
 }
 
+/// A spring: how fast it swings (`omega`, radians per second) and how
+/// much it's held back (`damping`: 1 never overshoots, lower bounces).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spring {
+    pub omega: f32,
+    pub damping: f32,
+}
+
+impl Spring {
+    /// Offset from the target and velocity, `t` seconds after starting
+    /// `x0` away moving at `v0` (a damped harmonic oscillator, solved
+    /// exactly, so it's the same at any frame rate).
+    pub fn step(self, x0: f32, v0: f32, t: f32) -> (f32, f32) {
+        let (w, z) = (self.omega, self.damping);
+        if z >= 1.0 {
+            // Critically damped (over-damping is treated the same).
+            let b = v0 + w * x0;
+            let e = (-w * t).exp();
+            let x = (x0 + b * t) * e;
+            let v = (b - w * (x0 + b * t)) * e;
+            (x, v)
+        } else {
+            let wd = w * (1.0 - z * z).sqrt();
+            let b = (v0 + z * w * x0) / wd;
+            let e = (-z * w * t).exp();
+            let (s, c) = (wd * t).sin_cos();
+            let x = e * (x0 * c + b * s);
+            let v = e * ((b * wd - z * w * x0) * c - (x0 * wd + z * w * b) * s);
+            (x, v)
+        }
+    }
+
+    /// How long until it has all but stopped (within 0.2% of the way).
+    pub fn settle_seconds(self) -> f64 {
+        let decay = self.omega * self.damping.min(1.0);
+        let k = if self.damping >= 1.0 { 7.4 } else { 6.2 };
+        f64::from(k / decay.max(1e-3))
+    }
+}
+
 impl Motion {
+    /// The spring a moving motion rides, or `None` for a timed fade.
+    pub fn spring(self) -> Option<Spring> {
+        // 90% of the way in about 240 ms (D9.1), resting gently after.
+        match self {
+            Motion::Appear | Motion::Dismiss => None,
+            Motion::Expand => Some(Spring {
+                omega: 18.0,
+                damping: 1.0,
+            }),
+            Motion::Select => Some(Spring {
+                omega: 22.0,
+                damping: 0.86,
+            }),
+            Motion::Settle => Some(Spring {
+                omega: 17.0,
+                damping: 0.7,
+            }),
+            Motion::Reflow => Some(Spring {
+                omega: 16.5,
+                damping: 1.0,
+            }),
+        }
+    }
+
+    /// How long the motion runs, start to rest.
     pub fn seconds(self) -> f64 {
         match self {
             Motion::Appear => 0.14,
             Motion::Dismiss => 0.11,
-            Motion::Expand => 0.18,
-            Motion::Select => 0.15,
-            Motion::Settle => 0.22,
-            Motion::Reflow => 0.24,
+            _ => self.spring().map_or(0.2, Spring::settle_seconds),
         }
     }
 
-    /// Eased progress for linear time `t` in 0..=1.
+    /// Eased progress for linear time `t` in 0..=1 of `seconds`: for a
+    /// spring, its path from rest at 0 to rest at 1.
     pub fn ease(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
-        match self {
-            Motion::Appear => 1.0 - (1.0 - t).powi(3),
-            Motion::Dismiss => t * t,
-            Motion::Expand => 1.0 - (1.0 - t).powi(4),
-            Motion::Select => 0.5 - 0.5 * (std::f32::consts::PI * t).cos(),
-            Motion::Reflow => {
-                // A critically damped spring, rescaled to end exactly at 1.
-                let k = 7.0;
-                let spring = |t: f32| 1.0 - (1.0 + k * t) * (-k * t).exp();
-                spring(t) / spring(1.0)
+        match (self, self.spring()) {
+            (_, Some(spring)) => {
+                if t >= 1.0 {
+                    1.0
+                } else {
+                    1.0 - spring.step(1.0, 0.0, t * self.seconds() as f32).0
+                }
             }
-            Motion::Settle => {
-                // Ease-out with a small overshoot, so a drop lands softly.
-                let (c1, c3) = (1.2, 2.2);
-                1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)
-            }
+            (Motion::Dismiss, None) => t * t,
+            _ => 1.0 - (1.0 - t).powi(3),
         }
     }
 }
@@ -76,6 +141,42 @@ struct Track {
     to: f32,
     start: f64,
     motion: Motion,
+    /// Speed at `start` (springs carry it into a new target).
+    velocity: f32,
+}
+
+impl Track {
+    fn at_rest(at: f32, now: f64, motion: Motion) -> Track {
+        Track {
+            from: at,
+            to: at,
+            start: now,
+            motion,
+            velocity: 0.0,
+        }
+    }
+
+    /// Where it is and how fast it moves at `now`.
+    fn state(&self, now: f64) -> (f32, f32) {
+        let t = (now - self.start).max(0.0);
+        match self.motion.spring() {
+            Some(spring) => {
+                if t >= self.motion.seconds() {
+                    return (self.to, 0.0);
+                }
+                let (x, v) = spring.step(self.from - self.to, self.velocity, t as f32);
+                (self.to + x, v)
+            }
+            None => {
+                let p = (t / self.motion.seconds()) as f32;
+                (self.from + (self.to - self.from) * self.motion.ease(p), 0.0)
+            }
+        }
+    }
+
+    fn moving(&self, now: f64) -> bool {
+        now - self.start < self.motion.seconds()
+    }
 }
 
 /// Move a value towards `target` with `motion`, starting a new move from
@@ -86,34 +187,31 @@ pub fn value(ctx: &egui::Context, id: Id, target: f32, motion: Motion) -> f32 {
         return target;
     }
     let now = ctx.input(|i| i.time);
-    let current = |t: &Track| {
-        let p = ((now - t.start) / t.motion.seconds()) as f32;
-        t.from + (t.to - t.from) * t.motion.ease(p)
-    };
     let track = ctx.data_mut(|d| {
         let old = d.get_temp::<Track>(id);
         let track = match old {
             Some(t) if t.to == target => t,
-            Some(t) => Track {
-                from: current(&t),
-                to: target,
-                start: now,
-                motion,
-            },
+            // A new target: carry on from where it is, at the speed it
+            // has (springs), so turning round mid-way is smooth.
+            Some(t) => {
+                let (at, velocity) = t.state(now);
+                Track {
+                    from: at,
+                    to: target,
+                    start: now,
+                    motion,
+                    velocity,
+                }
+            }
             // First sight: start at the target (nothing to animate from).
-            None => Track {
-                from: target,
-                to: target,
-                start: now,
-                motion,
-            },
+            None => Track::at_rest(target, now, motion),
         };
         d.insert_temp(id, track);
         track
     });
-    if now - track.start < track.motion.seconds() {
+    if track.moving(now) {
         ctx.request_repaint();
-        current(&track)
+        track.state(now).0
     } else {
         track.to
     }
@@ -140,34 +238,14 @@ pub fn slide(ctx: &egui::Context, id: Id, target: egui::Rect) -> egui::Rect {
 /// not glide in from where it was before).
 pub fn jump(ctx: &egui::Context, id: Id, to: f32) {
     let now = ctx.input(|i| i.time);
-    ctx.data_mut(|d| {
-        d.insert_temp(
-            id,
-            Track {
-                from: to,
-                to,
-                start: now,
-                motion: Motion::Select,
-            },
-        )
-    });
+    ctx.data_mut(|d| d.insert_temp(id, Track::at_rest(to, now, Motion::Select)));
 }
 
 /// Start a value at `from` and move it to `to`, e.g. for something that
 /// appears: `start(ctx, id, 0.0)` the frame it opens.
 pub fn start(ctx: &egui::Context, id: Id, from: f32) {
     let now = ctx.input(|i| i.time);
-    ctx.data_mut(|d| {
-        d.insert_temp(
-            id,
-            Track {
-                from,
-                to: from,
-                start: now,
-                motion: Motion::Appear,
-            },
-        )
-    });
+    ctx.data_mut(|d| d.insert_temp(id, Track::at_rest(from, now, Motion::Appear)));
 }
 
 /// Presence of something that opens and closes: 0 hidden .. 1 shown,
@@ -240,12 +318,68 @@ mod tests {
             Motion::Expand,
             Motion::Select,
             Motion::Settle,
+            Motion::Reflow,
         ] {
             assert!(m.ease(0.0).abs() < 1e-5, "{m:?}");
             assert!((m.ease(1.0) - 1.0).abs() < 1e-5, "{m:?}");
-            assert!(m.seconds() <= 0.24, "D9.1: short");
+            // D9.1: most of the way within 240 ms; a spring rests after.
+            let at = |s: f64| m.ease((s / m.seconds()) as f32);
+            assert!(
+                at(0.24) >= 0.9 || m.seconds() <= 0.24,
+                "{m:?}: {}",
+                at(0.24)
+            );
+            assert!(m.seconds() <= 0.6, "{m:?} rests soon");
         }
-        // Settle overshoots a little before landing.
+        // Settle overshoots a little before landing; Reflow never does.
         assert!((0..100).any(|i| Motion::Settle.ease(i as f32 / 100.0) > 1.0));
+        assert!((0..100).all(|i| Motion::Reflow.ease(i as f32 / 100.0) <= 1.0));
+    }
+
+    /// A spring sent back mid-way turns round without stopping: its speed
+    /// changes smoothly, where a timed curve would restart from zero.
+    #[test]
+    fn a_spring_keeps_its_speed_when_its_target_changes() {
+        let ctx = egui::Context::default();
+        let id = Id::unique("turning");
+        let frame = |time: f64, target: f32| {
+            let input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut v = 0.0;
+            let mut out = ctx.run_ui(input, |_| {
+                v = value(&ctx, id, target, Motion::Reflow);
+            });
+            out.textures_delta.clear();
+            v
+        };
+        frame(0.0, 0.0);
+        let mut path = vec![frame(0.0, 100.0)];
+        for i in 1..=6 {
+            path.push(frame(i as f64 / 60.0, 100.0));
+        }
+        // Sent back to 0 while moving fast towards 100.
+        for i in 7..=12 {
+            path.push(frame(i as f64 / 60.0, 0.0));
+        }
+        let speeds: Vec<f32> = path.windows(2).map(|w| w[1] - w[0]).collect();
+        // No frame stands still where it turns: it keeps going up a little
+        // before coming back (momentum), and the change in speed between
+        // frames stays modest.
+        assert!(speeds[6] > 0.0, "carried on a little: {speeds:?}");
+        for w in speeds.windows(2) {
+            assert!((w[1] - w[0]).abs() < 12.0, "a jolt: {speeds:?}");
+        }
+    }
+
+    #[test]
+    fn springs_are_the_same_at_any_frame_rate() {
+        let s = Motion::Reflow.spring().unwrap();
+        let (a, _) = s.step(100.0, 0.0, 0.1);
+        // Two half steps, carrying position and speed.
+        let (x, v) = s.step(100.0, 0.0, 0.05);
+        let (b, _) = s.step(x, v, 0.05);
+        assert!((a - b).abs() < 1e-3, "{a} {b}");
     }
 }

@@ -556,7 +556,17 @@ pub fn ui(ui: &mut egui::Ui, state: &mut ManualState) {
     let Some(page) = symphony_manual::find(state.page).or_else(|| PAGES.first()) else {
         return;
     };
-    let wide = ui.available_width() >= SIDEBAR_FROM;
+    let wide = symphony_ui::adaptive::past(
+        ui.ctx(),
+        ui.make_persistent_id("manual-sidebar"),
+        ui.available_width(),
+        SIDEBAR_FROM,
+    );
+    symphony_ui::adaptive::fade_on_change(
+        ui,
+        ui.make_persistent_id("manual-layout"),
+        u64::from(wide),
+    );
 
     // Bar: back, the page menu when narrow, and the web version.
     ui.horizontal(|ui| {
@@ -569,7 +579,7 @@ pub fn ui(ui: &mut egui::Ui, state: &mut ManualState) {
         }
         if !wide {
             ui.menu_button(
-                if ui.available_width() < 330. {
+                if !symphony_ui::adaptive::wider(ui, "manual-pages-label", 330.) {
                     "Pages"
                 } else {
                     page.title()
@@ -585,7 +595,7 @@ pub fn ui(ui: &mut egui::Ui, state: &mut ManualState) {
         }
         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
             ui.hyperlink_to(
-                if ui.available_width() < 122. {
+                if !symphony_ui::adaptive::wider(ui, "manual-web-label", 122.) {
                     "Web"
                 } else {
                     "Open on the web"

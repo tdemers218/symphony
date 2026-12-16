@@ -1744,7 +1744,7 @@ fn top_toolbar(
                 } else {
                     controls(ui, false);
                 }
-                if drawing_only && ui.available_width() > 222. {
+                if drawing_only && symphony_ui::adaptive::wider(ui, "drawing-only-note", 222.) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         dense_label(ui, "Selected drawing only, without pegs");
                     });

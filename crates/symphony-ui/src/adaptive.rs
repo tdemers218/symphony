@@ -28,13 +28,29 @@ pub fn scope<R>(ui: &mut egui::Ui, id: egui::Id, add: impl FnOnce(&mut egui::Ui)
     out
 }
 
+/// How far `ui` is indented in the current scope, if it's in one.
+fn indent(ui: &egui::Ui) -> Option<(egui::Id, f32)> {
+    SCOPE
+        .with(|s| s.get())
+        .map(|(id, left)| (id, (ui.max_rect().left() - left).max(0.0)))
+}
+
 /// Where in the current scope `ui` sits, as a key for remembering a
 /// layout choice there: the view, how far it's indented, and what.
 fn scope_key(ui: &egui::Ui, what: &str) -> Option<egui::Id> {
-    SCOPE.with(|s| s.get()).map(|(id, left)| {
-        let indent = ((ui.max_rect().left() - left) / 4.0).round() as i32;
-        id.with((what, indent))
-    })
+    indent(ui).map(|(id, indent)| id.with((what, (indent / 4.0).round() as i32)))
+}
+
+/// The width a layout choice is made from. A section's small indent
+/// counts as the view's own width, so a whole view changes layout at
+/// once, as an iPhone changes size class, instead of section by section;
+/// a column further in decides for itself.
+fn deciding_width(ui: &egui::Ui) -> f32 {
+    let width = ui.available_width();
+    match indent(ui) {
+        Some((_, indent)) if indent <= 48.0 => width + indent,
+        _ => width,
+    }
 }
 
 /// Is `width` past `threshold`, remembering the answer at `key` so it only
@@ -55,7 +71,7 @@ pub fn past(ctx: &egui::Context, key: egui::Id, width: f32, threshold: f32) -> b
 /// `past`, for a breakpoint in the current scope (`what` names it).
 /// Outside a scope, a plain comparison.
 pub fn wider(ui: &egui::Ui, what: &str, threshold: f32) -> bool {
-    let width = ui.available_width();
+    let width = deciding_width(ui);
     match scope_key(ui, what) {
         Some(key) => past(ui.ctx(), key, width, threshold),
         None => width >= threshold,
@@ -68,6 +84,22 @@ pub fn reflow(ctx: &egui::Context, key: egui::Id, on: bool) -> f32 {
     motion::value(ctx, key, if on { 1.0 } else { 0.0 }, Motion::Reflow)
 }
 
+/// Draw `add` so that when its `mode` changes it cross-fades into the new
+/// layout instead of popping (a hint shortening, choices stacking). Only
+/// `add` fades; what comes after is untouched.
+pub fn crossfade<R>(
+    ui: &mut egui::Ui,
+    key: egui::Id,
+    mode: u64,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    ui.scope(|ui| {
+        fade_on_change(ui, key, mode);
+        add(ui)
+    })
+    .inner
+}
+
 /// Fade a block in as its layout changes (`mode` names the layout), for
 /// switches that can't move piece by piece: the new arrangement arrives
 /// instead of popping in. Call before drawing the block.
@@ -77,7 +109,7 @@ pub fn fade_on_change(ui: &mut egui::Ui, key: egui::Id, mode: u64) {
     if seen != Some(mode) {
         ctx.data_mut(|d| d.insert_temp(key, mode));
         if seen.is_some() {
-            motion::start(&ctx, key.with("fade"), 0.35);
+            motion::start(&ctx, key.with("fade"), 0.15);
         }
     }
     let p = motion::value(&ctx, key.with("fade"), 1.0, Motion::Reflow);
@@ -116,7 +148,7 @@ impl Fit {
     /// The fit of the space left in `ui`. Inside a `scope` it holds
     /// steady near a breakpoint (`HYSTERESIS`).
     pub fn of(ui: &egui::Ui) -> Fit {
-        let width = ui.available_width();
+        let width = deciding_width(ui);
         let (Some(compact), Some(wide)) = (scope_key(ui, "fit-compact"), scope_key(ui, "fit-wide"))
         else {
             return Fit::of_width(width);
@@ -156,48 +188,60 @@ pub fn columns<S, A, B>(
 ) -> (A, B) {
     // Between layouts, the two blocks glide from one place to the other.
     let key = ui.make_persistent_id("adaptive-columns");
-    let t = reflow(ui.ctx(), key, wide);
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(key, if wide { 1.0f32 } else { 0.0 }));
+    let t = reflow(ui.ctx(), key.with("t"), wide);
     if t > 0.0 && t < 1.0 {
         return gliding_columns(ui, key, t, left_width, state, left, right);
     }
+    // Settled: draw where the motion is, which on the frame the target
+    // changes is still the old layout.
+    let wide = t >= 1.0;
     if !wide {
         let top = ui.cursor().top();
         let a = left(ui, state);
         let mid = ui.cursor().top();
         let b = right(ui, state);
         let end = ui.cursor().top();
-        // Their heights stacked, for the glide when the view widens.
+        // Their heights stacked, for the glide when the view widens, and
+        // the space they take, for the glide to start from.
         ui.ctx()
             .data_mut(|d| d.insert_temp(key.with("heights"), [mid - top, end - mid]));
+        motion::jump(ui.ctx(), key.with("taken"), end - top);
         return (a, b);
     }
-    ui.horizontal_top(|ui| {
-        let a = ui
-            .allocate_ui_with_layout(
+    let ((a, b), heights) = ui
+        .horizontal_top(|ui| {
+            let a = ui.allocate_ui_with_layout(
                 egui::vec2(left_width, ui.available_height()),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(left_width);
                     left(ui, state)
                 },
-            )
-            .inner;
-        ui.add_space(f32::from(theme::CARD_PAD));
-        let b = ui
-            .vertical(|ui| {
+            );
+            ui.add_space(f32::from(theme::CARD_PAD));
+            let b = ui.vertical(|ui| {
                 ui.set_width(ui.available_width());
                 right(ui, state)
-            })
-            .inner;
-        (a, b)
-    })
-    .inner
+            });
+            let heights = [a.response.rect.height(), b.response.rect.height()];
+            ((a.inner, b.inner), heights)
+        })
+        .inner;
+    // Remembered for the glide when the view narrows.
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(key.with("heights"), heights));
+    motion::jump(ui.ctx(), key.with("taken"), heights[0].max(heights[1]));
+    (a, b)
 }
 
-/// `columns` part way (`t`: 0 stacked .. 1 side by side). Each block is
-/// drawn where it is on the way, at the width it has there, and the
-/// space they take moves with them. Their heights come from the frame
-/// before, so nothing jumps.
+/// `columns` part way (`t`: 0 stacked .. 1 side by side). Each block
+/// moves from one place to the other while the space they take resizes
+/// on the same spring. The second block keeps the width it ends at, so
+/// its text doesn't rewrap at every step; the first widens or narrows
+/// (a list or a colour wheel, which resize smoothly). Where they pass
+/// over each other mid-way, both dim a little, as a cross-fade.
 fn gliding_columns<S, A, B>(
     ui: &mut egui::Ui,
     key: egui::Id,
@@ -211,23 +255,33 @@ fn gliding_columns<S, A, B>(
     let heights: [f32; 2] = ctx
         .data(|d| d.get_temp(key.with("heights")))
         .unwrap_or([120.0, 120.0]);
+    let wide = ctx.data(|d| d.get_temp::<f32>(key)).unwrap_or(t) > 0.5;
     let origin = ui.cursor().min;
     let full = ui.available_width();
     let gap = f32::from(theme::CARD_PAD);
+    let column = left_width.min(full);
     let lerp = |a: f32, b: f32| a + (b - a) * t;
-    let left_w = lerp(full, left_width.min(full));
-    let right_x = lerp(0.0, left_width.min(full) + gap);
+    let left_w = lerp(full, column);
+    let right_x = lerp(0.0, column + gap);
     let right_y = lerp(heights[0], 0.0);
-    let right_w = (full - right_x).max(40.0);
+    // The width the second block ends at.
+    let right_w = if wide {
+        (full - column - gap).max(40.0)
+    } else {
+        full
+    };
     let block = |x: f32, y: f32, w: f32, h: f32| {
         egui::Rect::from_min_size(origin + egui::vec2(x, y), egui::vec2(w, h.max(1.0)))
     };
     let layout = egui::Layout::top_down(egui::Align::Min);
+    // Mid-way they overlap: dim both a touch, most at the middle.
+    let dip = 1.0 - 0.45 * (std::f32::consts::PI * t.clamp(0.0, 1.0)).sin();
     let mut a_ui = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(block(0.0, 0.0, left_w, heights[0]))
             .layout(layout),
     );
+    a_ui.multiply_opacity(dip);
     let a = left(&mut a_ui, state);
     let a_h = a_ui.min_rect().height();
     let mut b_ui = ui.new_child(
@@ -235,12 +289,15 @@ fn gliding_columns<S, A, B>(
             .max_rect(block(right_x, right_y, right_w, heights[1]))
             .layout(layout),
     );
+    b_ui.multiply_opacity(dip);
     let b = right(&mut b_ui, state);
     let b_h = b_ui.min_rect().height();
     ctx.data_mut(|d| d.insert_temp(key.with("heights"), [a_h, b_h]));
-    let taken = (right_y + b_h).max(a_h);
+    // The space below follows on the same spring, from what it was.
+    let target = if wide { a_h.max(b_h) } else { a_h + b_h };
+    let taken = motion::value(&ctx, key.with("taken"), target, Motion::Reflow);
     ui.allocate_rect(
-        egui::Rect::from_min_size(origin, egui::vec2(full, taken)),
+        egui::Rect::from_min_size(origin, egui::vec2(full, taken.max(1.0))),
         egui::Sense::hover(),
     );
     (a, b)
@@ -297,11 +354,15 @@ pub fn hint(ui: &mut egui::Ui, text: &str) -> egui::Response {
         .font(theme::dense())
         .color(theme::TEXT_SECONDARY);
     // Short ones are labels, not sentences: never cut those.
-    if Fit::of(ui) == Fit::Compact && text.chars().count() > 28 {
-        ui.add(egui::Label::new(rich).truncate())
-    } else {
-        ui.label(rich)
-    }
+    let short = Fit::of(ui) == Fit::Compact && text.chars().count() > 28;
+    let key = ui.make_persistent_id(("adaptive-hint", text));
+    crossfade(ui, key, u64::from(short), |ui| {
+        if short {
+            ui.add(egui::Label::new(rich).truncate())
+        } else {
+            ui.label(rich)
+        }
+    })
 }
 
 #[cfg(test)]
@@ -365,6 +426,84 @@ mod tests {
         for w in path.windows(2) {
             assert!(w[1].left() <= w[0].left() + 0.5, "never moves back");
         }
+    }
+
+    /// One frame of two columns in a view `width` wide: where the second
+    /// block is, and where whatever follows them starts.
+    fn columns_at(ctx: &egui::Context, width: f32, time: f64) -> (egui::Rect, f32) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 800.0),
+            )),
+            time: Some(time),
+            ..Default::default()
+        };
+        let (mut b_rect, mut below) = (egui::Rect::NOTHING, 0.0);
+        let mut out = ctx.run_ui(input, |ui| {
+            scope(ui, egui::Id::unique("test-columns"), |ui| {
+                let wide = Fit::of(ui) == Fit::Wide;
+                columns(
+                    ui,
+                    wide,
+                    220.0,
+                    &mut (),
+                    |ui, _| {
+                        ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 160.0),
+                            egui::Sense::hover(),
+                        );
+                    },
+                    |ui, _| {
+                        b_rect = ui
+                            .allocate_exact_size(
+                                egui::vec2(ui.available_width(), 90.0),
+                                egui::Sense::hover(),
+                            )
+                            .0;
+                    },
+                );
+                below = ui.cursor().top();
+            });
+        });
+        out.textures_delta.clear();
+        (b_rect, below)
+    }
+
+    #[test]
+    fn columns_glide_into_a_stack_and_the_space_below_follows() {
+        let ctx = egui::Context::default();
+        columns_at(&ctx, 700.0, 0.0);
+        let (side, _) = columns_at(&ctx, 700.0, 0.5);
+        let mut frames = Vec::new();
+        for i in 0..=40 {
+            frames.push(columns_at(&ctx, 400.0, 1.0 + i as f64 / 60.0));
+        }
+        let (stacked, below) = columns_at(&ctx, 400.0, 3.0);
+        assert!(side.left() > 200.0 && stacked.left() < 20.0);
+        assert!(stacked.top() > side.top() + 100.0, "under the first block");
+        assert!(below > 240.0, "the space below grew to hold both");
+        // Smooth: no frame jumps far, and the space below never jumps.
+        for w in frames.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            assert!(
+                (b.0.left() - a.0.left()).abs() < 60.0,
+                "{:?} -> {:?}",
+                a.0,
+                b.0
+            );
+            assert!(
+                (b.1 - a.1).abs() < 30.0,
+                "space below jumped {} -> {}",
+                a.1,
+                b.1
+            );
+        }
+        let moving = frames
+            .iter()
+            .filter(|(r, _)| r.left() > stacked.left() + 5.0 && r.left() < side.left() - 5.0)
+            .count();
+        assert!(moving >= 6, "glides over frames: {moving}");
     }
 
     #[test]
