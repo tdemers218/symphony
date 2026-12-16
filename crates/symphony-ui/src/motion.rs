@@ -8,6 +8,7 @@
 //! | `Expand`  | something growing or shrinking: lists, sizes   | 180 ms | ease-out quart |
 //! | `Select`  | a selection or state changing: tabs, toggles   | 150 ms | ease-in-out    |
 //! | `Settle`  | something landing in place: drops, snaps       | 220 ms | ease-out back  |
+//! | `Reflow`  | a layout rearranging for its space             | 240 ms | spring, no bounce |
 //!
 //! With interface animations off (or the OS "reduce motion" setting) every
 //! motion finishes at once. Motion never delays input (D9.2): values move
@@ -22,6 +23,11 @@ pub enum Motion {
     Expand,
     Select,
     Settle,
+    /// A layout rearranging for the room it has (a label moving above its
+    /// control, columns stacking): a critically damped spring, quick to
+    /// leave and gentle to arrive, as iOS moves layouts. No overshoot, so
+    /// text never wobbles.
+    Reflow,
 }
 
 impl Motion {
@@ -32,6 +38,7 @@ impl Motion {
             Motion::Expand => 0.18,
             Motion::Select => 0.15,
             Motion::Settle => 0.22,
+            Motion::Reflow => 0.24,
         }
     }
 
@@ -43,6 +50,12 @@ impl Motion {
             Motion::Dismiss => t * t,
             Motion::Expand => 1.0 - (1.0 - t).powi(4),
             Motion::Select => 0.5 - 0.5 * (std::f32::consts::PI * t).cos(),
+            Motion::Reflow => {
+                // A critically damped spring, rescaled to end exactly at 1.
+                let k = 7.0;
+                let spring = |t: f32| 1.0 - (1.0 + k * t) * (-k * t).exp();
+                spring(t) / spring(1.0)
+            }
             Motion::Settle => {
                 // Ease-out with a small overshoot, so a drop lands softly.
                 let (c1, c3) = (1.2, 2.2);

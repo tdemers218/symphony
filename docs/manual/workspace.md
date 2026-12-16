@@ -131,6 +131,12 @@ Harmony. **Reset this workspace** puts it back to its preset.
   views instead.
   You can interact with the panel as soon as you release it. Turn off
   **Interface animations** in Preferences to skip the settling motion.
+- Views rearrange for the room they have: in a narrow view a setting's
+  label sits above its control, two columns become one, and the Camera
+  bar folds its controls into **View…** and **More…**. Resize a view and
+  its layout glides into the new arrangement instead of jumping. Near the
+  point where it changes, it holds steady, so it never flickers while you
+  drag. **Interface animations** off makes the changes immediate.
 - Right-click a tab for **Eject** (float it in its own window),
   **Remove**, or **Add Tab**. Right-click empty space in a tab strip to add
   a view there.

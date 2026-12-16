@@ -1713,13 +1713,33 @@ fn top_toolbar(
                         }
                     };
                     let display_room = if drawing_only { 100. } else { 285. };
-                    if !compact && ui.available_width() < display_room {
+                    let fits = symphony_ui::adaptive::past(
+                        ui.ctx(),
+                        egui::Id::unique(("camera-display-fits", drawing_only)),
+                        ui.available_width(),
+                        display_room,
+                    );
+                    if !compact && !fits {
                         ui.menu_button("More…", &mut display);
                     } else {
                         display(ui);
                     }
                 };
-                if width < onion_room + art_room + 68. {
+                // The bar folds into View… and More… at breakpoints that
+                // hold steady while near them, and fades into its new
+                // shape instead of jumping.
+                let folded = !symphony_ui::adaptive::past(
+                    ui.ctx(),
+                    egui::Id::unique(("camera-bar-fits", drawing_only)),
+                    width,
+                    onion_room + art_room + 68.,
+                );
+                symphony_ui::adaptive::fade_on_change(
+                    ui,
+                    egui::Id::unique(("camera-bar-fade", drawing_only)),
+                    u64::from(folded),
+                );
+                if folded {
                     ui.menu_button("View…", |ui| controls(ui, true));
                 } else {
                     controls(ui, false);

@@ -622,6 +622,15 @@ and animation state.
     moves at once.
   - **Settle** (220 ms, ease-out with a slight overshoot): something landing
     in place, like a docked view, a snapped divider or a dropped item.
+  - **Reflow** (240 ms, a critically damped spring, no overshoot): a layout
+    rearranging for its room (Tristan, 2026-12-16: "smooth and buttery
+    like iOS"). A row's control glides from beside its label to under it,
+    two columns slide into one, and a bar that folds into a menu fades into
+    its new shape. Breakpoints hold until the width is 12 px past them
+    (`adaptive::HYSTERESIS`), so a scrollbar coming and going can't make a
+    layout flicker. Views draw inside `adaptive::scope`; new adaptive
+    layouts use `Fit::of`, `adaptive::wider`/`past`, `adaptive::columns`
+    and `adaptive::fade_on_change` instead of comparing widths directly.
 - **D9.2 Motion never delays input.** An animation in progress never
   holds back a click or a stroke.
 - **D9.3 Make interface motion optional.** Respect Preferences →

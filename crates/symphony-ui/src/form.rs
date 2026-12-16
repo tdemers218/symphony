@@ -106,6 +106,55 @@ pub fn row<R>(
     labelled_row(ui, label, help, |ui, _| control(ui))
 }
 
+/// A row between its two layouts (`t`: 0 label beside .. 1 label above).
+/// The label stays where it is; the control moves from the label's right
+/// to below it, at the width it has on the way. Its height comes from the
+/// frame before.
+fn gliding_row<R>(
+    ui: &mut egui::Ui,
+    text: egui::RichText,
+    tip: &str,
+    t: f32,
+    control: impl FnOnce(&mut egui::Ui, egui::Id) -> R,
+) -> R {
+    let origin = ui.cursor().min;
+    let full = ui.available_width();
+    let row_h = 22.0;
+    let key = ui.make_persistent_id(("row-height", tip));
+    let height: f32 = ui.data(|d| d.get_temp(key)).unwrap_or(row_h);
+    let beside = LABEL_WIDTH + ui.spacing().item_spacing.x;
+    let x = beside * (1.0 - t);
+    let y = (row_h + 2.0) * t;
+    let label_rect = egui::Rect::from_min_size(origin, egui::vec2(LABEL_WIDTH.min(full), row_h));
+    let id = ui
+        .put(
+            label_rect,
+            egui::Label::new(text)
+                .truncate()
+                .sense(egui::Sense::hover()),
+        )
+        .on_hover_text(tip)
+        .id;
+    let rect = egui::Rect::from_min_size(
+        origin + egui::vec2(x, y),
+        egui::vec2((full - x).max(40.0), height.max(row_h)),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true)),
+    );
+    let out = control(&mut child, id);
+    let used = child.min_rect().height().max(1.0);
+    ui.data_mut(|d| d.insert_temp(key, used));
+    let taken = (y + used).max(row_h) + 2.0 * t;
+    ui.allocate_rect(
+        egui::Rect::from_min_size(origin, egui::vec2(full, taken)),
+        egui::Sense::hover(),
+    );
+    out
+}
+
 /// [`row`], also handing the control the label's id, so a control without
 /// its own words can be named by it for screen readers (`labelled_by`).
 pub fn labelled_row<R>(
@@ -116,7 +165,13 @@ pub fn labelled_row<R>(
 ) -> R {
     let text = egui::RichText::new(label).color(theme::TEXT_SECONDARY);
     let tip = help.unwrap_or(label);
-    if Fit::of(ui) == Fit::Compact {
+    // Part way between beside and above: the control glides under its
+    // label (or back beside it) as the panel narrows or widens.
+    let t = Fit::compactness(ui);
+    if t > 0.0 && t < 1.0 {
+        return gliding_row(ui, text, tip, t, control);
+    }
+    if t >= 1.0 {
         let id = ui
             .add(egui::Label::new(text).sense(egui::Sense::hover()))
             .on_hover_text(tip)
@@ -236,11 +291,9 @@ pub fn toggle(
     label: &str,
     help: Option<&str>,
 ) -> egui::Response {
-    let indent = if Fit::of(ui) == Fit::Compact {
-        0.0
-    } else {
-        LABEL_WIDTH + ui.spacing().item_spacing.x
-    };
+    // Under the controls' column, gliding to the edge as the panel
+    // becomes compact.
+    let indent = (LABEL_WIDTH + ui.spacing().item_spacing.x) * (1.0 - Fit::compactness(ui));
     ui.horizontal(|ui| {
         ui.add_space(indent);
         let r = widgets::checkbox(ui, value, label);
@@ -255,11 +308,9 @@ pub fn toggle(
 /// Buttons that act on what the panel edits, on one row lined up with the
 /// controls (D3.25).
 pub fn actions<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let indent = if Fit::of(ui) == Fit::Compact {
-        0.0
-    } else {
-        LABEL_WIDTH + ui.spacing().item_spacing.x
-    };
+    // Under the controls' column, gliding to the edge as the panel
+    // becomes compact.
+    let indent = (LABEL_WIDTH + ui.spacing().item_spacing.x) * (1.0 - Fit::compactness(ui));
     ui.horizontal_wrapped(|ui| {
         ui.add_space(indent);
         add(ui)

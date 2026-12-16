@@ -1574,7 +1574,7 @@ pub fn colour(ui: &mut egui::Ui, s: &mut Session) {
         if form::header(ui, &s.doc.palette.name, true) {
             s.manual_request = Some(("colour", Some(symphony_manual::anchor("The palette"))));
         }
-        let compact = ui.available_width() < 178.;
+        let compact = !symphony_ui::adaptive::wider(ui, "palette-short-label", 178.);
         let mode_label = if compact { "Grid" } else { "Swatches" };
         ui.horizontal_wrapped(|ui| {
             widgets::segmented(
@@ -1604,14 +1604,25 @@ pub fn colour(ui: &mut egui::Ui, s: &mut Session) {
         // With room, the current colour's editor sits in the view: beside
         // the colours when wide, above them when tall. Narrow and short,
         // the chips open it as a popup.
+        // Each choice holds near its breakpoint (adaptive::past), and moving
+        // between them glides (columns) or fades (to and from the popup).
         let (width, height) = (ui.available_width(), ui.available_height());
-        let fit = symphony_ui::adaptive::Fit::of_width(width);
+        let fit = symphony_ui::adaptive::Fit::of(ui);
+        let past = |what: &str, value: f32, at: f32| {
+            let key = ui.make_persistent_id(("colour-layout", what));
+            symphony_ui::adaptive::past(ui.ctx(), key, value, at)
+        };
         let wide = fit == symphony_ui::adaptive::Fit::Wide;
         // Beside the colours it needs the height of its picker and a few
         // rows; above them, room for the list too.
-        let wide = wide && height >= 400.0;
-        let tall = height >= 620.0 && fit == symphony_ui::adaptive::Fit::Regular;
+        let wide = wide && past("wide-height", height, 400.0);
+        let tall = past("tall-height", height, 620.0) && fit == symphony_ui::adaptive::Fit::Regular;
         let inline = wide || tall;
+        symphony_ui::adaptive::fade_on_change(
+            ui,
+            ui.make_persistent_id("colour-layout-fade"),
+            u64::from(inline),
+        );
         let list = |ui: &mut egui::Ui, s: &mut Session| {
             egui::ScrollArea::vertical()
                 .id_salt("colour-list")
@@ -1627,7 +1638,9 @@ pub fn colour(ui: &mut egui::Ui, s: &mut Session) {
                     }
                 });
         };
-        if wide {
+        if inline {
+            // Beside the colours when wide, above them when tall: one
+            // layout that glides between the two.
             let editor = if width >= 900.0 {
                 540.0
             } else {
@@ -1635,23 +1648,24 @@ pub fn colour(ui: &mut egui::Ui, s: &mut Session) {
             };
             symphony_ui::adaptive::columns(
                 ui,
-                true,
+                wide,
                 editor,
                 s,
                 |ui, s| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("colour-editor")
-                        .show(ui, |ui| inline_editor(ui, s, editor - 8.0));
+                    let room = ui.available_width() - 8.0;
+                    let scroll = egui::ScrollArea::vertical().id_salt("colour-editor");
+                    let scroll = if wide {
+                        scroll
+                    } else {
+                        scroll.max_height(height * 0.6)
+                    };
+                    scroll.show(ui, |ui| inline_editor(ui, s, room));
+                    if !wide {
+                        ui.separator();
+                    }
                 },
                 |ui, s| list(ui, s),
             );
-        } else if tall {
-            egui::ScrollArea::vertical()
-                .id_salt("colour-editor")
-                .max_height(height * 0.6)
-                .show(ui, |ui| inline_editor(ui, s, width - 8.0));
-            ui.separator();
-            list(ui, s);
         } else {
             list(ui, s);
         }

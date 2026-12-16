@@ -6451,7 +6451,12 @@ impl egui_dock::TabViewer for Viewer<'_> {
         if opacity < 1.0 {
             ui.multiply_opacity(opacity);
         }
-        dock_motion::body(ui, self.workspace, *tab, |ui| self.view(ui, *tab));
+        // One adaptive scope per view: its layout holds steady near a
+        // breakpoint and reflows smoothly across it.
+        let scope = egui::Id::unique(("adaptive-view", *tab));
+        symphony_ui::adaptive::scope(ui, scope, |ui| {
+            dock_motion::body(ui, self.workspace, *tab, |ui| self.view(ui, *tab))
+        });
     }
 
     /// Only views in a floating window get a ×: a window has no title bar
