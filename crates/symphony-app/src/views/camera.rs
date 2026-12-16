@@ -175,7 +175,7 @@ struct Active {
     stroke: Stroke,
     spray_clock: Option<f64>,
     lasso: bool,
-    lasso_mesh: Option<symphony_vector::Mesh>,
+    lasso_parts: Vec<(symphony_vector::shape::Shape, symphony_vector::Mesh)>,
     walls: Option<symphony_vector::shape::ColourWalls>,
     clipped_points: usize,
     blocked: bool,
@@ -194,20 +194,57 @@ struct Active {
     echoes: Vec<Affine>,
 }
 impl Active {
+    // A freehand loop can cross itself, double back along a bridge to a
+    // hole, or enclose disconnected islands. Earcut expects one simple
+    // exterior and its holes. Resolve parity once per batch before meshing.
+    fn resolve_lasso(&mut self) {
+        if self.clipped_points == self.stroke.points.len() {
+            return;
+        }
+        self.clipped_points = self.stroke.points.len();
+        self.lasso_parts.clear();
+        let mut path: Vec<_> = self.stroke.points.iter().map(|p| [p.x, p.y]).collect();
+        path.dedup();
+        if path.len() < 3 || path.iter().flatten().any(|v| !v.is_finite()) {
+            return;
+        }
+        for shape in symphony_vector::shape::from_polygons(vec![path], true) {
+            let mesh = symphony_vector::fill::fill_mesh(&shape, Affine::IDENTITY);
+            if !mesh.indices.is_empty() {
+                self.lasso_parts.push((shape, mesh));
+            }
+        }
+    }
+
+    fn commit_lasso(mut self, s: &mut Session) {
+        self.resolve_lasso();
+        let Some(&sample) = self.stroke.points.first() else {
+            return;
+        };
+        let mut parts = Vec::new();
+        self.stroke.texture = None;
+        self.stroke.points = Vec::new();
+        for (shape, _) in self.lasso_parts {
+            let mut part = self.stroke.clone();
+            if !parts.is_empty() {
+                part.id = s.doc.ids.fresh();
+            }
+            part.points = shape[0]
+                .iter()
+                .map(|&[x, y]| Point { x, y, ..sample })
+                .collect();
+            part.shape = shape;
+            for &m in &self.echoes {
+                parts.push(echoed(&part, m, s.doc.ids.fresh()));
+            }
+            parts.push(part);
+        }
+        s.commit_strokes(self.layer, self.frame, parts);
+    }
+
     /// One clip per new batch of samples. On lift the simplified path can
     /// change without changing its length, so always check that final path.
     fn clip_colour(&mut self, s: &Session, finish: bool) {
-        if self.lasso {
-            if !finish && self.clipped_points == self.stroke.points.len() {
-                return;
-            }
-            self.clipped_points = self.stroke.points.len();
-            self.lasso_mesh = None;
-            self.stroke.texture = None;
-            self.stroke.shape = vec![self.stroke.points.iter().map(|p| [p.x, p.y]).collect()];
-            self.blocked = self.stroke.points.len() < 3;
-            return;
-        }
         let Some(walls) = self.walls.as_mut() else {
             return;
         };
@@ -290,10 +327,10 @@ fn echoed(stroke: &Stroke, m: Affine, id: Id) -> Stroke {
 /// Commit a finished line and the copies its guides make of it: vector
 /// lines in one undo step, pixel lines painted one by one.
 fn commit_with_echoes(s: &mut Session, state: &mut CanvasState, mut a: Active) {
-    if a.lasso && a.stroke.points.len() < 3 {
-        return;
+    if a.lasso {
+        return a.commit_lasso(s);
     }
-    let pixel = !a.lasso && pixel_stroke(s, &a.stroke);
+    let pixel = pixel_stroke(s, &a.stroke);
     let mut strokes = Vec::with_capacity(1 + a.echoes.len());
     // A reflected line may meet completely different ink. Transform the
     // original path, never the mask that was built for the first side.
@@ -2704,15 +2741,12 @@ pub fn ui(
         let Some(back) = a.to_local.inverse() else {
             return;
         };
-        a.clip_colour(s, false);
+        a.resolve_lasso();
         let transform = view.compose(back);
         let ink = colour(s, a.stroke.swatch);
         let mut shapes = Vec::new();
-        let mesh = a.lasso_mesh.get_or_insert_with(|| {
-            symphony_vector::fill::fill_mesh(&a.stroke.shape, Affine::IDENTITY)
-        });
         for m in std::iter::once(transform).chain(a.echoes.iter().map(|e| transform.compose(*e))) {
-            if mesh.indices.is_empty() {
+            if a.lasso_parts.is_empty() && a.stroke.points.len() < 3 {
                 let pts = a
                     .stroke
                     .points
@@ -2720,7 +2754,8 @@ pub fn ui(
                     .map(|p| to_pos(m.apply(p.x, p.y)))
                     .collect();
                 shapes.push(egui::Shape::line(pts, EStroke::new(1., ink)));
-            } else {
+            }
+            for (_, mesh) in &a.lasso_parts {
                 let mut fill = egui::Mesh::default();
                 for &[x, y] in &mesh.vertices {
                     fill.colored_vertex(to_pos(m.apply(x, y)), ink);
@@ -3037,7 +3072,7 @@ pub fn ui(
                     let k = size_unit(s, px) / scale_of(layer_world).max(1e-6);
                     state.active = Some(Active {
                         spray_clock: None,
-                        lasso_mesh: None,
+                        lasso_parts: Vec::new(),
                         lasso: s.lasso_fill && s.tool == Tool::Brush,
                         walls: (s.colour_inside_lines
                             && !(s.lasso_fill && s.tool == Tool::Brush)
@@ -3219,7 +3254,8 @@ pub fn ui(
                     // Keep only the points that matter (Stroke detail): the
                     // tolerance is in screen pixels, so it means the same at
                     // any zoom, and the line is drawn as a curve through them.
-                    if a.stroke.kind != StrokeKind::Invisible
+                    if !a.lasso
+                        && a.stroke.kind != StrokeKind::Invisible
                         && a.stroke
                             .texture
                             .is_none_or(|t| t.medium != symphony_core::stroke::Medium::Airbrush)

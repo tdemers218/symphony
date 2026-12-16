@@ -275,6 +275,106 @@ fn lasso_fills_on_the_move_event_before_lift() {
 }
 
 #[test]
+fn lasso_fill_hole_and_crossings() {
+    let mut h = rig();
+    let s = &mut h.state_mut().s;
+    s.tool = Tool::Brush;
+    s.lasso_fill = true;
+    s.brush.smoothing = 0.;
+    let outer = [
+        (-100., -100.),
+        (100., -100.),
+        (100., 100.),
+        (-100., 100.),
+        (-100., -100.),
+    ];
+    let inner = [
+        (-40., -40.),
+        (40., -40.),
+        (40., 40.),
+        (-40., 40.),
+        (-40., -40.),
+    ];
+    let path = [outer.as_slice(), inner.as_slice(), &outer[..1]].concat();
+    for (i, &(x, y)) in path.iter().enumerate() {
+        let p = h.state().canvas.to_screen(x, y);
+        h.input_mut().events.push(egui::Event::PointerMoved(p));
+        h.state_mut().samples.push(sample(
+            p,
+            if i == 0 { Phase::Down } else { Phase::Move },
+            1.,
+            PenTool::Pen,
+        ));
+        h.step();
+    }
+    // Check actual preview triangles, not just the shape's hit test.
+    let canvas = &h.state().canvas;
+    let size = canvas.to_screen(100., 100.) - canvas.to_screen(-100., -100.);
+    let expected = size.x * size.y * (1. - 0.4 * 0.4);
+    assert!(h.output().shapes.iter().any(|item| {
+        let egui::Shape::Vec(parts) = &item.shape else {
+            return false;
+        };
+        parts.iter().any(|part| {
+            let egui::Shape::Mesh(mesh) = part else {
+                return false;
+            };
+            let area: f32 = mesh
+                .indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|tri| {
+                    let [a, b, c] = tri.map(|i| mesh.vertices[i as usize].pos);
+                    ((b - a).rot90().dot(c - a)).abs() * 0.5
+                })
+                .sum();
+            (area - expected).abs() < 0.1
+        })
+    }));
+    let end = canvas.to_screen(-100., -100.);
+    h.state_mut()
+        .samples
+        .push(sample(end, Phase::Up, 1., PenTool::Pen));
+    h.step();
+    let st = strokes(&h, 0);
+    assert_eq!(st.len(), 1);
+    assert_eq!(st[0].shape.len(), 2, "the inner loop must be a hole");
+    assert!(!symphony_vector::hits(&st[0], 0., 0., 0.1));
+    assert!(symphony_vector::hits(&st[0], 75., 0., 0.1));
+    let project = std::env::temp_dir().join(format!("lasso-hole-{}.symphony", std::process::id()));
+    symphony_io::save(&h.state().s.doc, &project).unwrap();
+    let reopened = symphony_io::open(&project).unwrap();
+    std::fs::remove_dir_all(project).unwrap();
+    let image = symphony_render::render_camera(&reopened, 1, 192, 108, None).unwrap();
+    let alpha = |x: usize| image.data()[(54 * 192 + x) * 4 + 3];
+    assert_eq!(alpha(96), 0);
+    assert!(alpha(103) > 0);
+    h.state_mut().s.undo();
+    drag(
+        &mut h,
+        &[(-90., -90.), (90., 90.), (-90., 90.), (90., -90.)],
+        1.,
+        PenTool::Pen,
+    );
+    let lobes = strokes(&h, 0);
+    assert_eq!(lobes.len(), 2);
+    assert_ne!(lobes[0].id, lobes[1].id);
+    h.state_mut().s.undo();
+    assert!(strokes(&h, 0).is_empty());
+    h.state_mut().s.redo();
+    assert_eq!(strokes(&h, 0), lobes);
+    h.state_mut().s.undo();
+    drag(
+        &mut h,
+        &[outer.as_slice(), outer.as_slice()].concat(),
+        1.,
+        PenTool::Pen,
+    );
+    assert!(strokes(&h, 0).is_empty());
+}
+
+#[test]
 fn lasso_fill_closes_a_freehand_region_and_undoes() {
     let mut h = rig();
     let s = &mut h.state_mut().s;

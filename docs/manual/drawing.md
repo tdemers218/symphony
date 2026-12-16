@@ -97,7 +97,8 @@ stores references, so keep the source images when moving computers.
 
 Open the Brush variants or search for **Lasso Fill**. Trace a silhouette.
 The area fills in the current colour as you draw, including guide copies.
-Lift the pen to keep the filled vector shape. Choose **Return to Brush** to resume painting.
+Loop inside a filled area to leave a hole. Crossing the edge again
+returns to solid colour. Lift to keep the shapes together in one undo step. Choose **Return to Brush** to resume painting.
 
 ### Airbrush, watercolour and Smear
 
