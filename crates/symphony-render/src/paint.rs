@@ -96,7 +96,8 @@ pub fn tile_pixels(scene: &Scene, tile: Option<&PlacedImage>) -> Option<Pixmap> 
 /// Stamp `stroke` (a textured stroke) into the tiles under it, in its
 /// colour. Returns the tiles it changed, with their new pixels.
 pub fn bake(scene: &Scene, paint: &[PlacedImage], stroke: &Stroke) -> Vec<([i32; 2], Pixmap)> {
-    if scene.settings.pixel_art.on {
+    use symphony_core::stroke::Medium;
+    if scene.settings.pixel_art.on && stroke.texture.is_none_or(|t| t.medium == Medium::Ink) {
         return bake_cells(scene, paint, stroke);
     }
     let Some(tex) = stroke.texture else {
@@ -115,9 +116,15 @@ pub fn bake(scene: &Scene, paint: &[PlacedImage], stroke: &Stroke) -> Vec<([i32;
     let tip = tex.tip.and_then(|k| scene.textures.get(&k));
     let grain = tex.grain.and_then(|k| scene.textures.get(&k));
     let m = Affine::scale(SCALE, SCALE);
-    let Some(cov) = symphony_vector::stamp::rasterize(stroke, &tex, tip, grain, m, clip) else {
+    let Some(mut cov) = symphony_vector::stamp::rasterize(stroke, &tex, tip, grain, m, clip) else {
         return Vec::new();
     };
+    let strength = tex.strength.clamp(0., 1.);
+    match tex.medium {
+        Medium::Smear => return smear(scene, paint, stroke, &cov, strength),
+        Medium::Wash | Medium::Bloom => wash(&mut cov, strength, tex.medium == Medium::Bloom),
+        _ => {}
+    }
     let [r, g, b, alpha] = scene.swatch_rgba(stroke.swatch);
     let tiles = covered_tiles([
         cov.x,
@@ -454,6 +461,154 @@ pub fn flush() {
             Err(_) => return,
         }
     }
+}
+
+// Water spreads through the stamped footprint. Neighbour exchange is
+// conservative before deposition and uses the whole coverage, so tile
+// edges cannot act as dams. A dry rim traps more pigment in a bloom.
+pub fn wash(c: &mut symphony_vector::stamp::Coverage, water: f32, bloom: bool) {
+    let w = c.width as usize;
+    let mut mobile = c.data.clone();
+    let mut next = mobile.clone();
+    let passes = if bloom { 8 } else { 3 };
+    for _ in 0..passes {
+        for (i, v) in mobile.iter().copied().enumerate() {
+            if c.data[i] == 0 {
+                continue;
+            }
+            let mut flux = 0.;
+            for j in [
+                i.wrapping_sub(w),
+                i + w,
+                if i % w > 0 { i - 1 } else { i },
+                if i % w + 1 < w { i + 1 } else { i },
+            ] {
+                if c.data.get(j).copied().unwrap_or(0) > 0 {
+                    flux += mobile[j] as f32 - v as f32;
+                }
+            }
+            next[i] = (v as f32 + flux * water * 0.22).round() as u8;
+        }
+        std::mem::swap(&mut mobile, &mut next);
+    }
+    for (i, d) in c.data.iter_mut().enumerate() {
+        let wet = mobile[i] as f32 / 255.;
+        let x = c.x.wrapping_add((i % w) as i32) as u32;
+        let y = c.y.wrapping_add((i / w) as i32) as u32;
+        let h = x.wrapping_mul(0x85ebca6b) ^ y.wrapping_mul(0xc2b2ae35);
+        let paper = (h.wrapping_mul(0x7feb352d) >> 24) as f32 / 255.;
+        let rim = if bloom { 1.65 * wet * (1. - wet) } else { 0. };
+        *d = (255. * (wet * (1. - water * 0.65) + water * rim) * (1. - paper * water * 0.26)) as u8;
+    }
+}
+
+// Move premultiplied paint along successive short sections of the path.
+// A snapshot for each dab prevents read-after-write streaks. The same
+// drawing-space grid spans all touched tiles, including negative ones.
+fn smear(
+    scene: &Scene,
+    paint: &[PlacedImage],
+    stroke: &Stroke,
+    c: &symphony_vector::stamp::Coverage,
+    strength: f32,
+) -> Vec<([i32; 2], Pixmap)> {
+    if paint.is_empty() || strength <= 0. {
+        return Vec::new();
+    }
+    let w = c.width as usize;
+    let mut pixels = vec![[0u8; 4]; c.data.len()];
+    let mut tiles = Vec::new();
+    for t in covered_tiles([c.x, c.y, c.x + c.width as i32, c.y + c.height as i32]) {
+        let Some(pix) = tile_pixels(scene, paint.iter().find(|p| tile_of(p) == t)) else {
+            continue;
+        };
+        let ox = t[0] * TILE as i32 - c.x;
+        let oy = t[1] * TILE as i32 - c.y;
+        let mut used = false;
+        for y in oy.max(0)..(oy + TILE as i32).min(c.height as i32) {
+            for x in ox.max(0)..(ox + TILE as i32).min(c.width as i32) {
+                let i = y as usize * w + x as usize;
+                if c.data[i] > 0 {
+                    used = true;
+                    let j = ((y - oy) * TILE as i32 + x - ox) as usize * 4;
+                    pixels[i].copy_from_slice(&pix.data()[j..j + 4]);
+                }
+            }
+        }
+        if used {
+            tiles.push((t, pix, ox, oy));
+        }
+    }
+    let mut changes = Vec::new();
+    let Some(start) = stroke.points.first() else {
+        return vec![];
+    };
+    let mut prev = (start.x * SCALE - c.x as f32, start.y * SCALE - c.y as f32);
+    for pt in stroke.points.iter().skip(1) {
+        let end = (pt.x * SCALE - c.x as f32, pt.y * SCALE - c.y as f32);
+        let r = (stroke.point_width(pt) * SCALE * 0.5).clamp(1., 1024.);
+        let dist = (end.0 - prev.0).hypot(end.1 - prev.1);
+        if dist < 1. {
+            continue;
+        }
+        let steps = (dist / (r * 0.32).max(1.)).ceil().clamp(1., 8192.) as usize;
+        let dx = (end.0 - prev.0) / steps as f32;
+        let dy = (end.1 - prev.1) / steps as f32;
+        for _ in 0..steps {
+            prev.0 += dx;
+            prev.1 += dy;
+            for y in ((prev.1 - r) as i32).max(0)..((prev.1 + r).ceil() as i32).min(c.height as i32)
+            {
+                for x in
+                    ((prev.0 - r) as i32).max(0)..((prev.0 + r).ceil() as i32).min(c.width as i32)
+                {
+                    let i = y as usize * w + x as usize;
+                    let sx = x - dx.round() as i32;
+                    let sy = y - dy.round() as i32;
+                    if sx < 0 || sy < 0 || sx >= c.width as i32 || sy >= c.height as i32 {
+                        continue;
+                    }
+                    let j = sy as usize * w + sx as usize;
+                    if c.data[i] == 0 || c.data[j] == 0 || pixels[i] == pixels[j] {
+                        continue;
+                    }
+                    let q = ((x as f32 - prev.0).powi(2) + (y as f32 - prev.1).powi(2)) / (r * r);
+                    if q >= 1. {
+                        continue;
+                    }
+                    let f = strength * (1. - q) * c.data[i] as f32 / 255.;
+                    let out: [u8; 4] = std::array::from_fn(|k| {
+                        (pixels[i][k] as f32 * (1. - f) + pixels[j][k] as f32 * f).round() as u8
+                    });
+                    changes.push((i, out));
+                }
+            }
+            for (i, out) in changes.drain(..) {
+                pixels[i] = out;
+            }
+        }
+    }
+    let mut result = Vec::new();
+    for (t, mut pix, ox, oy) in tiles {
+        let mut dirty = false;
+        for y in oy.max(0)..(oy + TILE as i32).min(c.height as i32) {
+            for x in ox.max(0)..(ox + TILE as i32).min(c.width as i32) {
+                let i = y as usize * w + x as usize;
+                if c.data[i] == 0 {
+                    continue;
+                }
+                let j = ((y - oy) * TILE as i32 + x - ox) as usize * 4;
+                if pix.data()[j..j + 4] != pixels[i] {
+                    pix.data_mut()[j..j + 4].copy_from_slice(&pixels[i]);
+                    dirty = true
+                }
+            }
+        }
+        if dirty {
+            result.push((t, pix))
+        }
+    }
+    result
 }
 
 #[cfg(test)]

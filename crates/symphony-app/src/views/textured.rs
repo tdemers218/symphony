@@ -956,8 +956,6 @@ pub fn sample(
     ink: Color32,
 ) {
     use symphony_core::stroke::{Point, StrokeKind};
-    let ctx = painter.ctx();
-    let ppp = ctx.pixels_per_point();
     let n = 48;
     let max_width = max_width.min(rect.height() - 6.0).max(0.5);
     let min_width = min_width.min(max_width);
@@ -986,7 +984,19 @@ pub fn sample(
         texture: Some(*tex),
         shape: Vec::new(),
     };
+    sample_path(painter, rect, tex, ink, stroke);
+}
+pub(super) fn sample_path(
+    painter: &egui::Painter,
+    rect: Rect,
+    tex: &StrokeTexture,
+    ink: Color32,
+    stroke: Stroke,
+) {
+    let ctx = painter.ctx();
+    let ppp = ctx.pixels_per_point();
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    (tex.medium as u8, tex.strength.to_bits()).hash(&mut h);
     keys(&stroke, tex, Affine::scale(ppp, ppp), [0, 0, 0, 0])
         .0
         .hash(&mut h);
@@ -1030,7 +1040,7 @@ pub fn sample(
                 (rect.width() * ppp) as i32,
                 (rect.height() * ppp) as i32,
             ];
-            let c = symphony_vector::stamp::rasterize(
+            let mut c = symphony_vector::stamp::rasterize(
                 &stroke,
                 tex,
                 tip.as_deref(),
@@ -1038,6 +1048,14 @@ pub fn sample(
                 Affine::scale(ppp, ppp),
                 clip,
             )?;
+            use symphony_core::stroke::Medium;
+            if matches!(tex.medium, Medium::Wash | Medium::Bloom) {
+                symphony_render::paint::wash(
+                    &mut c,
+                    tex.strength.clamp(0., 1.),
+                    tex.medium == Medium::Bloom,
+                );
+            }
             let mut pixels = vec![Color32::TRANSPARENT; (clip[2] * clip[3]).max(0) as usize];
             for row in 0..c.height as i32 {
                 for col in 0..c.width as i32 {

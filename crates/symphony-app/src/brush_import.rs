@@ -98,6 +98,8 @@ fn settings(b: &Brush, tip: Option<u64>, grain: Option<u64>) -> BrushSettings {
         // Imported brushes are textured vector brushes, as in Harmony:
         // vector lines drawn with the original tip and grain.
         texture: Some(StrokeTexture {
+            medium: symphony_core::stroke::Medium::Ink,
+            strength: 1.,
             tip,
             grain,
             spacing: b.spacing.clamp(0.01, 10.0),
@@ -179,6 +181,40 @@ pub fn ensure_texture(scene: &mut symphony_core::doc::Scene, key: u64) {
     if let Some(t) = library_texture(key) {
         scene.textures.insert(key, (*t).clone());
     }
+}
+
+/// Import an independent greyscale stamp, paper, or node texture.
+pub fn choose_mask(tip: bool) -> Result<Option<u64>, String> {
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("Image", &["png", "jpg", "jpeg"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    let (w, h) = image::image_dimensions(&path).map_err(|e| e.to_string())?;
+    if w == 0 || h == 0 || w > 4096 || h > 4096 {
+        return Err("Choose an image up to 4096 × 4096 pixels.".into());
+    }
+    let image = image::open(path)
+        .map_err(|e| e.to_string())?
+        .to_luma_alpha8();
+    let alpha = tip && image.pixels().any(|p| p[1] != 255);
+    let mask = image::GrayImage::from_fn(w, h, |x, y| {
+        let [l, a] = image.get_pixel(x, y).0;
+        image::Luma([if alpha {
+            a
+        } else if tip {
+            255 - l
+        } else {
+            ((u32::from(l) * a as u32 + 128 * (255 - a as u32)) / 255) as u8
+        }])
+    });
+    let name = library_dir()
+        .and_then(|dir| save(&mask, &dir))
+        .ok_or("Could not store the texture.")?;
+    key_of(&name)
+        .map(Some)
+        .ok_or_else(|| "Could not read the texture key.".into())
 }
 
 /// Save a texture under a name made from its pixels, so the same tip

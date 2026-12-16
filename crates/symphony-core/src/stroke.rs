@@ -131,6 +131,10 @@ pub struct Tips {
 /// line re-samples the texture instead of stretching pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StrokeTexture {
+    #[serde(default)]
+    pub medium: Medium,
+    #[serde(default = "one")]
+    pub strength: f32,
     /// Tip image in `Scene::textures` (none = a hard round tip).
     #[serde(default)]
     pub tip: Option<u64>,
@@ -320,9 +324,21 @@ impl PressureCurve {
     }
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Medium {
+    #[default]
+    Ink,
+    Airbrush,
+    Wash,
+    Bloom,
+    Smear,
+}
+
 impl Default for StrokeTexture {
     fn default() -> Self {
         StrokeTexture {
+            medium: Medium::Ink,
+            strength: 1.,
             tip: None,
             grain: None,
             spacing: 0.1,

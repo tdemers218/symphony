@@ -387,7 +387,15 @@ fn render_display(
             }
             RenderCommand::EndEffect(effect) => {
                 let mut image = layers.pop()?;
-                effects::apply(&mut image, effect, k);
+                if let Effect::Texture {
+                    pattern: symphony_core::graph::Surface::Image(key),
+                    ..
+                } = effect
+                {
+                    effects::apply_with_texture(&mut image, effect, k, scene.textures.get(&key));
+                } else {
+                    effects::apply(&mut image, effect, k);
+                }
                 layers.last_mut()?.draw_pixmap(
                     0,
                     0,

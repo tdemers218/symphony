@@ -367,7 +367,20 @@ pub enum NodeKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Surface {
+    Image(u64),
+    Paper,
+    Linen,
+    Dots,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Effect {
+    Texture {
+        pattern: Surface,
+        mode: BlendMode,
+        amount: f32,
+        size: f32,
+    },
     Mask {
         inverted: bool,
     },
@@ -830,6 +843,22 @@ impl NodeKey {
                     mode,
                 })
             }
+            (
+                Some(Effect::Texture {
+                    pattern,
+                    mode,
+                    amount: a,
+                    size: x,
+                }),
+                Some(Effect::Texture {
+                    amount: b, size: y, ..
+                }),
+            ) => Some(Effect::Texture {
+                pattern,
+                mode,
+                amount: lerp(a, b),
+                size: lerp(x, y),
+            }),
             (Some(Effect::Grain { amount: a, seed }), Some(Effect::Grain { amount: b, .. })) => {
                 Some(Effect::Grain {
                     amount: lerp(a, b),

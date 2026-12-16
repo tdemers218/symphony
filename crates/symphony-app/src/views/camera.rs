@@ -173,6 +173,8 @@ struct Active {
     smoother: Smoother,
     min_step: f32,
     stroke: Stroke,
+    spray_clock: Option<f64>,
+    lasso: bool,
     walls: Option<symphony_vector::shape::ColourWalls>,
     clipped_points: usize,
     blocked: bool,
@@ -194,6 +196,16 @@ impl Active {
     /// One clip per new batch of samples. On lift the simplified path can
     /// change without changing its length, so always check that final path.
     fn clip_colour(&mut self, s: &Session, finish: bool) {
+        if self.lasso {
+            if !finish && self.clipped_points == self.stroke.points.len() {
+                return;
+            }
+            self.clipped_points = self.stroke.points.len();
+            self.stroke.texture = None;
+            self.stroke.shape = vec![self.stroke.points.iter().map(|p| [p.x, p.y]).collect()];
+            self.blocked = self.stroke.points.len() < 3;
+            return;
+        }
         let Some(walls) = self.walls.as_mut() else {
             return;
         };
@@ -276,7 +288,10 @@ fn echoed(stroke: &Stroke, m: Affine, id: Id) -> Stroke {
 /// Commit a finished line and the copies its guides make of it: vector
 /// lines in one undo step, pixel lines painted one by one.
 fn commit_with_echoes(s: &mut Session, state: &mut CanvasState, mut a: Active) {
-    let pixel = pixel_stroke(s, &a.stroke);
+    if a.lasso && a.stroke.points.len() < 3 {
+        return;
+    }
+    let pixel = !a.lasso && pixel_stroke(s, &a.stroke);
     let mut strokes = Vec::with_capacity(1 + a.echoes.len());
     // A reflected line may meet completely different ink. Transform the
     // original path, never the mask that was built for the first side.
@@ -2677,6 +2692,27 @@ pub fn ui(
         }
     }
     if let Some(a) = state.active.as_mut() {
+        // Deposit stationary spray at a fixed rate, independent of refresh rate.
+        if !a.lasso
+            && a.stroke
+                .texture
+                .is_some_and(|t| t.medium == symphony_core::stroke::Medium::Airbrush)
+        {
+            let now = ui.input(|i| i.time);
+            let clock = a.spray_clock.get_or_insert(now);
+            let ticks = ((now - *clock) * 30.).floor().clamp(0., 4.) as usize;
+            if ticks > 0 {
+                *clock += ticks as f64 / 30.;
+                if now - *clock > 0.2 {
+                    *clock = now;
+                }
+                if let Some(pt) = a.stroke.points.last().copied() {
+                    a.stroke.points.extend(std::iter::repeat_n(pt, ticks));
+                }
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
+        }
         a.clip_colour(s, false);
     }
     if let Some(a) = state
@@ -2708,6 +2744,18 @@ pub fn ui(
                 .find(|(l, _, _)| *l == s.selected)
                 .map_or(0.0, |(_, _, m)| symphony_core::dynamics::turn_of(*m));
             match a.stroke.texture {
+                Some(tex) if tex.medium == symphony_core::stroke::Medium::Smear => {
+                    let pts = a
+                        .stroke
+                        .points
+                        .iter()
+                        .map(|p| to_pos(m.apply(p.x, p.y)))
+                        .collect();
+                    painter.add(egui::Shape::line(
+                        pts,
+                        EStroke::new(1., Color32::from_white_alpha(130)),
+                    ));
+                }
                 // Textured: stamp only the new part each frame.
                 Some(tex) => super::textured::Live::paint(
                     &mut a.live,
@@ -2949,7 +2997,10 @@ pub fn ui(
                     // follows zoom" they are screen points instead.
                     let k = size_unit(s, px) / scale_of(layer_world).max(1e-6);
                     state.active = Some(Active {
+                        spray_clock: None,
+                        lasso: s.lasso_fill && s.tool == Tool::Brush,
                         walls: (s.colour_inside_lines
+                            && !(s.lasso_fill && s.tool == Tool::Brush)
                             && s.art == ArtLayer::ColourArt
                             && matches!(s.tool, Tool::Brush | Tool::Pencil))
                         .then(Default::default),
@@ -3128,7 +3179,11 @@ pub fn ui(
                     // Keep only the points that matter (Stroke detail): the
                     // tolerance is in screen pixels, so it means the same at
                     // any zoom, and the line is drawn as a curve through them.
-                    if a.stroke.kind != StrokeKind::Invisible {
+                    if a.stroke.kind != StrokeKind::Invisible
+                        && a.stroke
+                            .texture
+                            .is_none_or(|t| t.medium != symphony_core::stroke::Medium::Airbrush)
+                    {
                         let tolerance_px = (1.0 - s.stroke_detail).clamp(0.0, 0.9) * 3.0;
                         let local_px = a.min_step * 2.0;
                         let span = a.stroke.max_width - a.stroke.min_width;

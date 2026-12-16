@@ -576,6 +576,7 @@ pub struct Session {
     pub erase_all_art: bool,
     /// The Brush paints pixels (a pixel brush) instead of vector lines.
     pub pixel_brush: bool,
+    pub lasso_fill: bool,
     /// An eraser drag over pixel paint: each drawing's tiles as they're
     /// being erased (several, when it erases every layer).
     pixel_gestures: std::collections::BTreeMap<Id, PixelGesture>,
@@ -747,6 +748,7 @@ impl Session {
             eraser_tip: symphony_core::stroke::Tip::Round,
             erase_all_art: false,
             pixel_brush: false,
+            lasso_fill: false,
             pixel_gestures: Default::default(),
             erase_all_layers: false,
             erase_all_frames: false,
@@ -5923,6 +5925,37 @@ mod tests {
     }
 
     #[test]
+    fn wet_paint_and_smear_across_tiles() {
+        use symphony_core::stroke::Medium;
+        let mut s = Session::new_scene();
+        let mut st = pixel_line(&mut s);
+        st.texture.as_mut().unwrap().medium = Medium::Smear;
+        s.paint_stroke(s.selected, s.frame, st.clone());
+        assert_eq!(s.history.undo_len(), 0);
+        st.texture.as_mut().unwrap().medium = Medium::Wash;
+        s.paint_stroke(s.selected, s.frame, st.clone());
+        let washed = paint_alphas(&s);
+        assert!(washed.iter().any(|a| *a > 0 && *a < 255));
+        s.undo();
+        st.texture.as_mut().unwrap().medium = Medium::Bloom;
+        s.paint_stroke(s.selected, s.frame, st.clone());
+        let before = paint_alphas(&s);
+        assert_ne!(washed, before);
+        st.texture.as_mut().unwrap().medium = Medium::Smear;
+        for p in &mut st.points {
+            p.y = p.x;
+            p.x = 0.;
+        }
+        s.paint_stroke(s.selected, s.frame, st);
+        let after = paint_alphas(&s);
+        assert_ne!(after, before);
+        s.undo();
+        assert_eq!(paint_alphas(&s), before);
+        s.redo();
+        assert_eq!(paint_alphas(&s), after);
+    }
+
+    #[test]
     fn a_pixel_stroke_paints_pixels_not_a_line() {
         let mut s = Session::new_scene();
         s.doc.settings.bars.on = false;
@@ -6004,7 +6037,8 @@ mod tests {
     #[test]
     fn painted_pixels_save_and_open_with_the_project() {
         let mut s = Session::new_scene();
-        let st = pixel_line(&mut s);
+        let mut st = pixel_line(&mut s);
+        st.texture.as_mut().unwrap().medium = symphony_core::stroke::Medium::Wash;
         s.paint_stroke(s.selected, s.frame, st);
         let before = camera(&s);
         assert!(centre_alpha(&s) > 0);

@@ -545,6 +545,14 @@ mod tests {
             pixels: vec![0, 64, 128, 255],
         };
         s.textures.insert(7, good.clone());
+        use symphony_core::graph::{BlendMode, Effect, NodeKind, Surface};
+        let effect = NodeKind::Effect(Effect::Texture {
+            pattern: Surface::Image(7),
+            size: 1.5,
+            amount: 0.35,
+            mode: BlendMode::Overlay,
+        });
+        let id = s.graph.add("Texture", effect.clone());
         s.textures.insert(
             8,
             symphony_core::stroke::Texture {
@@ -555,6 +563,7 @@ mod tests {
         );
         save(&s, &path).unwrap();
         let back = open(&with_extension(&path)).unwrap();
+        assert_eq!(back.graph.node(id).unwrap().kind, effect);
         assert_eq!(back.textures.get(&7), Some(&good));
         assert!(!back.textures.contains_key(&8));
         let _ = fs::remove_dir_all(&dir);

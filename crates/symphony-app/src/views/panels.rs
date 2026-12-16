@@ -182,23 +182,111 @@ fn paint_sample(
 }
 
 fn preview(ui: &mut egui::Ui, s: &Session, b: &BrushSettings, pencil: bool, height: f32) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
-    let p = ui.painter();
+    use symphony_core::stroke::{Point, Stroke, StrokeKind};
+    let id = ui.scope_id().with(("test-brush", pencil));
+    let (mut open, mut path) = ui
+        .data_mut(|d| d.remove_temp::<(bool, Vec<Point>)>(id))
+        .unwrap_or_default();
+    let max_height = (ui.available_height() * 0.36).clamp(height, 190.);
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), if open { max_height } else { height }),
+        egui::Sense::click_and_drag(),
+    );
+    let response = response.on_hover_text(if open {
+        "Drag to replace the test stroke. Settings update this stroke."
+    } else {
+        "Click to test your brush."
+    });
+    if response.clicked() || response.drag_started() {
+        open = true;
+    }
+    if response.drag_started() {
+        path.clear();
+    }
+    if response.dragged() {
+        if let Some(pos) = response.interact_pointer_pos() {
+            let pt = rect.clamp(pos) - rect.min;
+            let pressure = ui
+                .input(|i| {
+                    i.events.iter().rev().find_map(|e| match e {
+                        egui::Event::Touch { force: Some(v), .. } => Some(*v),
+                        _ => None,
+                    })
+                })
+                .unwrap_or(1.);
+            if path.len() < 2048
+                && path
+                    .last()
+                    .is_none_or(|p| (p.x - pt.x).hypot(p.y - pt.y) > 0.6)
+            {
+                path.push(Point {
+                    x: pt.x,
+                    y: pt.y,
+                    pressure: symphony_vector::pressure_curve(pressure, s.pressure_gamma),
+                    width_offset: 0.,
+                    pen: Default::default(),
+                });
+            }
+        }
+    }
+    let p = ui.painter_at(rect);
     p.rect_filled(
         rect,
         theme::RADIUS_CONTROL as f32,
         crate::session::CanvasColours::get(s.colours.stage),
     );
     let [r, g, bl, a] = s.doc.swatch_rgba(s.swatch);
-    paint_sample(
-        p,
-        rect,
-        egui::Color32::from_rgba_unmultiplied(r, g, bl, a),
-        b,
-        s.pressure_gamma,
-        pencil,
-    );
+    let ink = egui::Color32::from_rgba_unmultiplied(r, g, bl, a);
+    if !open || path.len() < 2 {
+        paint_sample(&p, rect, ink, b, s.pressure_gamma, pencil);
+    } else {
+        let mut points = path.clone();
+        if let Some(stencil) = &b.stencil {
+            let n = (points.len() - 1) as f32;
+            for (i, pt) in points.iter_mut().enumerate() {
+                pt.pressure = stencil_at(stencil, i as f32 / n);
+            }
+        }
+        let stroke = Stroke {
+            id: Id(0),
+            art: Default::default(),
+            kind: if pencil {
+                StrokeKind::Pencil
+            } else {
+                StrokeKind::Brush
+            },
+            swatch: s.swatch,
+            min_width: b.min_width,
+            max_width: b.max_width,
+            points,
+            tips: b.tips,
+            texture: b.texture,
+            shape: Vec::new(),
+        };
+        if let Some(tex) = b.texture {
+            super::textured::sample_path(&p, rect, &tex, ink, stroke);
+        } else {
+            let mesh =
+                symphony_vector::tessellate(&stroke, symphony_core::math::Affine::IDENTITY, 0.5);
+            let mut out = egui::Mesh::default();
+            for [x, y] in mesh.vertices {
+                out.colored_vertex(rect.min + egui::vec2(x, y), ink);
+            }
+            out.indices = mesh.indices;
+            p.add(egui::Shape::mesh(out));
+        }
+    }
+    if open {
+        ui.horizontal(|ui| {
+            if ui.button("Clear").clicked() {
+                path.clear();
+            }
+            if ui.button("Done").clicked() {
+                open = false;
+            }
+        });
+    }
+    ui.data_mut(|d| d.insert_temp(id, (open, path)));
 }
 
 /// Harmony's preset list, in its Stroke View: a sample stroke and a name
@@ -214,6 +302,25 @@ fn preset_list(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, tool: 
         hint(ui, "Presets");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.menu_button("More", |ui| {
+                if let Some(saved) = current
+                    .as_ref()
+                    .and_then(|name| presets.list(tool).iter().find(|p| &p.name == name))
+                {
+                    if ui
+                        .add_enabled(
+                            saved.settings != current_settings,
+                            egui::Button::new("Revert to saved"),
+                        )
+                        .clicked()
+                    {
+                        if pencil {
+                            s.pencil = saved.settings;
+                        } else {
+                            apply_preset(s, saved.settings);
+                        }
+                        ui.close();
+                    }
+                }
                 if ui
                     .add_enabled(current.is_some(), egui::Button::new("Rename preset"))
                     .clicked()
@@ -268,7 +375,9 @@ fn preset_list(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, tool: 
             {
                 let name = presets.add(
                     tool,
-                    if pencil { "Pencil" } else { "Brush" },
+                    current
+                        .as_deref()
+                        .unwrap_or(if pencil { "Pencil" } else { "Brush" }),
                     current_settings,
                 );
                 ui.data_mut(|d| d.insert_temp(rename, (name.clone(), name)));
@@ -289,7 +398,11 @@ fn preset_list(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, tool: 
     let list = if pencil {
         presets.list(tool).to_vec()
     } else {
-        brush_list(presets.list(tool), is_textured_vector(&current_settings))
+        let mut list = brush_list(presets.list(tool), is_textured_vector(&current_settings));
+        if !s.pixel_brush {
+            list.retain(|p| p.settings.texture.is_none_or(|t| t.medium == Medium::Ink));
+        }
+        list
     };
     let [r, g, b, a] = s.doc.swatch_rgba(s.swatch);
     let ink = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
@@ -413,7 +526,7 @@ fn preset_list(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, tool: 
                         if pencil {
                             s.pencil = preset.settings;
                         } else {
-                            s.brush = preset.settings;
+                            apply_preset(s, preset.settings);
                         }
                         presets.set_current(tool, Some(preset.name.clone()));
                     }
@@ -513,9 +626,12 @@ pub fn brush_list(all: &[Preset], textured: bool) -> Vec<Preset> {
             .filter(|p| {
                 !is_textured_vector(&p.settings)
                     || p.vector_conversion.unwrap_or_else(|| {
-                        p.settings
-                            .texture
-                            .is_some_and(|t| t.opacity >= 0.6 && t.flow >= 0.4 && t.grain.is_none())
+                        p.settings.texture.is_some_and(|t| {
+                            t.medium == Medium::Ink
+                                && t.opacity >= 0.6
+                                && t.flow >= 0.4
+                                && t.grain.is_none()
+                        })
                     })
             })
             .map(vector_version)
@@ -547,6 +663,49 @@ pub enum BrushKind {
     Pixel,
 }
 
+use symphony_core::stroke::{Medium, StrokeTexture};
+pub const SPECIAL: [(&str, Option<Medium>); 5] = [
+    ("Lasso Fill", None),
+    ("Airbrush", Some(Medium::Airbrush)),
+    ("Watercolour Wash", Some(Medium::Wash)),
+    ("Watercolour Bloom", Some(Medium::Bloom)),
+    ("Smear", Some(Medium::Smear)),
+];
+
+pub fn special_brush(s: &mut Session, presets: &mut Presets, medium: Option<Medium>) {
+    s.tool = Tool::Brush;
+    s.lasso_fill = medium.is_none();
+    let Some(medium) = medium else { return };
+    s.pixel_brush = true;
+    let (size, hardness, flow) = match medium {
+        Medium::Airbrush => (54., 0., 0.035),
+        Medium::Wash => (36., 0.65, 0.12),
+        Medium::Bloom => (48., 0.38, 0.16),
+        Medium::Smear => (28., 0.42, 0.35),
+        Medium::Ink => (14., 1., 1.),
+    };
+    s.brush.max_width = size;
+    s.brush.min_width = size * 0.35;
+    s.brush.stencil = None;
+    s.brush.texture = Some(StrokeTexture {
+        medium,
+        hardness,
+        flow,
+        spacing: 0.09,
+        strength: 0.75,
+        opacity_by_pressure: [0.06, 0.32, 0.68, 1.],
+        ..Default::default()
+    });
+    presets.set_current(PresetTool::Brush, None);
+}
+pub fn apply_preset(s: &mut Session, b: BrushSettings) {
+    s.lasso_fill = false;
+    s.brush = b;
+    if b.texture.is_some_and(|t| t.medium != Medium::Ink) {
+        s.pixel_brush = true;
+    }
+}
+
 impl BrushKind {
     pub const ALL: [BrushKind; 3] = [BrushKind::Vector, BrushKind::Textured, BrushKind::Pixel];
 
@@ -570,6 +729,11 @@ pub fn brush_kind(s: &Session) -> BrushKind {
 /// Switch the Brush to `kind`, keeping the preset when it fits. Pixel
 /// brushes use the textured presets (their tips and grain are the dabs).
 pub fn select_kind(s: &mut Session, presets: &mut Presets, kind: BrushKind) {
+    s.lasso_fill = false;
+    if s.brush.texture.is_some_and(|t| t.medium != Medium::Ink) {
+        s.brush.texture = None;
+        presets.set_current(PresetTool::Brush, None);
+    }
     select_brush_kind(s, presets, kind != BrushKind::Vector);
     s.pixel_brush = kind == BrushKind::Pixel;
 }
@@ -580,7 +744,8 @@ pub fn select_brush_kind(s: &mut Session, presets: &mut Presets, textured: bool)
     }
     let tool = PresetTool::Brush;
     let want = textured;
-    let list = brush_list(presets.list(tool), want);
+    let mut list = brush_list(presets.list(tool), want);
+    list.retain(|b| b.settings.texture.is_none_or(|t| t.medium == Medium::Ink));
     let current = presets.current(tool);
     let pick = list
         .iter()
@@ -658,6 +823,15 @@ fn brush_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, pen
     } else {
         PresetTool::Brush
     };
+    if !pencil && s.lasso_fill {
+        hint(ui, "Lasso Fill");
+        ui.label("Trace a region. Lift to close it and fill with the current colour.");
+        slider(ui, "Smoothing", &mut s.brush.smoothing, 0.0..=0.95);
+        if ui.button("Return to Brush").clicked() {
+            s.lasso_fill = false;
+        }
+        return;
+    }
     // What's changed most comes first and stays in sight (D3.25): size and
     // smoothing, then the kind of brush, since it decides the presets.
     let mut b = if pencil { s.pencil } else { s.brush };
@@ -701,7 +875,44 @@ fn brush_controls(ui: &mut egui::Ui, s: &mut Session, presets: &mut Presets, pen
             select_kind(s, presets, want);
         }
         if brush_kind(s) == BrushKind::Pixel {
-            pixel_art_controls(ui, s);
+            let current = s.brush.texture.map_or(Medium::Ink, |t| t.medium);
+            let mut want = current;
+            form::choice(
+                ui,
+                "Paint",
+                None,
+                &mut want,
+                &[
+                    (Medium::Ink, "Ink"),
+                    (Medium::Airbrush, "Airbrush"),
+                    (Medium::Wash, "Watercolour Wash"),
+                    (Medium::Bloom, "Watercolour Bloom"),
+                    (Medium::Smear, "Smear"),
+                ],
+            );
+            if want != current {
+                special_brush(s, presets, Some(want));
+            }
+            if let Some(t) = s
+                .brush
+                .texture
+                .as_mut()
+                .filter(|_| matches!(want, Medium::Wash | Medium::Bloom | Medium::Smear))
+            {
+                slider(
+                    ui,
+                    if want == Medium::Smear {
+                        "Pickup"
+                    } else {
+                        "Water"
+                    },
+                    &mut t.strength,
+                    0.0..=1.0,
+                );
+            }
+            if want == Medium::Ink {
+                pixel_art_controls(ui, s);
+            }
         }
     }
     ui.add_space(6.0);
@@ -771,6 +982,31 @@ fn brush_settings(ui: &mut egui::Ui, s: &mut Session, pencil: bool) {
     if !pencil {
         if let Some(t) = &mut b.texture {
             form::section(ui, "brush-texture", "Texture", true, |ui| {
+                for (label, slot, tip) in [
+                    ("Tip image", &mut t.tip, true),
+                    ("Grain image", &mut t.grain, false),
+                ] {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(format!("{label}…"))
+                            .on_hover_text(if tip {
+                                "Transparent silhouette or dark marks on white."
+                            } else {
+                                "Light pixels deposit more paint."
+                            })
+                            .clicked()
+                        {
+                            match crate::brush_import::choose_mask(tip) {
+                                Ok(Some(key)) => *slot = Some(key),
+                                Err(e) => s.note(e),
+                                _ => {}
+                            }
+                        }
+                        if slot.is_some() && ui.button("Clear").clicked() {
+                            *slot = None;
+                        }
+                    });
+                }
                 slider(ui, "Spacing", &mut t.spacing, 0.01..=3.0);
                 form::slider(
                     ui,
@@ -798,6 +1034,16 @@ fn brush_settings(ui: &mut egui::Ui, s: &mut Session, pencil: bool) {
                 if (linear[0] - t.opacity_by_pressure[0]).abs() > 1e-4 {
                     t.opacity_by_pressure = linear;
                 }
+                ui.collapsing("Stamp variation", |ui| {
+                    slider(ui, "Scatter", &mut t.dynamics.scatter, 0.0..=3.0);
+                    slider(ui, "Size jitter", &mut t.dynamics.size_jitter, 0.0..=1.0);
+                    slider(
+                        ui,
+                        "Angle jitter",
+                        &mut t.dynamics.angle_jitter,
+                        0.0..=180.0,
+                    );
+                });
                 slider(ui, "Tip angle", &mut t.angle, -180.0..=180.0);
                 form::toggle(ui, &mut t.follow, "Turn tip with the stroke", None);
                 if t.grain.is_some() {
@@ -827,6 +1073,10 @@ fn selected_brush_properties(ui: &mut egui::Ui, s: &mut Session, presets: &Prese
                             .max_height(230.0)
                             .show(ui, |ui| {
                                 for preset in brush_list(presets.list(PresetTool::Brush), textured)
+                                    .into_iter()
+                                    .filter(|p| {
+                                        p.settings.texture.is_none_or(|t| t.medium == Medium::Ink)
+                                    })
                                 {
                                     if ui.button(&preset.name).clicked() {
                                         let settings = preset.settings;
@@ -1015,7 +1265,9 @@ pub fn tool_properties(
         if form::header(ui, title, true) {
             s.manual_request = Some((page, Some(symphony_manual::anchor(heading))));
         }
-        if matches!(s.tool, Tool::Brush | Tool::Line | Tool::Pencil) {
+        if matches!(s.tool, Tool::Brush | Tool::Line | Tool::Pencil)
+            && !(s.tool == Tool::Brush && s.lasso_fill)
+        {
             let pencil = s.tool == Tool::Pencil;
             let b = if pencil { s.pencil } else { s.brush };
             preview(ui, s, &b, pencil, preview_height);

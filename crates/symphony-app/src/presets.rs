@@ -326,6 +326,7 @@ fn sanitised(mut s: BrushSettings) -> BrushSettings {
         t.spacing = clean(t.spacing, 0.01, 10.0, 0.1);
         t.opacity = clean(t.opacity, 0.0, 1.0, 1.0);
         t.angle = clean(t.angle, -360.0, 360.0, 0.0);
+        t.strength = clean(t.strength, 0., 1., 1.);
         t.grain_scale = clean(t.grain_scale, 0.01, 100.0, 1.0);
     }
     if let Some(st) = &mut s.stencil {
@@ -371,7 +372,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sym-presets-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("mine.symphonypresets");
-        let ours = Presets::default();
+        let mut ours = Presets::default();
+        let mut water = settings(1., 28., 0.35);
+        water.texture = Some(symphony_core::stroke::StrokeTexture {
+            medium: symphony_core::stroke::Medium::Bloom,
+            strength: 0.42,
+            tip: Some(42),
+            grain: Some(9),
+            ..Default::default()
+        });
+        ours.add(PresetTool::Brush, "Tea stain", water);
         ours.export(&file).unwrap();
         let mut other = Presets {
             brush_library_version: 1,

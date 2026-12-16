@@ -52,6 +52,7 @@ same groups.
 | Mask | Keeps the part of its **Image** covered by its **Matte**. |
 | Blur | Box, Gaussian, Directional, Radial Spin, Radial Zoom, Motion, Bokeh or Variable blur. See [Blur](#blur). |
 | Time | Holds its input on twos or threes, or shifts it in time. See [Time](#time). |
+| Texture | Blend Paper, Linen, Dots or a repeating greyscale image into the input. Choose Load image, Scale, Mode and Opacity. Transparent areas stay clear. The scene keeps the image. |
 | Grain | Film grain, with an amount and a seed. |
 | Opacity | Fades its input. |
 | Blend Modes | Blends its input onto what's behind it: Multiply, Screen, Overlay and 17 more, at an opacity. |

@@ -5,7 +5,83 @@ use symphony_core::graph::{BlendMode, BlurMode, Effect, Gradient};
 use tiny_skia::Pixmap;
 
 pub fn apply(image: &mut Pixmap, effect: Effect, scale: f32) {
+    apply_with_texture(image, effect, scale, None)
+}
+pub fn apply_with_texture(
+    image: &mut Pixmap,
+    effect: Effect,
+    scale: f32,
+    texture: Option<&symphony_core::stroke::Texture>,
+) {
     match effect {
+        Effect::Texture {
+            pattern,
+            mode,
+            amount,
+            size,
+        } => {
+            use symphony_core::graph::Surface;
+            if matches!(pattern, Surface::Image(_)) && !texture.is_some_and(|t| t.is_valid()) {
+                return;
+            }
+            let width = image.width() as usize;
+            let step = (size * scale).max(if matches!(pattern, Surface::Image(_)) {
+                0.01
+            } else {
+                1.
+            });
+            if amount <= 0. {
+                return;
+            }
+            for (i, p) in image
+                .data_mut()
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let a = p[3] as f32;
+                if a == 0. {
+                    continue;
+                }
+                let x = (i % width) as f32 / step;
+                let y = (i / width) as f32 / step;
+                let tone = match pattern {
+                    Surface::Image(_) => {
+                        let Some(t) = texture else { return };
+                        let u = x as usize % t.width as usize;
+                        let v = y as usize % t.height as usize;
+                        t.pixels[v * t.width as usize + u] as f32 / 255.
+                    }
+                    Surface::Paper => {
+                        let noise = |x: u32, y: u32| {
+                            let mut h = x.wrapping_mul(0x85ebca6b) ^ y.wrapping_mul(0xc2b2ae35);
+                            h = (h ^ (h >> 16)).wrapping_mul(0x7feb352d);
+                            (h >> 24) as f32 / 255.
+                        };
+                        0.6 * noise(x as u32, y as u32)
+                            + 0.4 * noise((x * 3.) as u32, (y * 3.) as u32)
+                    }
+                    Surface::Linen => {
+                        let u = (x.fract() - 0.5).abs();
+                        let v = (y.fract() - 0.5).abs();
+                        if (x as i32 + y as i32) % 2 == 0 {
+                            u * 1.5 + v * 0.5
+                        } else {
+                            v * 1.5 + u * 0.5
+                        }
+                    }
+                    Surface::Dots => (((x.fract() - 0.5).hypot(y.fract() - 0.5) - 0.31) * step
+                        + 0.5)
+                        .clamp(0., 1.),
+                };
+                let rgb = [p[0], p[1], p[2]].map(|c| c as f32 / a);
+                let (out, _) = colour::composite(mode, rgb, 1., [tone; 3], amount.clamp(0., 1.));
+                for k in 0..3 {
+                    p[k] = (out[k].clamp(0., 1.) * a).round() as u8;
+                }
+            }
+        }
         Effect::Blur { radius, mode } => blur(image, radius, mode, scale),
         Effect::Grain { amount, seed } => {
             let amount = amount.clamp(0.0, 1.0);
@@ -314,6 +390,32 @@ mod tests {
         p
     }
 
+    #[test]
+    fn texture_preserves_coverage_and_tiles_custom_paper() {
+        use symphony_core::graph::Surface;
+        let mask = symphony_core::stroke::Texture {
+            width: 2,
+            height: 1,
+            pixels: vec![0, 255],
+        };
+        let mut pix = Pixmap::new(4, 1).unwrap();
+        pix.data_mut()[..12].fill(128);
+        apply_with_texture(
+            &mut pix,
+            Effect::Texture {
+                pattern: Surface::Image(1),
+                mode: BlendMode::Multiply,
+                amount: 1.,
+                size: 1.,
+            },
+            1.,
+            Some(&mask),
+        );
+        assert_eq!(
+            pix.data(),
+            &[0, 0, 0, 128, 128, 128, 128, 128, 0, 0, 0, 128, 0, 0, 0, 0]
+        );
+    }
     fn blended(back: [u8; 3], front: [u8; 3], mode: BlendMode) -> [u8; 4] {
         let mut b = px(back, 255);
         blend(&mut b, &px(front, 255), mode, 1.0);

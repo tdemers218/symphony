@@ -356,6 +356,7 @@ pub fn kind_label(kind: &NodeKind) -> &'static str {
         NodeKind::Effect(Effect::Mask { .. }) => "Mask",
         NodeKind::Effect(Effect::Blur { .. }) => "Blur",
         NodeKind::Effect(Effect::Time { .. }) => "Time",
+        NodeKind::Effect(Effect::Texture { .. }) => "Texture",
         NodeKind::Effect(Effect::Grain { .. }) => "Grain",
         NodeKind::Effect(Effect::Opacity { .. }) => "Opacity",
         NodeKind::Effect(Effect::Blend { .. }) => "Blend Modes",
@@ -379,6 +380,12 @@ fn effect_nodes() -> impl Iterator<Item = NodeKind> {
         NodeKind::Effect(Effect::Blur {
             radius: 12.0,
             mode: BlurMode::Gaussian,
+        }),
+        NodeKind::Effect(Effect::Texture {
+            pattern: symphony_core::graph::Surface::Paper,
+            mode: BlendMode::Multiply,
+            amount: 0.32,
+            size: 3.,
         }),
         NodeKind::Effect(Effect::Grain {
             amount: 0.16,
@@ -4008,6 +4015,28 @@ fn property_identity(ui: &mut egui::Ui, draft: &mut PropertyDraft, bones: &[Node
     .on_hover_text("Node name");
 }
 
+fn blend_controls(ui: &mut egui::Ui, mode: &mut symphony_core::graph::BlendMode, amount: &mut f32) {
+    egui::ComboBox::from_label("Mode")
+        .selected_text(mode.title())
+        .show_ui(ui, |ui| {
+            for m in BlendMode::ALL {
+                ui.selectable_value(mode, m, m.title());
+            }
+        });
+    let mut percent = *amount * 100.0;
+    if form::slider_row(
+        ui,
+        "Opacity",
+        None,
+        egui::Slider::new(&mut percent, 0.0..=100.0)
+            .step_by(1.0)
+            .suffix("%"),
+    )
+    .changed()
+    {
+        *amount = percent / 100.0;
+    }
+}
 fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) {
     let mut build_mesh_now = false;
     ui.horizontal_wrapped(|ui| {
@@ -4558,27 +4587,49 @@ fn property_form(ui: &mut egui::Ui, s: &mut Session, draft: &mut PropertyDraft) 
             ui.checkbox(inverted, "Invert matte")
                 .on_hover_text("Cut away pixels covered by the matte.");
         }
-        NodeKind::Effect(Effect::Blend { mode, amount }) => {
-            egui::ComboBox::from_label("Mode")
-                .selected_text(mode.title())
-                .show_ui(ui, |ui| {
-                    for m in BlendMode::ALL {
-                        ui.selectable_value(mode, m, m.title());
-                    }
-                });
-            let mut percent = *amount * 100.0;
-            if form::slider_row(
+        NodeKind::Effect(Effect::Texture {
+            pattern,
+            size,
+            mode,
+            amount,
+        }) => {
+            use symphony_core::graph::Surface::*;
+            form::choice(
                 ui,
-                "Opacity",
+                "Surface",
                 None,
-                egui::Slider::new(&mut percent, 0.0..=100.0)
-                    .step_by(1.0)
-                    .suffix("%"),
-            )
-            .changed()
+                pattern,
+                &[(Paper, "Paper"), (Linen, "Linen"), (Dots, "Dots")],
+            );
+            if ui
+                .button(if matches!(pattern, Image(_)) {
+                    "Replace image…"
+                } else {
+                    "Load image…"
+                })
+                .on_hover_text("Tile a greyscale image over the input.")
+                .clicked()
             {
-                *amount = percent / 100.0;
+                match crate::brush_import::choose_mask(false) {
+                    Ok(Some(key)) => {
+                        crate::brush_import::ensure_texture(&mut s.doc, key);
+                        *pattern = Image(key);
+                        *size = 1.;
+                    }
+                    Err(e) => s.note(e),
+                    _ => {}
+                }
             }
+            form::slider_row(
+                ui,
+                "Scale",
+                None,
+                egui::Slider::new(size, 0.1..=64.0).logarithmic(true),
+            );
+            blend_controls(ui, mode, amount);
+        }
+        NodeKind::Effect(Effect::Blend { mode, amount }) => {
+            blend_controls(ui, mode, amount);
             ui.label(
                 egui::RichText::new("Blends what's connected above onto everything behind it.")
                     .font(theme::dense())
@@ -8157,6 +8208,10 @@ fn library_details(kind: &NodeKind) -> (&'static str, &'static str) {
         NodeKind::Effect(Effect::Time { .. }) => (
             "Motion",
             "Holds the input on twos or threes, or shifts it earlier or later in time.",
+        ),
+        NodeKind::Effect(Effect::Texture { .. }) => (
+            "Effects",
+            "Blend paper, linen or halftone dots into the input, preserving transparency.",
         ),
         NodeKind::Effect(Effect::Grain { .. }) => (
             "Effects",

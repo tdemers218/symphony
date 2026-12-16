@@ -19,6 +19,8 @@ pub enum Command {
     ShowView(View),
     SwitchWorkspace(crate::workspace::Workspace),
     OpenPreferences,
+    PaintBrush(Option<symphony_core::stroke::Medium>),
+    NewBrush,
     LineSculpt(crate::session::LineSculpt),
     /// The Line tool, drawing this shape.
     LineShape(crate::session::LineShape),

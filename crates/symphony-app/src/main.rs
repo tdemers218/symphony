@@ -3617,10 +3617,37 @@ impl SymphonyApp {
                             Tool::Brush => {
                                 let current = panels::brush_kind(&self.s);
                                 for kind in panels::BrushKind::ALL {
-                                    if row(ui, kind.title(), self.s.tool == tool && current == kind)
-                                    {
+                                    if row(
+                                        ui,
+                                        kind.title(),
+                                        self.s.tool == tool
+                                            && !self.s.lasso_fill
+                                            && self.s.brush.texture.is_none_or(|t| {
+                                                t.medium == symphony_core::stroke::Medium::Ink
+                                            })
+                                            && current == kind,
+                                    ) {
                                         panels::select_kind(&mut self.s, &mut self.presets, kind);
                                         self.s.tool = tool;
+                                        return true;
+                                    }
+                                }
+                                for (name, medium) in panels::SPECIAL {
+                                    let selected = self.s.tool == tool
+                                        && if self.s.lasso_fill {
+                                            medium.is_none()
+                                        } else {
+                                            self.s
+                                                .brush
+                                                .texture
+                                                .is_some_and(|t| Some(t.medium) == medium)
+                                        };
+                                    if row(ui, name, selected) {
+                                        panels::special_brush(
+                                            &mut self.s,
+                                            &mut self.presets,
+                                            medium,
+                                        );
                                         return true;
                                     }
                                 }
@@ -4882,8 +4909,37 @@ impl SymphonyApp {
                 .words(w),
             );
         }
+        for (title, medium) in panels::SPECIAL {
+            use symphony_core::stroke::Medium;
+            let words = match medium {
+                None => "freehand solid silhouette region fill brush",
+                Some(Medium::Wash | Medium::Bloom) => "watercolor wet pigment pixel brush",
+                Some(Medium::Smear) => "smudge blend drag pixel brush",
+                _ => "spray soft pixel brush",
+            };
+            out.push(
+                Entry::new(
+                    title,
+                    Kind::Tool,
+                    Command::PaintBrush(medium),
+                    &format!("paint.{medium:?}"),
+                )
+                .words(words)
+                .ctx(&[View::Camera, View::Drawing, View::ToolProperties]),
+            );
+        }
+        out.push(
+            Entry::new(
+                "New brush from current settings",
+                Kind::Action,
+                Command::NewBrush,
+                "brush.new",
+            )
+            .words("custom duplicate create save preset tip grain")
+            .ctx(&[View::Drawing, View::Camera, View::ToolProperties]),
+        );
         // Settings.
-        let settings: [(&str, Setting, &str); 12] = [
+        let settings: [(&str,Setting,&str);12]=[
             ("Colour inside lines", Setting::ColourInsideLines, "color inside the lines stay within ink boundaries walls brush pencil colour art"),
             (
                 "Brush size cursor",
@@ -5286,6 +5342,30 @@ impl SymphonyApp {
             Command::SetLength(n) => self.s.set_length(n),
             Command::SelectLayer(i) => self.s.selected = i,
             Command::SelectSwatch(id) => self.s.swatch = id,
+            Command::PaintBrush(m) => panels::special_brush(&mut self.s, &mut self.presets, m),
+            Command::NewBrush => {
+                let pencil = self.s.tool == Tool::Pencil;
+                let (tool, b) = if pencil {
+                    (presets::PresetTool::Pencil, self.s.pencil)
+                } else {
+                    self.s.tool = Tool::Brush;
+                    self.s.lasso_fill = false;
+                    (presets::PresetTool::Brush, self.s.brush)
+                };
+                let name = self.presets.add(
+                    tool,
+                    if pencil {
+                        "Custom Pencil"
+                    } else {
+                        "Custom Brush"
+                    },
+                    b,
+                );
+                self.open_tool_properties();
+                self.s.note(format!(
+                    "Created {name}. Choose Update preset to save edits."
+                ));
+            }
             Command::UsePreset { pencil, name } => {
                 let list = if pencil {
                     &self.presets.pencil
@@ -5297,7 +5377,7 @@ impl SymphonyApp {
                         self.s.pencil = p.settings;
                         self.s.tool = Tool::Pencil;
                     } else {
-                        self.s.brush = p.settings;
+                        panels::apply_preset(&mut self.s, p.settings);
                         self.s.tool = Tool::Brush;
                     }
                     let tool = if pencil {

@@ -22,8 +22,7 @@ The long-term goal is everything Harmony does, plus the additions below.
   reference photo's lines.
 - **Sculpt modes** for the Line Editor: inflate, shrink, pinch, relax.
 - **Pressure editing** with a curve, previewed before it applies.
-- **Brush sandbox**: a scratch surface in Tool Properties to try a brush
-  without touching the scene.
+- **Brush testing** with side-by-side comparisons and stylus tilt.
 - **More for pixel brushes**: select and move painted pixels, fill them,
   and blend modes per stroke.
 - **3D rotation of a selection**, separate from its peg.

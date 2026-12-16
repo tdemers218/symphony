@@ -103,7 +103,11 @@ pub fn rasterize(
     // Stamp along the same smooth curve that untextured lines follow.
     let step = 0.75 / scale_of(m).max(1e-6);
     let curved = Stroke {
-        points: crate::curve::spline(&stroke.points, step),
+        points: if tex.medium == symphony_core::stroke::Medium::Airbrush {
+            stroke.points.clone()
+        } else {
+            crate::curve::spline(&stroke.points, step)
+        },
         ..stroke.clone()
     };
     let mut c = stamp_parallel(&curved, tex, tip, grain, m, clip)?;
@@ -370,6 +374,9 @@ impl Stamper {
             let (dx, dy) = (c[0] - a[0], c[1] - a[1]);
             let len = dx.hypot(dy);
             if len <= 1e-4 {
+                if tex.medium == symphony_core::stroke::Medium::Airbrush {
+                    self.stamp(c, d, 0., pr, pen, tip, grain);
+                }
                 continue;
             }
             let heading = dy.atan2(dx);
@@ -1066,6 +1073,24 @@ mod tests {
         assert!(at(&faint, 50, 20) < at(&strong, 50, 20));
     }
 
+    #[test]
+    fn stationary_airbrush_builds_up_at_fixed_ticks() {
+        let mut st = line(16.);
+        st.points.truncate(1);
+        let mut t = tex();
+        t.flow = 0.035;
+        t.medium = symphony_core::stroke::Medium::Airbrush;
+        let alpha = |s: &Stroke| {
+            at(
+                &rasterize(s, &t, None, None, Affine::IDENTITY, ALL).unwrap(),
+                10,
+                20,
+            )
+        };
+        let once = alpha(&st);
+        st.points.resize(30, st.points[0]);
+        assert!(alpha(&st) > once * 4);
+    }
     #[test]
     fn soft_round_tips_fade_at_the_edge() {
         let mut t = tex();

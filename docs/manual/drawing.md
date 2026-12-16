@@ -72,6 +72,48 @@ hold `R` (radius) and scroll or, with a pen, drag right or up; `M` does
 the same for smoothing. Other letters change the colour and the frame the
 same way: see [Hold a letter and scroll](shortcuts.md#hold-a-letter-and-scroll).
 
+### Make a brush
+
+Start with a brush you like. Press `Tab` and choose **New brush from
+current settings**, or click **+** beside Presets. Your original stays
+in the list. In **More**, choose **Rename preset**, **Update preset** to
+keep changes or **Revert to saved** to discard your adjustments.
+
+Click the preview at the top of Tool Properties and drag to test a mark.
+Adjust the tip or size to see that path redrawn. A new drag replaces the
+test. **Clear** returns to the sample and **Done** collapses the pad.
+The pad shows the brush footprint. Try Smear on painted pixels in the
+drawing to see pickup. The pad leaves the drawing and Undo untouched.
+
+For a Textured Vector or Pixel brush, expand **Texture**. Choose a **Tip
+image** with a transparent background, or draw a dark mark on white.
+**Grain image** tiles a second image inside the tip. Light areas lay down
+more paint. PNG and JPEG images up to 4096 pixels per side work. Try
+**Stamp variation** to scatter dabs, vary their size or rotate each one.
+Custom images live in your local brush library. The preset exchange file
+stores references, so keep the source images when moving computers.
+
+### Lasso Fill
+
+Open the Brush variants or search for **Lasso Fill**. Trace a silhouette.
+Lift the pen to close the last edge and lay down a filled vector shape
+in the current colour. Choose **Return to Brush** to resume painting.
+
+### Airbrush, watercolour and Smear
+
+Choose a variant from the Brush button or search by name with `Tab`.
+These brushes paint pixels. They use the current colour and its opacity,
+except Smear, which moves existing pixel paint.
+
+- **Airbrush** builds up a soft spray, even when the pen stays still.
+  Lower Flow for a gentler build-up.
+- **Watercolour Wash** spreads pigment within the wet stroke. **Watercolour
+  Bloom** concentrates more pigment near its rim. Increase **Water** for
+  more diffusion and a lighter centre. The wash settles when you lift.
+- **Smear** pulls paint along the path. Adjust **Pickup** to control how
+  strongly the brush carries pixels. A guide shows the path while dragging.
+  Lift to see the result. Vector lines and imported pictures stay intact.
+
 ## Pencil
 
 The Pencil draws a centre line with a thickness, like Harmony's Pencil.

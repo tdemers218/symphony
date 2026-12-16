@@ -232,6 +232,29 @@ fn brush_line(h: &mut Harness<'static, Rig>, a: (f32, f32), b: (f32, f32)) {
 }
 
 #[test]
+fn lasso_fill_closes_a_freehand_region_and_undoes() {
+    let mut h = rig();
+    let s = &mut h.state_mut().s;
+    s.tool = Tool::Brush;
+    s.lasso_fill = true;
+    s.brush.smoothing = 0.;
+    drag(
+        &mut h,
+        &[(-90., -90.), (90., -90.), (90., 90.), (-90., 90.)],
+        1.,
+        PenTool::Pen,
+    );
+    let st = strokes(&h, 0);
+    assert_eq!(st.len(), 1);
+    assert!(symphony_vector::hits(&st[0], 0., 0., 0.1));
+    assert!(!symphony_vector::hits(&st[0], 140., 0., 0.1));
+    h.state_mut().s.undo();
+    assert!(strokes(&h, 0).is_empty());
+    h.state_mut().s.redo();
+    assert_eq!(strokes(&h, 0), st);
+}
+
+#[test]
 fn colour_walls_clip_each_symmetry_copy_independently() {
     let mut h = rig();
     brush_line(&mut h, (100., -90.), (100., 90.));
