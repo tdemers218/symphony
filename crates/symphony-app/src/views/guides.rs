@@ -10,6 +10,7 @@
 use eframe::egui::{self, Pos2, Rect, Stroke, Vec2};
 use symphony_core::guide::{self, Axis, Guide, GuideKind, Guides, Weight, P};
 use symphony_core::math::Affine;
+use symphony_ui::icons::{self, Icon};
 use symphony_ui::{form, theme, widgets};
 
 use crate::session::Session;
@@ -330,6 +331,12 @@ pub fn edit(
                 }
             }
         }
+        // Escape puts the guide back where the drag began.
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if let Some(d) = drag.take() {
+                s.doc.guides = d.before;
+            }
+        }
         if drag.is_some() && !primary_down {
             if let Some(d) = drag.take() {
                 let after = s.doc.guides.clone();
@@ -593,44 +600,58 @@ pub fn tool_ui(ui: &mut egui::Ui, s: &mut Session) {
     let (w, h) = (s.doc.settings.width as f32, s.doc.settings.height as f32);
     let mut guides = s.doc.guides.clone();
 
-    // The list of guides.
-    form::heading(ui, "Guides");
-    let mut remove = None;
+    // The list of guides: add and remove at the top right, as in the
+    // palette and Timeline (D3.22); eyes in one column, full-row picks.
+    ui.horizontal(|ui| {
+        form::heading(ui, "Scene guides");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Right to left, so listed last to first.
+            let current = guides.list.get(guides.current).map(|g| g.name.clone());
+            let tip = current.as_ref().map_or_else(
+                || "Remove guide".to_owned(),
+                |name| format!("Remove {name}"),
+            );
+            if icons::button(ui, Icon::Minus, false, current.is_some(), &tip).clicked() {
+                guides.list.remove(guides.current);
+                guides.current = guides.current.min(guides.list.len().saturating_sub(1));
+            }
+            let add = icons::button(ui, Icon::Plus, false, true, "Add guide");
+            egui::Popup::menu(&add)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                .show(|ui| {
+                    ui.set_min_width(180.0);
+                    for kind in GuideKind::ALL {
+                        if ui
+                            .button(kind.title())
+                            .on_hover_text(kind.about())
+                            .clicked()
+                        {
+                            guides.list.push(Guide::new(kind, w, h, focal));
+                            guides.current = guides.list.len() - 1;
+                            guides.shown = true;
+                        }
+                    }
+                });
+        });
+    });
+    if guides.list.is_empty() {
+        hint_text(ui, "No guides yet. Add one with +.");
+    }
     for (i, g) in guides.list.iter_mut().enumerate() {
         ui.horizontal(|ui| {
-            widgets::checkbox(ui, &mut g.shown, "Show")
-                .on_hover_text("Show this guide on the canvas");
-            let picked = i == guides.current;
-            if ui.selectable_label(picked, &g.name).clicked() {
-                guides.current = i;
+            let (icon, tip) = if g.shown {
+                (Icon::Eye, format!("Hide {}", g.name))
+            } else {
+                (Icon::EyeOff, format!("Show {}", g.name))
+            };
+            if icons::button(ui, icon, false, true, &tip).clicked() {
+                g.shown = !g.shown;
             }
-            if ui
-                .small_button("Delete")
-                .on_hover_text("Delete this guide")
-                .clicked()
-            {
-                remove = Some(i);
+            if list_row(ui, i == guides.current, &g.name).clicked() {
+                guides.current = i;
             }
         });
     }
-    if let Some(i) = remove {
-        guides.list.remove(i);
-        guides.current = guides.current.min(guides.list.len().saturating_sub(1));
-    }
-    ui.menu_button("Add guide", |ui| {
-        for kind in GuideKind::ALL {
-            if ui
-                .button(kind.title())
-                .on_hover_text(kind.about())
-                .clicked()
-            {
-                guides.list.push(Guide::new(kind, w, h, focal));
-                guides.current = guides.list.len() - 1;
-                guides.shown = true;
-                ui.close();
-            }
-        }
-    });
 
     if let Some(g) = guides.list.get_mut(guides.current) {
         guide_settings(ui, g, focal, w, s);
@@ -686,6 +707,35 @@ pub fn tool_ui(ui: &mut egui::Ui, s: &mut Session) {
     }
 }
 
+/// A full-width list row with its name at the leading edge, like the
+/// palette's and Layers' rows (D6.10 Row).
+fn list_row(ui: &mut egui::Ui, selected: bool, name: &str) -> egui::Response {
+    let (rect, row) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), theme::ROW),
+        egui::Sense::click(),
+    );
+    row.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
+    if selected {
+        ui.painter()
+            .rect_filled(rect, theme::RADIUS_CONTROL, ui.visuals().selection.bg_fill);
+    } else if row.hovered() {
+        ui.painter().rect_filled(
+            rect,
+            theme::RADIUS_CONTROL,
+            ui.visuals().widgets.hovered.weak_bg_fill,
+        );
+    }
+    theme::focus_ring(ui, &row);
+    ui.painter().text(
+        rect.left_center() + Vec2::new(8.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        name,
+        theme::body(),
+        theme::TEXT_PRIMARY,
+    );
+    row
+}
+
 fn hint_text(ui: &mut egui::Ui, text: &str) {
     ui.label(
         egui::RichText::new(text)
@@ -701,14 +751,21 @@ fn guide_settings(ui: &mut egui::Ui, g: &mut Guide, focal: f32, width: f32, s: &
     form::row(ui, "Name", None, |ui| {
         ui.add(egui::TextEdit::singleline(&mut g.name).desired_width(140.0));
     });
-    form::slider_row(
+    // Counterclockwise is positive, as the canvas shows it while turning.
+    // `+ 0.0` keeps a level horizon from reading -0.0°.
+    let mut turn = -g.angle + 0.0;
+    if form::slider_row(
         ui,
         "Horizon angle",
         Some("Drag the round handle on the canvas, or set it here."),
-        egui::Slider::new(&mut g.angle, -90.0..=90.0)
+        egui::Slider::new(&mut turn, -90.0..=90.0)
             .fixed_decimals(1)
             .suffix("°"),
-    );
+    )
+    .changed()
+    {
+        g.angle = -turn;
+    }
     if g.angle != 0.0 {
         form::actions(ui, |ui| {
             if ui
@@ -738,8 +795,8 @@ fn guide_settings(ui: &mut egui::Ui, g: &mut Guide, focal: f32, width: f32, s: &
             form::toggle(
                 ui,
                 &mut g.follow_lens,
-                "Square corners for the lens",
-                Some("Moving one point swings the others, so boxes stay square for the Camera's lens."),
+                "Square corners",
+                Some("For the Camera's lens: moving one point swings the others, so boxes stay square."),
             );
             if g.follow_lens && !was {
                 // Take on the lens from where the points are now.

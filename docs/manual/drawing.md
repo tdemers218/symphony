@@ -227,8 +227,8 @@ grids, and curved guides for panoramas and fisheye shots. Pick the
 **Guides** tool in the Tools toolbar (`Shift+G` in the Symphony profile,
 or search "guide"). Its settings are in Tool Properties.
 
-**Add a guide** from **Add guide** in Tool Properties, or search "Add
-two-point guide":
+**Add a guide** with `+` beside **Scene guides** in Tool Properties, or
+search "Add two-point guide":
 
 | Guide | For |
 | --- | --- |
@@ -240,8 +240,9 @@ two-point guide":
 | Panorama | Horizontal lines curve: a background to pan across. |
 | Fisheye | Every line curves around the middle, as through a fisheye lens. |
 
-A scene can have several guides; tick **Show** beside each one you want
-on the canvas, and click a name to edit it. Guides are saved with the
+A scene can have several guides, listed under **Scene guides**: `+` adds
+one, `−` removes the one you're editing, the eye shows or hides each, and
+clicking a name edits it. Guides are saved with the
 scene, and every change undoes.
 
 ### Line a guide up
@@ -253,7 +254,8 @@ With the Guides tool, drag on the canvas:
 - **The middle square**: moves the whole guide.
 - **The horizon**: moves it up or down.
 - **The round handle** on the horizon: turns it. It settles on level as
-  it passes, and `Shift` turns in 15° steps. **Level the horizon** in
+  it passes, `Shift` turns in 15° steps, and `Esc` during any drag puts
+  the guide back. **Level the horizon** in
   Tool Properties straightens it.
 - **Round points** on a panorama or fisheye: how much the lines bend. On
   a grid: the cell size.
@@ -264,7 +266,7 @@ With the Guides tool, drag on the canvas:
 
 ### Perspective that matches the Camera
 
-Two- and three-point guides can keep **Square corners for the lens**:
+Two- and three-point guides can keep **Square corners**:
 moving one point swings the others, so a box stays square for the
 Camera's lens, and changing the lens moves the points. With it off,
 Tool Properties shows which lens the points you placed describe (such as
