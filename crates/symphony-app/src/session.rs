@@ -1542,10 +1542,19 @@ impl Session {
     /// Add a finished stroke. On an empty cell this creates the next
     /// numbered drawing there first, like Harmony, all in one undo step.
     pub fn commit_stroke(&mut self, layer: usize, frame: u32, stroke: Stroke) {
+        self.commit_strokes(layer, frame, vec![stroke]);
+    }
+
+    /// Add strokes (a line and the copies a symmetry, pattern or loop
+    /// guide makes of it) as one undo step.
+    pub fn commit_strokes(&mut self, layer: usize, frame: u32, strokes: Vec<Stroke>) {
         let Some(col) = self.doc.layers.get(layer).map(|l| l.column) else {
             return;
         };
-        let name = match stroke.kind {
+        let Some(kind) = strokes.first().map(|s| s.kind) else {
+            return;
+        };
+        let name = match kind {
             StrokeKind::Brush => "Brush stroke",
             StrokeKind::Pencil => "Pencil stroke",
             StrokeKind::Invisible => "Close gap",
@@ -1566,7 +1575,11 @@ impl Session {
                 id
             }
         };
-        edits.push(Edit::AddStroke { drawing, stroke });
+        edits.extend(
+            strokes
+                .into_iter()
+                .map(|stroke| Edit::AddStroke { drawing, stroke }),
+        );
         self.history.apply(&mut self.doc, name, edits);
     }
 

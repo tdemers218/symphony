@@ -179,6 +179,70 @@ struct Active {
     /// Following a drawing guide: where the line started, in guide units,
     /// and the direction it settled on once it had moved far enough.
     guide: Option<GuideSnap>,
+    /// Copies the guides make of this line (symmetry, pattern, a loop's
+    /// seam), as moves in drawing-local units.
+    echoes: Vec<Affine>,
+}
+
+/// The copies the shown guides make of a line drawn now, as moves in
+/// drawing-local units (`to_local` takes the canvas's scene units there;
+/// guide units are those times `framing`).
+fn echo_moves(s: &Session, to_local: Affine, framing: f32) -> Vec<Affine> {
+    if !matches!(s.tool, Tool::Brush | Tool::Pencil | Tool::Line) {
+        return Vec::new();
+    }
+    let (w, h) = (s.doc.settings.width as f32, s.doc.settings.height as f32);
+    let moves = s.doc.guides.echoes([-w / 2.0, -h / 2.0, w / 2.0, h / 2.0]);
+    let Some(back) = to_local.inverse().filter(|_| !moves.is_empty()) else {
+        return Vec::new();
+    };
+    let into = Affine::scale(framing, framing).compose(back);
+    let Some(out) = into.inverse() else {
+        return Vec::new();
+    };
+    moves
+        .iter()
+        .map(|m| out.compose(*m).compose(into))
+        .collect()
+}
+
+/// `stroke` moved by `m` (drawing-local), as a new line.
+fn echoed(stroke: &Stroke, m: Affine, id: Id) -> Stroke {
+    let mut copy = stroke.clone();
+    copy.id = id;
+    for p in &mut copy.points {
+        (p.x, p.y) = m.apply(p.x, p.y);
+    }
+    for contour in &mut copy.shape {
+        for q in contour.iter_mut() {
+            let (x, y) = m.apply(q[0], q[1]);
+            *q = [x, y];
+        }
+    }
+    copy
+}
+
+/// Commit a finished line and the copies its guides make of it: vector
+/// lines in one undo step, pixel lines painted one by one.
+fn commit_with_echoes(s: &mut Session, state: &mut CanvasState, mut a: Active) {
+    let copies: Vec<Stroke> = a
+        .echoes
+        .iter()
+        .map(|m| echoed(&a.stroke, *m, s.doc.ids.fresh()))
+        .collect();
+    if pixel_stroke(s, &a.stroke) {
+        s.paint_stroke(a.layer, a.frame, a.stroke);
+        for copy in copies {
+            s.paint_stroke(a.layer, a.frame, copy);
+        }
+    } else {
+        if let Some(live) = a.live.take() {
+            state.strokes.adopt(a.stroke.id, live);
+        }
+        let mut all = vec![a.stroke];
+        all.extend(copies);
+        s.commit_strokes(a.layer, a.frame, all);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -2492,6 +2556,22 @@ pub fn ui(
         if let Some(back) = a.to_local.inverse() {
             let m = view.compose(back);
             let ink = colour(s, a.stroke.swatch);
+            // The copies the guides will make, as thin lines while drawing.
+            let width =
+                ((a.stroke.min_width + a.stroke.max_width) * 0.5 * scale_of(m)).clamp(1.0, 6.0);
+            for e in &a.echoes {
+                let at = m.compose(*e);
+                let pts: Vec<Pos2> = a
+                    .stroke
+                    .points
+                    .iter()
+                    .map(|p| to_pos(at.apply(p.x, p.y)))
+                    .collect();
+                painter.add(egui::Shape::line(
+                    pts,
+                    EStroke::new(width, ink.gamma_multiply(0.85)),
+                ));
+            }
             let turn = items
                 .iter()
                 .find(|(l, _, _)| *l == s.selected)
@@ -2732,6 +2812,7 @@ pub fn ui(
                             kind != StrokeKind::Invisible && settings.texture.is_none()
                         }),
                         live: None,
+                        echoes: echo_moves(s, to_local, state.framing),
                         guide: guide_snap.map(|(framing, focal)| GuideSnap {
                             start: [sx * framing, sy * framing],
                             axis: None,
@@ -2838,14 +2919,7 @@ pub fn ui(
                     }
                     // A line is exactly its draft: no smoothing or thinning.
                     if a.stroke.points.len() >= 2 {
-                        if pixel_stroke(s, &a.stroke) {
-                            s.paint_stroke(a.layer, a.frame, a.stroke);
-                        } else {
-                            if let Some(live) = a.live.take() {
-                                state.strokes.adopt(a.stroke.id, live);
-                            }
-                            s.commit_stroke(a.layer, a.frame, a.stroke);
-                        }
+                        commit_with_echoes(s, state, a);
                     }
                 } else if let Some(mut a) = state.active.take() {
                     // Where the pen lifted is part of the line: without it,
@@ -2893,16 +2967,12 @@ pub fn ui(
                         // Close Gap: the rough stroke only says where; it isn't kept.
                         let reach = 40.0 * a.min_step / 0.5;
                         s.close_gap(a.layer, a.frame, &a.stroke.points, reach);
-                    } else if pixel_stroke(s, &a.stroke) {
-                        // Stamped into the drawing's pixels, shown at once.
-                        s.paint_stroke(a.layer, a.frame, a.stroke);
                     } else {
-                        // The live image stands in until the committed
-                        // stroke is stamped, so it never flickers.
-                        if let Some(live) = a.live.take() {
-                            state.strokes.adopt(a.stroke.id, live);
-                        }
-                        s.commit_stroke(a.layer, a.frame, a.stroke);
+                        // Pixel lines are stamped into the drawing's
+                        // pixels; for vector lines the live image stands
+                        // in until the committed stroke is stamped, so it
+                        // never flickers. Guide copies go with them.
+                        commit_with_echoes(s, state, a);
                     }
                 }
                 if state.erasing.take().is_some() {

@@ -244,6 +244,9 @@ guide"):
 | Horizontal pan | Horizontal lines curve: a background to pan across. |
 | Vertical pan | Vertical lines curve: a background to pan up or down. |
 | Fisheye | Every line curves around the middle, as through a fisheye lens. |
+| 360° loop | A full turn of a background: horizontal lines are waves, with vanishing points a quarter turn apart. Lines across the seam carry on at the other end. |
+| Symmetry | Lines are mirrored across, down, both ways (quarters), or turned around a centre (a kaleidoscope). |
+| Pattern | Lines repeat on a tile, so it joins with itself on every side: grid, half drop or brick. |
 
 A scene can have several guides, listed under **Scene guides**: `+` adds
 one, `−` removes the one you're editing, the eye shows or hides each, and
@@ -263,7 +266,8 @@ With the Guides tool, drag on the canvas:
   the guide back. **Level the horizon** in
   Tool Properties straightens it.
 - **Round points** on a pan or fisheye: how much the lines bend. On a
-  grid: the cell size. On a ruler: the spacing of its marks.
+  grid: the cell size. On a ruler: the spacing of its marks. On a
+  pattern: the tile's corner. On a 360° loop: a quarter turn.
 - **An arrow at the canvas's edge** stands for a point beyond it. Drag the
   arrow to move that point, without zooming out to find it.
 
@@ -282,6 +286,33 @@ The **Camera lens** section in the Guides tool's properties has the
 Camera's lens, focal length and field of view, the same settings as the
 Camera node. The lens bends the picture after you draw, so draw straight
 lines on straight guides.
+
+### Guides that copy your lines
+
+**Symmetry**, **Pattern** and **360° loop** copy each line you draw with
+the Brush, Pencil or Line tool while they're shown. The copies show as
+you draw, and the line and its copies undo in one step. **Copy lines**
+in the guide's settings turns copying off and keeps the guide.
+
+- **Symmetry**: **Mirror** picks **Across** (left to right), **Down**,
+  **Quarters** or **Around**. Around turns the line **Copies** times
+  around the centre; **Mirror each copy** makes a kaleidoscope. Drag the
+  middle square to move the centre and the round handle to turn it.
+- **Pattern**: draw in the strong tile, and the line repeats on every
+  tile. Lines that cross the tile's edge come back in on the other side,
+  so the tile joins. Set the **Tile width** and **Tile height**, or drag
+  the round handle at its corner. **Repeat** lines tiles up in a
+  **Grid**, a **Half drop** or like **Brick**. **Fill the stage** copies
+  across the whole stage; off, only the tiles around, enough to make it
+  join.
+- **360° loop**: **Full turn** is how wide 360° is (or drag the round
+  handle a quarter turn along). The strong upright lines are the seams.
+  Draw past one and the line carries on a full turn away, so panning the
+  Camera one full turn lands on the same picture and the background
+  loops.
+
+Symmetry and a pattern work together: each mirrored copy repeats on
+every tile.
 
 ### Draw along a guide
 

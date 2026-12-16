@@ -9,6 +9,7 @@
 //! those lines means a horizon never tilts by accident while a point is
 //! dragged, and it lets a guide keep its corners square for a lens.
 
+use crate::math::Affine;
 use serde::{Deserialize, Serialize};
 
 pub type P = [f32; 2];
@@ -32,10 +33,46 @@ pub enum GuideKind {
     /// Horizontal and vertical lines both curve: a fisheye lens (five
     /// points).
     Fisheye,
+    /// A full turn of a background (Harmony's 4-point continuous): every
+    /// horizontal line is a wave, the vanishing points sit a quarter turn
+    /// apart, and lines drawn across the seam carry on at the other end so
+    /// the loop joins.
+    Loop,
+    /// Lines are mirrored, or turned around a centre (kaleidoscope).
+    Symmetry,
+    /// Lines repeat on a tile, so the tile joins with itself on every
+    /// side: wallpaper, fabric, textures.
+    Pattern,
+}
+
+/// How a Symmetry guide copies a line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mirror {
+    /// Left to right, across the upright axis.
+    #[default]
+    Across,
+    /// Top to bottom, across the level axis.
+    Down,
+    /// Both ways: four quarters.
+    Quarters,
+    /// Turned `copies` times around the centre; mirrored too when
+    /// `mirrored`.
+    Radial,
+}
+
+/// How a Pattern guide's tiles line up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Repeat {
+    #[default]
+    Grid,
+    /// Every other column drops half a tile.
+    HalfDrop,
+    /// Every other row slides half a tile, like bricks.
+    Brick,
 }
 
 impl GuideKind {
-    pub const ALL: [GuideKind; 9] = [
+    pub const ALL: [GuideKind; 12] = [
         GuideKind::Ruler,
         GuideKind::OnePoint,
         GuideKind::TwoPoint,
@@ -45,6 +82,9 @@ impl GuideKind {
         GuideKind::Panorama,
         GuideKind::VerticalPan,
         GuideKind::Fisheye,
+        GuideKind::Loop,
+        GuideKind::Symmetry,
+        GuideKind::Pattern,
     ];
 
     pub fn title(self) -> &'static str {
@@ -58,6 +98,9 @@ impl GuideKind {
             GuideKind::Panorama => "Horizontal pan",
             GuideKind::VerticalPan => "Vertical pan",
             GuideKind::Fisheye => "Fisheye",
+            GuideKind::Loop => "360° loop",
+            GuideKind::Symmetry => "Symmetry",
+            GuideKind::Pattern => "Pattern",
         }
     }
 
@@ -78,6 +121,11 @@ impl GuideKind {
             GuideKind::Panorama => "Horizontal lines curve: a background to pan across.",
             GuideKind::VerticalPan => "Vertical lines curve: a background to pan up or down.",
             GuideKind::Fisheye => "Every line curves around the middle, as through a fisheye lens.",
+            GuideKind::Loop => {
+                "A full turn of a background: lines across the seam carry on at the other end."
+            }
+            GuideKind::Symmetry => "Lines are mirrored, or turned around a centre.",
+            GuideKind::Pattern => "Lines repeat on a tile, so it joins with itself on every side.",
         }
     }
 
@@ -85,7 +133,19 @@ impl GuideKind {
     pub fn has_horizon(self) -> bool {
         !matches!(
             self,
-            GuideKind::Grid | GuideKind::Isometric | GuideKind::Ruler
+            GuideKind::Grid
+                | GuideKind::Isometric
+                | GuideKind::Ruler
+                | GuideKind::Symmetry
+                | GuideKind::Pattern
+        )
+    }
+
+    /// Lines drawn with it shown are copied (mirrored, tiled, looped).
+    pub fn copies_lines(self) -> bool {
+        matches!(
+            self,
+            GuideKind::Loop | GuideKind::Symmetry | GuideKind::Pattern
         )
     }
 
@@ -127,10 +187,43 @@ pub struct Guide {
     pub density: u32,
     #[serde(default = "yes")]
     pub shown: bool,
+    /// Symmetry: how lines are copied.
+    #[serde(default)]
+    pub mirror: Mirror,
+    /// Symmetry, radial: how many times around.
+    #[serde(default = "six")]
+    pub copies: u32,
+    /// Symmetry, radial: mirrored as well as turned (a kaleidoscope).
+    #[serde(default)]
+    pub mirrored: bool,
+    /// Pattern: the tile's width and height.
+    #[serde(default = "tile")]
+    pub tile: [f32; 2],
+    #[serde(default)]
+    pub repeat: Repeat,
+    /// Pattern: copies fill the stage; off, only the tiles around the one
+    /// you draw in, which is enough to make it join.
+    #[serde(default = "yes")]
+    pub fill: bool,
+    /// 360° loop: how wide a full turn is.
+    #[serde(default = "loop_width")]
+    pub loop_width: f32,
+    /// Loop, symmetry and pattern copy lines drawn while shown.
+    #[serde(default = "yes")]
+    pub copy_lines: bool,
 }
 
 fn yes() -> bool {
     true
+}
+fn six() -> u32 {
+    6
+}
+fn tile() -> [f32; 2] {
+    [240.0, 240.0]
+}
+fn loop_width() -> f32 {
+    4096.0
 }
 
 /// A direction a line can follow through a point.
@@ -140,6 +233,16 @@ pub enum Axis {
     Line { through: P, dir: P },
     /// Around `centre`.
     Circle { centre: P, radius: f32 },
+    /// A 360° loop's horizontal line: `amp`·cos(2π·u/`period` − `phase`)
+    /// across from the horizon, `u` along it from `origin`.
+    Wave {
+        origin: P,
+        h: P,
+        n: P,
+        period: f32,
+        phase: f32,
+        amp: f32,
+    },
 }
 
 impl Axis {
@@ -150,6 +253,19 @@ impl Axis {
             Axis::Circle { centre, .. } => {
                 let r = sub(p, centre);
                 norm([-r[1], r[0]])
+            }
+            Axis::Wave {
+                origin,
+                h,
+                n,
+                period,
+                phase,
+                amp,
+            } => {
+                let w = std::f32::consts::TAU / period;
+                let u = dot(sub(p, origin), h);
+                let slope = -amp * w * (w * u - phase).sin();
+                norm(add(h, scale(n, slope)))
             }
         }
     }
@@ -170,6 +286,20 @@ impl Axis {
                 } else {
                     add(centre, scale(r, radius / len))
                 }
+            }
+            Axis::Wave {
+                origin,
+                h,
+                n,
+                period,
+                phase,
+                amp,
+            } => {
+                // Straight across to the wave: close enough at the gentle
+                // slopes a background loop has.
+                let u = dot(sub(q, origin), h);
+                let v = amp * (std::f32::consts::TAU * u / period - phase).cos();
+                add(origin, add(scale(h, u), scale(n, v)))
             }
         }
     }
@@ -201,6 +331,15 @@ impl Guide {
             follow_lens: kind.follows_lens(),
             density: 16,
             shown: true,
+            mirror: Mirror::Across,
+            copies: 6,
+            mirrored: false,
+            tile: [(width / 8.0).round().max(16.0); 2],
+            repeat: Repeat::Grid,
+            fill: true,
+            // Wider than the frame, so a pan shows part of the turn.
+            loop_width: (width * 2.0).round(),
+            copy_lines: true,
         };
         match kind {
             GuideKind::OnePoint => g.origin = [0.0, -0.05 * height],
@@ -217,6 +356,11 @@ impl Guide {
             GuideKind::Panorama | GuideKind::VerticalPan | GuideKind::Fisheye => {
                 g.origin = [0.0, 0.0]
             }
+            GuideKind::Symmetry => g.origin = [0.0, 0.0],
+            GuideKind::Pattern => {
+                g.origin = [-g.tile[0] / 2.0, -g.tile[1] / 2.0];
+            }
+            GuideKind::Loop => g.origin = [0.0, 0.0],
             GuideKind::Ruler => {
                 g.origin = [0.0, 0.0];
                 g.angle = -30.0;
@@ -265,7 +409,14 @@ impl Guide {
                 add(c, scale(n, -self.radius)),
                 add(c, scale(n, self.radius)),
             ],
-            GuideKind::Grid | GuideKind::Isometric | GuideKind::Ruler => Vec::new(),
+            GuideKind::Loop => (-4..=4)
+                .map(|k| add(c, scale(h, k as f32 * self.loop_width / 4.0)))
+                .collect(),
+            GuideKind::Grid
+            | GuideKind::Isometric
+            | GuideKind::Ruler
+            | GuideKind::Symmetry
+            | GuideKind::Pattern => Vec::new(),
         }
     }
 
@@ -370,6 +521,31 @@ impl Guide {
             GuideKind::ThreePoint => points.iter().filter_map(|&q| towards(q)).collect(),
             GuideKind::Grid => vec![line(h), line(n)],
             GuideKind::Ruler => vec![line(h)],
+            GuideKind::Symmetry | GuideKind::Pattern => Vec::new(),
+            GuideKind::Loop => {
+                // Each horizontal line is a wave a full turn long, at its
+                // highest a quarter turn from where it meets the horizon.
+                let u = dot(sub(p, c), h);
+                let v = dot(sub(p, c), n);
+                let mut out = vec![line(n)];
+                for phase in [0.0, std::f32::consts::FRAC_PI_2] {
+                    let k = (std::f32::consts::TAU * u / self.loop_width.max(1.0) - phase).cos();
+                    if k.abs() > 0.05 {
+                        out.push(Axis::Wave {
+                            origin: c,
+                            h,
+                            n,
+                            period: self.loop_width.max(1.0),
+                            phase,
+                            amp: v / k,
+                        });
+                    }
+                }
+                if v.abs() < 1e-3 {
+                    out.push(line(h));
+                }
+                out
+            }
             GuideKind::Isometric => {
                 let (s, co) = self.iso_angle.to_radians().sin_cos();
                 vec![
@@ -447,6 +623,115 @@ impl Guide {
                 out.push((across(h), Weight::Strong));
                 out.push((across(n), Weight::Strong));
             }
+            GuideKind::Symmetry => match self.mirror {
+                Mirror::Across => out.push((across(n), Weight::Strong)),
+                Mirror::Down => out.push((across(h), Weight::Strong)),
+                Mirror::Quarters => {
+                    out.push((across(n), Weight::Strong));
+                    out.push((across(h), Weight::Strong));
+                }
+                Mirror::Radial => {
+                    let k = self.copies.clamp(2, 64);
+                    for i in 0..k * 2 {
+                        let a = (self.angle - 90.0).to_radians()
+                            + i as f32 * std::f32::consts::PI / k as f32;
+                        let spoke = vec![c, add(c, [reach * a.cos(), reach * a.sin()])];
+                        // Between the turned copies, mirror lines.
+                        let weight = if i % 2 == 0 {
+                            Weight::Strong
+                        } else if self.mirrored {
+                            Weight::Faint
+                        } else {
+                            continue;
+                        };
+                        out.push((spoke, weight));
+                    }
+                }
+            },
+            GuideKind::Pattern => {
+                let [tw, th] = [self.tile[0].max(2.0), self.tile[1].max(2.0)];
+                for t in self.tiles(area) {
+                    let o = t.apply(c[0], c[1]);
+                    let o = [o.0, o.1];
+                    let corners = [
+                        o,
+                        add(o, scale(h, tw)),
+                        add(add(o, scale(h, tw)), scale(n, th)),
+                        add(o, scale(n, th)),
+                        o,
+                    ];
+                    out.push((corners.to_vec(), Weight::Faint));
+                }
+                let o = c;
+                out.push((
+                    vec![
+                        o,
+                        add(o, scale(h, tw)),
+                        add(add(o, scale(h, tw)), scale(n, th)),
+                        add(o, scale(n, th)),
+                        o,
+                    ],
+                    Weight::Strong,
+                ));
+            }
+            GuideKind::Loop => {
+                let l = self.loop_width.max(64.0);
+                out.push((across(h), Weight::Strong));
+                let corners = corners(area);
+                let along: Vec<f32> = corners.iter().map(|&q| dot(sub(q, c), h)).collect();
+                let across_n: Vec<f32> = corners.iter().map(|&q| dot(sub(q, c), n)).collect();
+                let (u0, u1) = (
+                    along.iter().copied().fold(f32::MAX, f32::min),
+                    along.iter().copied().fold(f32::MIN, f32::max),
+                );
+                let v_max = across_n
+                    .iter()
+                    .map(|v| v.abs())
+                    .fold(0.0, f32::max)
+                    .max(1.0);
+                // The seams: where the loop's ends meet.
+                let (first, last) = ((u0 / l - 0.5).floor() as i64, (u1 / l + 0.5).ceil() as i64);
+                if last - first < 200 {
+                    for k in first..=last {
+                        let u = (k as f32 + 0.5) * l;
+                        let at = add(c, scale(h, u));
+                        out.push((
+                            vec![sub(at, scale(n, reach)), add(at, scale(n, reach))],
+                            Weight::Strong,
+                        ));
+                    }
+                }
+                // Verticals every eighth of a turn.
+                let step = l / 8.0;
+                let (first, last) = ((u0 / step).floor() as i64, (u1 / step).ceil() as i64);
+                if last - first < 400 {
+                    for k in first..=last {
+                        let at = add(c, scale(h, k as f32 * step));
+                        out.push((
+                            vec![sub(at, scale(n, reach)), add(at, scale(n, reach))],
+                            Weight::Faint,
+                        ));
+                    }
+                }
+                // Waves of both families, above and below the horizon.
+                let samples = (((u1 - u0) / (l / 96.0)).ceil() as usize).clamp(8, 2000);
+                let half = (count / 2).max(2);
+                for phase in [0.0, std::f32::consts::FRAC_PI_2] {
+                    for i in 1..=half {
+                        let amp = v_max * 2.0 * i as f32 / half as f32;
+                        for amp in [amp, -amp] {
+                            let pts: Vec<P> = (0..=samples)
+                                .map(|j| {
+                                    let u = u0 + (u1 - u0) * j as f32 / samples as f32;
+                                    let v = amp * (std::f32::consts::TAU * u / l - phase).cos();
+                                    add(c, add(scale(h, u), scale(n, v)))
+                                })
+                                .collect();
+                            out.push((pts, Weight::Faint));
+                        }
+                    }
+                }
+            }
             GuideKind::Ruler => {
                 out.push((across(h), Weight::Strong));
                 // Marks along it, every fifth longer, as on a ruler.
@@ -520,6 +805,110 @@ impl Guide {
             }
         }
         out
+    }
+}
+
+impl Guide {
+    /// Pattern: the moves from the first tile to each other tile, over
+    /// `area` (or just its neighbours without `fill`), at most a few
+    /// hundred.
+    fn tiles(&self, area: [f32; 4]) -> Vec<Affine> {
+        let (h, n) = self.basis();
+        let c = self.origin;
+        let [tw, th] = [self.tile[0].max(2.0), self.tile[1].max(2.0)];
+        let (i0, i1, j0, j1) = if self.fill {
+            let corners = corners(area);
+            let us: Vec<f32> = corners.iter().map(|&q| dot(sub(q, c), h) / tw).collect();
+            let vs: Vec<f32> = corners.iter().map(|&q| dot(sub(q, c), n) / th).collect();
+            let lo = |v: &[f32]| v.iter().copied().fold(f32::MAX, f32::min).floor() as i64 - 1;
+            let hi = |v: &[f32]| v.iter().copied().fold(f32::MIN, f32::max).ceil() as i64 + 1;
+            (lo(&us), hi(&us), lo(&vs), hi(&vs))
+        } else {
+            (-1, 1, -1, 1)
+        };
+        if (i1 - i0 + 1) * (j1 - j0 + 1) > 600 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for i in i0..=i1 {
+            for j in j0..=j1 {
+                if i == 0 && j == 0 {
+                    continue;
+                }
+                let (mut u, mut v) = (i as f32 * tw, j as f32 * th);
+                match self.repeat {
+                    Repeat::Grid => {}
+                    Repeat::HalfDrop => v += th / 2.0 * i.rem_euclid(2) as f32,
+                    Repeat::Brick => u += tw / 2.0 * j.rem_euclid(2) as f32,
+                }
+                let d = add(scale(h, u), scale(n, v));
+                out.push(Affine::translate(d[0], d[1]));
+            }
+        }
+        out
+    }
+
+    /// The copies a line drawn with this guide gets, as moves in guide
+    /// units (not counting the line itself). `area` is what copies need
+    /// to cover: the stage, for a pattern or a long loop.
+    pub fn echoes(&self, area: [f32; 4]) -> Vec<Affine> {
+        if !self.shown || !self.copy_lines || !self.kind.copies_lines() {
+            return Vec::new();
+        }
+        let c = self.origin;
+        let about = |m: Affine| {
+            Affine::translate(c[0], c[1])
+                .compose(m)
+                .compose(Affine::translate(-c[0], -c[1]))
+        };
+        // A mirror across the line through the centre at `deg` (y down,
+        // so angles turn clockwise on screen, as `angle` does).
+        let mirror_at = |deg: f32| {
+            let (s, co) = (2.0 * deg.to_radians()).sin_cos();
+            about(Affine {
+                a: co,
+                b: s,
+                c: s,
+                d: -co,
+                tx: 0.0,
+                ty: 0.0,
+            })
+        };
+        let turn = |deg: f32| about(Affine::rotate_deg(deg));
+        match self.kind {
+            GuideKind::Symmetry => match self.mirror {
+                Mirror::Across => vec![mirror_at(self.angle + 90.0)],
+                Mirror::Down => vec![mirror_at(self.angle)],
+                Mirror::Quarters => vec![
+                    mirror_at(self.angle + 90.0),
+                    mirror_at(self.angle),
+                    turn(180.0),
+                ],
+                Mirror::Radial => {
+                    let k = self.copies.clamp(2, 64);
+                    let step = 360.0 / k as f32;
+                    let mut out: Vec<Affine> = (1..k).map(|i| turn(i as f32 * step)).collect();
+                    if self.mirrored {
+                        out.extend(
+                            (0..k).map(|i| mirror_at(self.angle - 90.0 + i as f32 * step / 2.0)),
+                        );
+                    }
+                    out
+                }
+            },
+            GuideKind::Pattern => self.tiles(area),
+            GuideKind::Loop => {
+                let (h, _) = self.basis();
+                let l = self.loop_width.max(64.0);
+                let span = (area[2] - area[0]).hypot(area[3] - area[1]);
+                let k = ((span / l).ceil() as i64 + 1).min(8);
+                (-k..=k)
+                    .filter(|&i| i != 0)
+                    .map(|i| Affine::translate(h[0] * l * i as f32, h[1] * l * i as f32))
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -601,6 +990,31 @@ impl Guides {
             });
         }
         out
+    }
+
+    /// Every copy a line drawn now gets, from the shown guides that copy
+    /// lines. Symmetry and a pattern combine: each copy is copied again.
+    pub fn echoes(&self, area: [f32; 4]) -> Vec<Affine> {
+        if !self.shown {
+            return Vec::new();
+        }
+        let mut all = vec![Affine::IDENTITY];
+        for g in &self.list {
+            let moves = g.echoes(area);
+            if moves.is_empty() {
+                continue;
+            }
+            let mut next = all.clone();
+            for m in &moves {
+                next.extend(all.iter().map(|a| m.compose(*a)));
+            }
+            all = next;
+            if all.len() > 2000 {
+                break;
+            }
+        }
+        all.remove(0);
+        all
     }
 
     /// The axis a line from `start` heading to `to` follows: the one
@@ -913,6 +1327,85 @@ mod tests {
         assert!(!g
             .lines([-W / 2.0, -H / 2.0, W / 2.0, H / 2.0], 1000.0)
             .is_empty());
+    }
+
+    #[test]
+    fn a_mirror_copies_a_line_to_the_other_side() {
+        let mut g = Guide::new(GuideKind::Symmetry, W, H, 1000.0);
+        g.origin = [100.0, 0.0];
+        let e = g.echoes([-W / 2.0, -H / 2.0, W / 2.0, H / 2.0]);
+        assert_eq!(e.len(), 1);
+        let (x, y) = e[0].apply(160.0, 40.0);
+        assert!(close(x, 40.0, 1e-3) && close(y, 40.0, 1e-3), "{x} {y}");
+        g.mirror = Mirror::Quarters;
+        assert_eq!(g.echoes([-W / 2.0, -H / 2.0, W / 2.0, H / 2.0]).len(), 3);
+        g.mirror = Mirror::Radial;
+        g.copies = 6;
+        let turned = g.echoes([-W / 2.0, -H / 2.0, W / 2.0, H / 2.0]);
+        assert_eq!(turned.len(), 5);
+        let (x, y) = turned[2].apply(200.0, 0.0);
+        assert!(
+            close(x, 100.0 - 100.0, 1e-2) && close(y.abs(), 0.0, 1e-2),
+            "half a turn: {x} {y}"
+        );
+    }
+
+    #[test]
+    fn a_pattern_repeats_lines_on_every_tile_and_offsets_half_drops() {
+        let mut g = Guide::new(GuideKind::Pattern, W, H, 1000.0);
+        g.fill = false;
+        let e = g.echoes([-W / 2.0, -H / 2.0, W / 2.0, H / 2.0]);
+        assert_eq!(e.len(), 8, "the eight neighbours make a tile join");
+        g.repeat = Repeat::HalfDrop;
+        let e = g.echoes([-W / 2.0, -H / 2.0, W / 2.0, H / 2.0]);
+        let right = e
+            .iter()
+            .find(|m| close(m.tx, g.tile[0], 1e-3) && m.ty.abs() <= g.tile[1])
+            .unwrap();
+        assert!(close(right.ty.rem_euclid(g.tile[1]), g.tile[1] / 2.0, 1e-3));
+        g.fill = true;
+        assert!(g.echoes([-W / 2.0, -H / 2.0, W / 2.0, H / 2.0]).len() > 40);
+    }
+
+    #[test]
+    fn a_loop_carries_lines_across_its_seam() {
+        let g = Guide::new(GuideKind::Loop, W, H, 1000.0);
+        let e = g.echoes([-W / 2.0, -H / 2.0, W / 2.0, H / 2.0]);
+        assert!(e.iter().any(|m| close(m.tx, g.loop_width, 1e-2)));
+        assert!(e.iter().any(|m| close(m.tx, -g.loop_width, 1e-2)));
+        // A horizontal line through a point follows a wave that meets the
+        // horizon a quarter turn from its top.
+        let p = [g.loop_width / 8.0, -100.0];
+        let waves: Vec<Axis> = g
+            .axes(p, 1000.0)
+            .into_iter()
+            .filter(|a| matches!(a, Axis::Wave { .. }))
+            .collect();
+        assert_eq!(waves.len(), 2);
+        for w in waves {
+            let on = w.project(p);
+            assert!(close(on[1], p[1], 1e-2));
+            let Axis::Wave { phase, .. } = w else {
+                unreachable!()
+            };
+            let crossing =
+                (phase + std::f32::consts::FRAC_PI_2) / std::f32::consts::TAU * g.loop_width;
+            assert!(close(w.project([crossing, 50.0])[1], 0.0, 0.5));
+        }
+    }
+
+    #[test]
+    fn symmetry_and_a_pattern_combine() {
+        let mut guides = Guides::default();
+        let mut sym = Guide::new(GuideKind::Symmetry, W, H, 1000.0);
+        sym.mirror = Mirror::Across;
+        let mut pat = Guide::new(GuideKind::Pattern, W, H, 1000.0);
+        pat.fill = false;
+        guides.list = vec![sym, pat];
+        assert_eq!(
+            guides.echoes([-W / 2.0, -H / 2.0, W / 2.0, H / 2.0]).len(),
+            2 * 9 - 1
+        );
     }
 
     #[test]

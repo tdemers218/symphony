@@ -1081,7 +1081,17 @@ impl SymphonyApp {
                     if name == "Guides" {
                         let (w, h) = (s.doc.settings.width as f32, s.doc.settings.height as f32);
                         let f = s.guide_focal();
-                        s.doc.guides.list = vec![Guide::new(GuideKind::TwoPoint, w, h, f)];
+                        // SYMPHONY_SHOT_GUIDE: which kind, by its title.
+                        let kind = std::env::var("SYMPHONY_SHOT_GUIDE")
+                            .ok()
+                            .and_then(|t| GuideKind::ALL.into_iter().find(|k| k.title() == t))
+                            .unwrap_or(GuideKind::TwoPoint);
+                        let mut g = Guide::new(kind, w, h, f);
+                        if kind == GuideKind::Symmetry {
+                            g.mirror = symphony_core::guide::Mirror::Radial;
+                            g.mirrored = true;
+                        }
+                        s.doc.guides.list = vec![g];
                     }
                 }
                 // The Line tool's shapes, with one of each drawn.
@@ -4133,6 +4143,13 @@ impl SymphonyApp {
                 GuideKind::Panorama => "panorama pan curvilinear horizontal pan background",
                 GuideKind::VerticalPan => "vertical pan curvilinear tilt up down tall background",
                 GuideKind::Ruler => "ruler straight edge parallel line angle",
+                GuideKind::Loop => {
+                    "360 loop panorama 4 point continuous wrap seam seamless background turn"
+                }
+                GuideKind::Symmetry => "symmetry mirror kaleidoscope radial mandala flip",
+                GuideKind::Pattern => {
+                    "pattern tile repeat seamless wallpaper fabric texture half drop brick"
+                }
                 GuideKind::Fisheye => "fisheye fish eye five point 5 point curvilinear wide",
             };
             out.push(

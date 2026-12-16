@@ -3819,3 +3819,60 @@ fn a_long_property_heading_reserves_a_help_target() {
     assert!(help.right() <= 184. && help.width() >= 23.);
     assert!(h.get_by_label(title).rect().right() <= help.left());
 }
+
+fn add_guide(h: &mut Harness<'static, Rig>, kind: symphony_core::guide::GuideKind) {
+    let s = &mut h.state_mut().s;
+    s.add_guide(kind);
+    let g = s.doc.guides.current_mut().unwrap();
+    g.origin = [0.0, 0.0];
+}
+
+#[test]
+fn a_symmetry_guide_mirrors_a_line_in_the_same_undo_step() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::Symmetry);
+    brush_line(&mut h, (50.0, -40.0), (150.0, -40.0));
+    let st = strokes(&h, 0);
+    assert_eq!(st.len(), 2);
+    let xs: Vec<f32> = st[1].points.iter().map(|p| p.x).collect();
+    assert!(xs.iter().all(|&x| (-151.0..=-49.0).contains(&x)), "{xs:?}");
+    h.state_mut().s.undo();
+    assert!(strokes(&h, 0).is_empty());
+}
+
+#[test]
+fn a_line_drawn_toward_a_vanishing_point_lands_on_its_ray() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::OnePoint);
+    // Wobbly, heading roughly for the point at the middle.
+    let pts: Vec<(f32, f32)> = (0..=20)
+        .map(|i| {
+            let t = i as f32 / 20.0;
+            let wobble = if i % 2 == 0 { 6.0 } else { -6.0 };
+            (400.0 - 300.0 * t, 300.0 - 225.0 * t + wobble * t)
+        })
+        .collect();
+    h.state_mut().s.tool = Tool::Brush;
+    drag(&mut h, &pts, 1.0, PenTool::Pen);
+    let st = strokes(&h, 0);
+    assert_eq!(st.len(), 1);
+    for p in &st[0].points {
+        // On the line from (400, 300) to the point at (0, 0).
+        let cross = p.x * 300.0 - p.y * 400.0;
+        assert!(cross.abs() / 500.0 < 1.5, "{p:?} is off the ray");
+    }
+}
+
+#[test]
+fn a_loop_carries_a_line_across_its_seam() {
+    let mut h = rig();
+    add_guide(&mut h, symphony_core::guide::GuideKind::Loop);
+    let width = h.state().s.doc.guides.list[0].loop_width;
+    h.state_mut().s.doc.guides.snap = false;
+    brush_line(&mut h, (0.0, 100.0), (120.0, 100.0));
+    let st = strokes(&h, 0);
+    assert!(st.len() >= 3, "the line and a copy a turn either side");
+    let starts: Vec<f32> = st.iter().map(|s| s.points[0].x).collect();
+    assert!(starts.iter().any(|x| (x - width).abs() < 1.0), "{starts:?}");
+    assert!(starts.iter().any(|x| (x + width).abs() < 1.0), "{starts:?}");
+}

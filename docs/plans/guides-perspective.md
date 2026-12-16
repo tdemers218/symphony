@@ -57,6 +57,15 @@ a ruler only helps if strokes snap to it.
    switch for the current one: ruler, one, two and three points (looking
    down or up), square grid, isometric (30° or 2:1 game), horizontal pan,
    vertical pan, fisheye. *Done.*
+7. **Guides that copy lines** (Tristan, 2026-12-16): Symmetry (across,
+   down, quarters, around with a kaleidoscope option; Harmony's
+   symmetry guides, Procreate's and Krita's radial), Pattern (a tile in
+   a grid, half drop or brick, filling the stage or just its neighbours
+   so it joins; Krita's wrap-around mode as a guide), and a 360° loop
+   (Harmony's 4-point continuous: horizontal lines are cosine waves a
+   turn long) whose seam carries lines a full turn on, so a looping
+   background joins. Copies show while drawing and undo with the line;
+   symmetry and pattern combine. *Done.*
 
 ## Next
 
@@ -64,9 +73,9 @@ a ruler only helps if strokes snap to it.
 - Align a guide to a sketch or photo: drag two lines along parallel
   edges and the point lands where they meet (Clip Studio's guide lines,
   fSpy). Then solve the lens from them.
-- A curve guide; symmetry guides (Harmony).
+- A curve guide. Eraser and Paint following symmetry. Showing a
+  pattern's tile repeated as a live preview of other layers too.
 - Floor and wall grids in perspective, with square cells for the lens.
-- Harmony's 4-point continuous (360°) and vertical pan.
 - Guides that follow the Camera when it pans and tilts over a long
   background.
 
