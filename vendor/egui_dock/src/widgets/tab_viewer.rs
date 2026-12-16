@@ -26,6 +26,9 @@ pub trait TabViewer {
     /// that this particular context menu belongs to.
     fn context_menu(&mut self, _ui: &mut Ui, _tab: &mut Self::Tab, _path: NodePath) {}
 
+    /// Symphony: a committed move between sections, before the old leaf disappears.
+    fn on_tab_move(&mut self, _ctx: &egui::Context, _tab: &Self::Tab, _from: egui::Rect) {}
+
     /// Called after each tab button is shown, so you can add a tooltip, check for clicks, etc.
     fn on_tab_button(&mut self, _tab: &mut Self::Tab, _response: &egui::Response) {}
 

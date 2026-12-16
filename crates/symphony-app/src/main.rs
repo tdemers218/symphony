@@ -12,6 +12,7 @@ mod code_cli;
 mod codec;
 mod crash;
 mod display_preferences;
+mod dock_motion;
 mod extras;
 mod guide_search;
 mod import;
@@ -662,96 +663,6 @@ fn resize_grip(ui: &egui::Ui, leaves: &[egui::Rect]) {
     for r in grip.shapes.into_iter().flatten() {
         ui.painter().rect_filled(r, 1.5, colour);
     }
-}
-
-/// When a view lands somewhere new (docked, undocked into a window, or
-/// merged into another view's tabs), a glass outline travels from where it
-/// was to where it landed with the shared Settle motion, so you see where
-/// it went.
-fn settle_moved_views(ctx: &egui::Context, layout: &egui_dock::DockState<View>) {
-    use symphony_ui::motion::{self, Motion};
-    #[derive(Clone)]
-    struct Ghost {
-        view: View,
-        from: egui::Rect,
-        start: f64,
-    }
-    let seen_id = egui::Id::unique("symphony-dock-seen");
-    let ghost_id = egui::Id::unique("symphony-dock-ghosts");
-    let now = ctx.input(|i| i.time);
-    // Each view: its leaf's rect, and who it shares the leaf with.
-    let mut current: Vec<(View, egui::Rect, Vec<View>)> = Vec::new();
-    for (_, leaf) in layout.iter_leaves() {
-        let rect = leaf.rect();
-        if !rect.is_positive() || !rect.is_finite() {
-            continue;
-        }
-        let mut group = leaf.tabs.clone();
-        group.sort_by_key(|v| format!("{v:?}"));
-        for &v in &leaf.tabs {
-            current.push((v, rect, group.clone()));
-        }
-    }
-    let seen: Vec<(View, egui::Rect, Vec<View>)> =
-        ctx.data(|d| d.get_temp(seen_id)).unwrap_or_default();
-    let mut ghosts: Vec<Ghost> = ctx.data(|d| d.get_temp(ghost_id)).unwrap_or_default();
-    if motion::enabled(ctx) {
-        for (v, rect, group) in &current {
-            let moved = seen
-                .iter()
-                .find(|(s, ..)| s == v)
-                .filter(|(_, old, old_group)| {
-                    old_group != group
-                        && (old.min - rect.min).length() + (old.max - rect.max).length() > 4.0
-                });
-            if let Some((_, old, _)) = moved {
-                ghosts.retain(|g| g.view != *v);
-                ghosts.push(Ghost {
-                    view: *v,
-                    from: *old,
-                    start: now,
-                });
-            }
-        }
-    }
-    // Views that vanished for a frame (a drop resolves over two frames)
-    // keep their last place.
-    let mut keep = current.clone();
-    for s in &seen {
-        if !keep.iter().any(|(v, ..)| *v == s.0) && layout.find_tab(&s.0).is_some() {
-            keep.push(s.clone());
-        }
-    }
-    ctx.data_mut(|d| d.insert_temp(seen_id, keep));
-    let length = Motion::Settle.seconds();
-    ghosts.retain(|g| now - g.start < length);
-    if !ghosts.is_empty() {
-        let painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::unique("symphony-dock-ghost-layer"),
-        ));
-        for g in &ghosts {
-            let Some((_, to, _)) = current.iter().find(|(v, ..)| *v == g.view) else {
-                continue;
-            };
-            let t = ((now - g.start) / length) as f32;
-            let p = Motion::Settle.ease(t);
-            let rect = egui::Rect::from_min_max(
-                g.from.min + (to.min - g.from.min) * p,
-                g.from.max + (to.max - g.from.max) * p,
-            );
-            let fade = 1.0 - t * t;
-            painter.rect(
-                rect,
-                theme::GLASS_RADIUS,
-                theme::ACCENT_SELECT.gamma_multiply(0.07 * fade),
-                egui::Stroke::new(1.5, theme::ACCENT_SELECT.gamma_multiply(0.6 * fade)),
-                egui::StrokeKind::Inside,
-            );
-        }
-        ctx.request_repaint();
-    }
-    ctx.data_mut(|d| d.insert_temp(ghost_id, ghosts));
 }
 
 fn tool_icon(t: Tool) -> Icon {
@@ -6099,6 +6010,10 @@ impl egui_dock::TabViewer for Viewer<'_> {
         }
     }
 
+    fn on_tab_move(&mut self, ctx: &egui::Context, tab: &View, from: egui::Rect) {
+        dock_motion::start(ctx, self.workspace, *tab, from);
+    }
+
     fn on_tab_button(&mut self, tab: &mut View, response: &egui::Response) {
         if self.compact_properties && matches!(tab, View::ToolProperties | View::LayerProperties) {
             response.clone().on_hover_text(tab.title());
@@ -6122,7 +6037,7 @@ impl egui_dock::TabViewer for Viewer<'_> {
         if opacity < 1.0 {
             ui.multiply_opacity(opacity);
         }
-        self.view(ui, *tab);
+        dock_motion::body(ui, self.workspace, *tab, |ui| self.view(ui, *tab));
     }
 
     /// Only views in a floating window get a ×: a window has no title bar
@@ -7166,12 +7081,19 @@ impl SymphonyApp {
                         .show_leaf_close_all_buttons(false)
                         .show_leaf_collapse_buttons(false)
                         .show_inside(ui, &mut viewer);
-                    settle_moved_views(ui.ctx(), layout);
+                    dock_motion::paint(ui.ctx(), ws, layout);
                     let tab_request = viewer
                         .tab_request
                         .take()
                         .or_else(|| tab_strip_menu(ui, layout, ws, &viewer.tab_locations));
                     if let Some((section, tab)) = tab_request {
+                        if let Some(old) = layout.find_tab(&tab) {
+                            if old.node_path() != section {
+                                if let Ok(leaf) = layout.leaf(old.node_path()) {
+                                    dock_motion::start(ui.ctx(), ws, tab, leaf.rect());
+                                }
+                            }
+                        }
                         add_tab_to(layout, section, tab);
                         ui.ctx().request_repaint();
                     }

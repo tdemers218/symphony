@@ -8,9 +8,15 @@ licence file. Cargo uses them through `[patch.crates-io]` in the root
 
 From crates.io. Symphony's changes, marked `// Symphony:` in the code:
 
+- `src/widgets/tab_viewer.rs` and `src/widgets/dock_area/show/mod.rs`:
+  `on_tab_move` reports a committed drop or Eject before the source leaf
+  is removed. Symphony animates the moved view, including single-tab
+  windows docking into a split. Reordering a tab stays within its strip.
 - `src/widgets/dock_area/drag_and_drop.rs`: drop-target buttons and the
   areas they highlight have rounded corners, and highlights fade in instead
-  of appearing at once (glass-lite look, DESIGN §9).
+  of appearing at once (glass-lite look, DESIGN §9). Edge targets preview
+  the receiving half. Leaving the source window releases its hover lock,
+  keeping quick returns to the main surface responsive.
 - `src/widgets/dock_area/show/separator.rs`: dividers snap magnetically
   (10 points) to a divider they continue into, easing in and out of the
   snap. Lined up, they form one junction that drags on both axes. Dividers

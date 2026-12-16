@@ -118,8 +118,11 @@ Harmony. **Reset this workspace** puts it back to its preset.
 
 ## Arrange views
 
-- Drag a tab to move the view. Drop it on the edge of another view to
-  split that view, or on its tab strip to stack it as a tab.
+- Drag a tab over another view, including when returning a floating panel.
+  Hover over an edge target to preview the half it will occupy. Release
+  there to tile the views, or use the centre target or tab strip to stack them.
+  You can interact with the panel as soon as you release it. Turn off
+  **Interface animations** in Preferences to skip the settling motion.
 - Right-click a tab for **Eject** (float it in its own window),
   **Remove**, or **Add Tab**. Right-click empty space in a tab strip to add
   a view there.

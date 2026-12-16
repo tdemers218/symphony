@@ -130,6 +130,13 @@ impl<Tab> DockArea<'_, Tab> {
                     }
                 };
                 let src_tab_count = self.dock_state[source.node_path()].tabs_count();
+                // Symphony: moving within the strip already has its own indicator.
+                let reorder = matches!(&destination, TabDestination::Node(dst, insert)
+                    if *dst == source.node_path() &&
+                    (src_tab_count == 1 || !matches!(insert, crate::TabInsert::Split(_))));
+                if !reorder && let Ok(leaf) = self.dock_state.leaf(source.node_path()) {
+                    tab_viewer.on_tab_move(ui.ctx(), &leaf.tabs[source.tab.0], leaf.rect());
+                }
                 self.dock_state.move_tab(source, destination);
                 // unhide tab bar on the source leaf when a tab is dragged out
                 if self.hidable_tab_bars
@@ -223,6 +230,10 @@ impl<Tab> DockArea<'_, Tab> {
 
         for path in self.to_detach.drain(..).rev() {
             let mouse_pos = state.last_hover_pos;
+            // Symphony: Eject uses the same landing as dragging a tab out.
+            if let Ok(leaf) = self.dock_state.leaf(path.node_path()) {
+                tab_viewer.on_tab_move(ui.ctx(), &leaf.tabs[path.tab.0], leaf.rect());
+            }
             self.dock_state.detach_tab(
                 path,
                 Rect::from_min_size(

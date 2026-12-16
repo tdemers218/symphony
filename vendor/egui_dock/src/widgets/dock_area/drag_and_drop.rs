@@ -135,7 +135,18 @@ fn button_ui(
     let is_mouse_over = rect
         .expand(style.overlay.feel.interact_expansion)
         .contains(mouse_pos);
-    if is_mouse_over && !*lock {
+    // Symphony: reset inactive targets so the next hover actually fades in.
+    let active = is_mouse_over && !*lock;
+    let fade = if ui.style().animation_time > 0.0 {
+        ui.ctx().animate_bool_with_time(
+            Id::unique(("symphony-drop-target", split.map(|s| s as u8))),
+            active,
+            0.12,
+        )
+    } else {
+        1.0
+    };
+    if active {
         let vertical_alphas = vec2(1.0, 0.5);
         let horizontal_alphas = vec2(0.5, 1.0);
         let rect = match split {
@@ -151,16 +162,10 @@ fn button_ui(
             }
             _ => rect,
         };
-        // Symphony: rounded, and faded in.
-        let fade = ui.ctx().animate_bool_with_time(
-            Id::unique(("symphony-drop-target", split.map(|s| s as u8))),
-            true,
-            0.12,
-        );
         painter.rect_filled(
             rect,
             inner,
-            style.overlay.selection_color.gamma_multiply(fade),
+            style.overlay.selection_color.gamma_multiply(0.35 + 0.65 * fade),
         );
     }
     lock.bitor_assign(is_mouse_over);
@@ -209,6 +214,10 @@ impl DragDropState {
         assert!(!self.is_on_title_bar());
 
         draw_highlight_rect(self.hover.rect, ui, style);
+        // Symphony: reserve a preview behind the icons. The whole target
+        // remains visible while the occupied half follows the chosen edge.
+        let overlay = make_overlay_painter(ui);
+        let preview = overlay.add(egui::Shape::Noop);
         let mut hovering_buttons = false;
         let total_button_spacing = style.overlay.button_spacing * 2.0;
         let (rect, pointer) = (self.hover.rect, self.pointer);
@@ -261,6 +270,26 @@ impl DragDropState {
                     }
                 }
             }
+        }
+        if let Some(TabDestination::Node(_, insert)) = &destination {
+            let mut tile = self.hover.rect;
+            let middle = tile.center();
+            if let TabInsert::Split(edge) = insert {
+                match edge {
+                    Split::Left => tile.max.x = middle.x,
+                    Split::Right => tile.min.x = middle.x,
+                    Split::Above => tile.max.y = middle.y,
+                    Split::Below => tile.min.y = middle.y,
+                }
+            }
+            let outline = &style.overlay.hovered_leaf_highlight;
+            overlay.set(preview, egui::Shape::Rect(egui::epaint::RectShape::new(
+                tile.shrink(2.0),
+                outline.corner_radius,
+                style.overlay.selection_color.gamma_multiply(0.55),
+                outline.stroke,
+                StrokeKind::Inside,
+            )));
         }
         let hovering_rect = self.hover.rect.contains(pointer);
         let target_lock_state = match (hovering_rect, hovering_buttons) {
@@ -421,6 +450,14 @@ impl DragDropState {
     }
 
     pub(super) fn is_locked(&self, style: &Style, ctx: &Context) -> bool {
+        // Symphony: the source window must not hold the drop target once
+        // the tab has left it. Preserve the grace period on other windows.
+        if !self.drag.src.surface_address().is_main()
+            && self.drag.src.node_address() == self.hover.dst.node_address()
+            && ctx.pointer_interact_pos().is_some_and(|p| !self.hover.rect.contains(p))
+        {
+            return false;
+        }
         match self.locked.as_ref() {
             Some(lock_time) => {
                 let elapsed = ctx.input(|i| (i.time - lock_time) as f32);
