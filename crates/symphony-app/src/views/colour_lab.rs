@@ -36,6 +36,8 @@ pub struct LabState {
     /// current colour the first time the Lab opens).
     seeded: bool,
     shown: Option<Shown>,
+    /// The layout the Lab is in, so its picture glides when that changes.
+    mode: u64,
     job: Option<(Lab, Receiver<lab::Image>)>,
     /// Pixels the picture is shown at.
     size: u32,
@@ -162,14 +164,15 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
                 || (past("beside", ui.available_width(), 435.)
                     && !past("tall", ui.available_height(), 310.));
             let three = past("three", ui.available_width(), 1000.0);
-            symphony_ui::adaptive::fade_on_change(
-                ui,
-                ui.make_persistent_id("lab-layout"),
-                u64::from(beside) * 2 + u64::from(three),
-            );
+            // The layout's name: the picture glides between its places
+            // and the settings cross-fade, only when it changes.
+            let mode = u64::from(beside) * 4 + u64::from(three) * 2 + u64::from(fit == Fit::Wide);
+            state.mode = mode;
+            let fade = ui.make_persistent_id("lab-layout");
             if beside {
                 // The picture beside everything else; very wide, the
-                // settings get a column of their own.
+                // settings get a column of their own. The column's width
+                // moves on a spring when it changes.
                 let side_width = if three {
                     640.0
                 } else if fit == Fit::Wide {
@@ -177,12 +180,19 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
                 } else {
                     270.
                 };
+                let side_width = symphony_ui::adaptive::morph_value(
+                    ui.ctx(),
+                    ui.make_persistent_id("lab-side-width"),
+                    side_width,
+                    mode,
+                );
                 ui.horizontal_top(|ui| {
                     let side = (ui.available_width() - side_width)
                         .min(ui.available_height())
                         .max(48.0);
                     picture(ui, state, side);
                     // What was picked comes first: it's what the Lab is for.
+                    symphony_ui::adaptive::fade_on_change(ui, fade, mode);
                     ui.vertical(|ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("lab-side")
@@ -213,6 +223,7 @@ pub fn ui(ui: &mut egui::Ui, s: &mut Session, state: &mut LabState) {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     let side = ui.available_width().min(limit);
                     ui.vertical_centered(|ui| picture(ui, state, side));
+                    symphony_ui::adaptive::fade_on_change(ui, fade, mode);
                     picked(ui, s, state);
                     let width = ui.available_width().min(420.0);
                     goes_with(ui, s, state, width);
@@ -256,9 +267,17 @@ fn picture(ui: &mut egui::Ui, state: &mut LabState, side: f32) {
         ui.put(rect, egui::Spinner::new());
         return;
     };
-    egui::Image::new((shown.texture.id(), rect.size()))
+    // Drawn where it's gliding to when the layout changes (input uses
+    // its final place).
+    let drawn = symphony_ui::adaptive::morph_rect(
+        ui.ctx(),
+        egui::Id::unique("colour-lab-picture"),
+        rect,
+        state.mode,
+    );
+    egui::Image::new((shown.texture.id(), drawn.size()))
         .corner_radius(radius)
-        .paint_at(ui, rect);
+        .paint_at(ui, drawn);
     state.size = render_size(side, ui.ctx().pixels_per_point());
     let to_spot = |pos: Pos2| -> [f32; 2] {
         let spot = (pos - rect.min) / rect.size();

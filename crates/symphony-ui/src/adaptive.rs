@@ -84,6 +84,56 @@ pub fn reflow(ctx: &egui::Context, key: egui::Id, on: bool) -> f32 {
     motion::value(ctx, key, if on { 1.0 } else { 0.0 }, Motion::Reflow)
 }
 
+/// Where to draw something whose place is `target` in a layout named by
+/// `mode`: when the layout changes, it glides and resizes there on the
+/// Reflow spring (following the target if that keeps moving); otherwise
+/// it sits exactly at `target`, so a live resize never lags behind the
+/// pointer. Input should use `target` (D9.2).
+pub fn morph_rect(ctx: &egui::Context, key: egui::Id, target: egui::Rect, mode: u64) -> egui::Rect {
+    let now = ctx.input(|i| i.time);
+    let seen = ctx.data(|d| d.get_temp::<(u64, f64)>(key));
+    let since = match seen {
+        Some((m, at)) if m == mode => at,
+        Some(_) => {
+            ctx.data_mut(|d| d.insert_temp(key, (mode, now)));
+            now
+        }
+        None => {
+            ctx.data_mut(|d| d.insert_temp(key, (mode, f64::NEG_INFINITY)));
+            f64::NEG_INFINITY
+        }
+    };
+    let parts = [target.min.x, target.min.y, target.width(), target.height()];
+    let ids = ["x", "y", "w", "h"].map(|k| key.with(k));
+    let moving = now - since < Motion::Reflow.seconds();
+    let got: Vec<f32> = ids
+        .iter()
+        .zip(parts)
+        .map(|(&id, v)| {
+            if moving {
+                motion::value(ctx, id, v, Motion::Reflow)
+            } else {
+                motion::jump(ctx, id, v);
+                v
+            }
+        })
+        .collect();
+    egui::Rect::from_min_size(egui::pos2(got[0], got[1]), egui::vec2(got[2], got[3]))
+}
+
+/// `value`, but only moving while a layout (`mode`) has just changed; at
+/// other times it's `target` at once, so it follows a live resize.
+pub fn morph_value(ctx: &egui::Context, key: egui::Id, target: f32, mode: u64) -> f32 {
+    morph_rect(
+        ctx,
+        key,
+        egui::Rect::from_min_size(egui::pos2(target, 0.0), egui::vec2(1.0, 1.0)),
+        mode,
+    )
+    .min
+    .x
+}
+
 /// Draw `add` so that when its `mode` changes it cross-fades into the new
 /// layout instead of popping (a hint shortening, choices stacking). Only
 /// `add` fades; what comes after is untouched.
@@ -517,5 +567,41 @@ mod tests {
         // Just over: holds the other way.
         assert!(!past(&ctx, key, 254.0, 250.0));
         assert!(past(&ctx, key, 260.0, 250.0));
+    }
+}
+
+#[cfg(test)]
+mod morph_tests {
+    use super::*;
+
+    fn frame(ctx: &egui::Context, time: f64, target: egui::Rect, mode: u64) -> egui::Rect {
+        let input = egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut got = egui::Rect::NOTHING;
+        let mut out = ctx.run_ui(input, |ui| {
+            got = morph_rect(ui.ctx(), egui::Id::unique("morph-test"), target, mode);
+        });
+        out.textures_delta.clear();
+        got
+    }
+
+    #[test]
+    fn a_resize_tracks_at_once_and_a_layout_change_glides() {
+        let ctx = egui::Context::default();
+        let r = |x: f32, w: f32| egui::Rect::from_min_size(egui::pos2(x, 0.0), egui::vec2(w, w));
+        frame(&ctx, 0.0, r(0.0, 200.0), 1);
+        // Same layout, a bigger window: exactly the target, no lag.
+        assert_eq!(frame(&ctx, 0.1, r(0.0, 260.0), 1), r(0.0, 260.0));
+        // The layout changes: it glides over frames to the new place.
+        let first = frame(&ctx, 0.2, r(300.0, 120.0), 2);
+        assert!(first.min.x < 10.0, "starts where it was: {first:?}");
+        let mid = frame(&ctx, 0.3, r(300.0, 120.0), 2);
+        assert!(mid.min.x > 50.0 && mid.min.x < 299.0, "{mid:?}");
+        let end = frame(&ctx, 1.5, r(300.0, 120.0), 2);
+        assert_eq!(end, r(300.0, 120.0));
+        // And settled, it tracks a resize at once again.
+        assert_eq!(frame(&ctx, 1.6, r(310.0, 140.0), 2), r(310.0, 140.0));
     }
 }
