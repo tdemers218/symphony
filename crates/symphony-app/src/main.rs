@@ -3622,9 +3622,6 @@ impl SymphonyApp {
                                         kind.title(),
                                         self.s.tool == tool
                                             && !self.s.lasso_fill
-                                            && self.s.brush.texture.is_none_or(|t| {
-                                                t.medium != symphony_core::stroke::Medium::Smear
-                                            })
                                             && current == kind,
                                     ) {
                                         panels::select_kind(&mut self.s, &mut self.presets, kind);
@@ -3632,24 +3629,9 @@ impl SymphonyApp {
                                         return true;
                                     }
                                 }
-                                for (name, medium) in panels::SPECIAL {
-                                    let selected = self.s.tool == tool
-                                        && if self.s.lasso_fill {
-                                            medium.is_none()
-                                        } else {
-                                            self.s
-                                                .brush
-                                                .texture
-                                                .is_some_and(|t| Some(t.medium) == medium)
-                                        };
-                                    if row(ui, name, selected) {
-                                        panels::special_brush(
-                                            &mut self.s,
-                                            &mut self.presets,
-                                            medium,
-                                        );
-                                        return true;
-                                    }
+                                if row(ui, "Lasso Fill", self.s.tool == tool && self.s.lasso_fill) {
+                                    panels::select_lasso_fill(&mut self.s);
+                                    return true;
                                 }
                                 if row(ui, "Pencil", self.s.tool == Tool::Pencil) {
                                     self.s.tool = Tool::Pencil;
@@ -4909,23 +4891,11 @@ impl SymphonyApp {
                 .words(w),
             );
         }
-        for (title, medium) in panels::SPECIAL {
-            let words = if medium.is_none() {
-                "freehand solid silhouette region fill brush"
-            } else {
-                "smudge blend drag pixel brush"
-            };
-            out.push(
-                Entry::new(
-                    title,
-                    Kind::Tool,
-                    Command::PaintBrush(medium),
-                    &format!("paint.{medium:?}"),
-                )
-                .words(words)
+        out.push(
+            Entry::new("Lasso Fill", Kind::Tool, Command::LassoFill, "paint.None")
+                .words("freehand solid silhouette region fill brush")
                 .ctx(&[View::Camera, View::Drawing, View::ToolProperties]),
-            );
-        }
+        );
         out.push(
             Entry::new(
                 "New brush from current settings",
@@ -5094,6 +5064,7 @@ impl SymphonyApp {
                 let tool = if pencil { "Pencil" } else { "Brush" };
                 use symphony_core::stroke::Medium;
                 let aliases = match p.settings.texture.map(|t| t.medium) {
+                    Some(Medium::Smear) => "smudge blend drag pixel brush",
                     Some(Medium::Airbrush) => "spray soft pixel brush",
                     Some(Medium::Wash | Medium::Bloom) => "watercolor wet pigment pixel brush",
                     _ => "",
@@ -5347,7 +5318,7 @@ impl SymphonyApp {
             Command::SetLength(n) => self.s.set_length(n),
             Command::SelectLayer(i) => self.s.selected = i,
             Command::SelectSwatch(id) => self.s.swatch = id,
-            Command::PaintBrush(m) => panels::special_brush(&mut self.s, &mut self.presets, m),
+            Command::LassoFill => panels::select_lasso_fill(&mut self.s),
             Command::NewBrush => {
                 let pencil = self.s.tool == Tool::Pencil;
                 let (tool, b) = if pencil {

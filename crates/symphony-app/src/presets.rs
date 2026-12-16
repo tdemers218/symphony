@@ -103,7 +103,7 @@ fn tapered() -> Stencil {
 
 use symphony_core::stroke::{Medium, StrokeTexture};
 
-pub fn paint_settings(medium: Medium) -> BrushSettings {
+fn paint_settings(medium: Medium) -> BrushSettings {
     let (size, hardness, flow) = match medium {
         Medium::Airbrush => (54., 0., 0.035),
         Medium::Wash => (36., 0.65, 0.12),
@@ -124,12 +124,13 @@ pub fn paint_settings(medium: Medium) -> BrushSettings {
     b
 }
 
-fn paint_presets() -> [Preset; 4] {
+fn paint_presets() -> [Preset; 5] {
     [
         ("Round Ink", Medium::Ink),
         ("Airbrush", Medium::Airbrush),
         ("Watercolour Wash", Medium::Wash),
         ("Watercolour Bloom", Medium::Bloom),
+        ("Smear", Medium::Smear),
     ]
     .map(|(name, medium)| {
         let mut p = Preset::new(name, paint_settings(medium));
@@ -167,7 +168,7 @@ impl Default for Presets {
             end: Tip::Flat,
         };
         Presets {
-            brush_library_version: 2,
+            brush_library_version: 3,
             brush: vec![
                 p("Fine detail", settings(0.4, 3.0, 0.5)),
                 p("Inking", settings(0.6, 10.0, 0.4)),
@@ -200,12 +201,20 @@ impl Presets {
                 }
             }
         }
-        if self.brush_library_version < 2 {
+        if self.brush_library_version < 3 {
             for mut preset in paint_presets() {
+                if self.brush_library_version == 2
+                    && !preset
+                        .settings
+                        .texture
+                        .is_some_and(|t| t.medium == Medium::Smear)
+                {
+                    continue;
+                }
                 preset.name = self.unique_name(PresetTool::Brush, &preset.name);
                 self.brush.push(preset);
             }
-            self.brush_library_version = 2;
+            self.brush_library_version = 3;
         }
     }
 
@@ -405,13 +414,21 @@ mod tests {
         library.brush_library_version = 1;
         library.upgrade_builtin_brushes();
         library.upgrade_builtin_brushes();
-        assert_eq!(library.brush.len(), 5);
+        assert_eq!(library.brush.len(), 6);
         assert_eq!(library.brush[0].settings.texture, None);
         assert_eq!(library.brush[2].name, "Airbrush 2");
         assert_eq!(
             library.brush[2].settings.texture.unwrap().medium,
             Medium::Airbrush
         );
+    }
+    #[test]
+    fn upgrading_pixel_library_only_adds_smear() {
+        let mut library = Presets::default();
+        library.brush.pop();
+        library.brush_library_version = 2;
+        library.upgrade_builtin_brushes();
+        assert_eq!(library, Presets::default());
     }
     #[test]
     fn names_stay_unique() {

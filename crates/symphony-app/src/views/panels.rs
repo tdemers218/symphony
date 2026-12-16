@@ -668,20 +668,9 @@ pub enum BrushKind {
 }
 
 use symphony_core::stroke::Medium;
-pub const SPECIAL: [(&str, Option<Medium>); 2] =
-    [("Lasso Fill", None), ("Smear", Some(Medium::Smear))];
-
-pub fn special_brush(s: &mut Session, presets: &mut Presets, medium: Option<Medium>) {
+pub fn select_lasso_fill(s: &mut Session) {
     s.tool = Tool::Brush;
-    s.lasso_fill = medium.is_none();
-    let Some(medium) = medium else { return };
-    s.pixel_brush = true;
-    let b = presets::paint_settings(medium);
-    s.brush.max_width = b.max_width;
-    s.brush.min_width = b.min_width;
-    s.brush.stencil = None;
-    s.brush.texture = b.texture;
-    presets.set_current(PresetTool::Brush, None);
+    s.lasso_fill = true;
 }
 pub fn apply_preset(s: &mut Session, b: BrushSettings) {
     s.lasso_fill = false;
@@ -715,10 +704,7 @@ pub fn brush_kind(s: &Session) -> BrushKind {
 /// brushes use the textured presets (their tips and grain are the dabs).
 pub fn select_kind(s: &mut Session, presets: &mut Presets, kind: BrushKind) {
     s.lasso_fill = false;
-    if kind == BrushKind::Pixel
-        && s.pixel_brush
-        && s.brush.texture.is_some_and(|t| t.medium != Medium::Smear)
-    {
+    if kind == BrushKind::Pixel && brush_kind(s) == kind {
         return;
     }
     if s.brush.texture.is_some_and(|t| t.medium != Medium::Ink) {
